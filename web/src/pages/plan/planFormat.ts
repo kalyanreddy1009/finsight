@@ -1,6 +1,7 @@
 import { ApiError } from "../../api/client";
 import type { RecurringFrequency } from "../../api/recurring";
 import type { SelectOption } from "../../components/SelectField";
+import { formatMinor } from "../../lib/money";
 import { isIsoDate } from "../accounts/format";
 
 const DUE_DATE_FORMAT = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
@@ -61,6 +62,21 @@ export function usedPercent(spent: number, limit: number): number {
     return spent > 0 ? PERCENT_MAX : 0;
   }
   return Math.min(PERCENT_MAX, Math.round((spent * PERCENT_MAX) / limit));
+}
+
+// The line under the budget bar: share used (not capped) and what is left, or how far over.
+export function budgetLineFor(spent: number, limit: number): string {
+  const percent = usedPercentUncapped(spent, limit);
+  const difference = limit - spent;
+  const rest = difference >= 0 ? `${formatMinor(difference)} left` : `${formatMinor(-difference)} over`;
+  return `${percent}% used · ${rest}`;
+}
+
+function usedPercentUncapped(spent: number, limit: number): number {
+  if (limit <= 0) {
+    return spent > 0 ? PERCENT_MAX : 0;
+  }
+  return Math.round((spent * PERCENT_MAX) / limit);
 }
 
 export type LimitStatus = "over" | "near" | "ok";

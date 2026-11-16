@@ -16,7 +16,7 @@ export function AssistantPage() {
   const aiBusy = chatBusy || summaryBusy;
 
   return (
-    <div className="assistant-page">
+    <div className="assistant-page" data-enter>
       <header className="assistant-header">
         <p className="eyebrow">Private · On this device</p>
         <h1 className="large-title">Assistant</h1>

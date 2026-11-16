@@ -30,22 +30,27 @@ body {
   overflow-wrap: break-word;
 }
 
-/* Fixed ambient layer behind everything: three soft glows (top-leading, upper-right, bottom-trailing)
-   and a faint static grid. The glows and grid give the glass something to refract. */
+@media (min-width: 48rem) {
+  :root {
+    --card-pad: 1.5rem;
+    --section-gap: 1.25rem;
+  }
+}
+
+/* Fixed ambient layer behind everything: a sky-blue aurora above the content and faint
+   counter-glows low on each side. No grid: depth comes from light, not lines. */
 body::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  /* The top glows run at half strength so secondary text on the glass keeps at least 4.5:1 at the glow's peak. */
+  /* The top glow runs at about half strength so secondary text on the glass keeps at least 4.5:1 at its peak. */
   background-image:
-    radial-gradient(60rem 40rem at 0% 0%, color-mix(in srgb, var(--ambient-a) 50%, transparent), transparent 70%),
-    radial-gradient(44rem 30rem at 80% 30%, color-mix(in srgb, var(--ambient-a) 50%, transparent), transparent 70%),
-    radial-gradient(56rem 40rem at 100% 100%, var(--ambient-b), transparent 70%),
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: auto, auto, auto, 2rem 2rem, 2rem 2rem;
+    radial-gradient(80rem 34rem at 50% -14rem, color-mix(in srgb, var(--ambient-a) 55%, transparent), transparent 72%),
+    radial-gradient(40rem 28rem at 96% 18%, color-mix(in srgb, var(--ambient-b) 70%, transparent), transparent 70%),
+    radial-gradient(50rem 36rem at 0% 100%, var(--ambient-b), transparent 70%),
+    radial-gradient(44rem 30rem at 100% 100%, color-mix(in srgb, var(--ambient-a) 30%, transparent), transparent 70%);
 }
 
 h1,
@@ -117,39 +122,30 @@ a {
   color: var(--text-secondary);
 }
 
-/* Figures: monospaced, tabular. */
+/* Figures: the UI face with tabular, lining digits, so columns align without a monospaced look. */
 .num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: normal;
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum", "lnum", "cv11";
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
 }
 
-/* Card and section labels share one style: accent eyebrow with a leading rule. */
+/* Card and section labels share one quiet style: small caps-height, secondary colour. The accent is
+   kept for the active tab, primary actions and data, so labels never compete with figures. */
 .eyebrow,
 .section-title,
 .plan-section-title {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: var(--header-height);
+  min-height: 1.5rem;
   margin: 0;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--accent);
-}
-
-.eyebrow::before,
-.section-title::before,
-.plan-section-title::before {
-  content: "";
-  flex: none;
-  width: 1.125rem;
-  height: 2px;
-  border-radius: 1px;
-  background: currentColor;
+  color: var(--text-secondary);
 }
 
 .visually-hidden {
@@ -182,9 +178,11 @@ a {
   gap: var(--space-3);
   min-width: 0;
   padding: var(--card-pad);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-edge) 22%, transparent), transparent 45%), var(--glass);
+  /* Clear glass: a soft sheen falling from the top edge over a near-transparent fill, a hairline
+     border, and a single bright line along the top where light catches the edge. */
+  background: linear-gradient(to bottom, var(--glass-sheen), transparent 38%), var(--glass);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-raised);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
@@ -195,7 +193,7 @@ a {
 .primary-nav,
 .app-header,
 .app-dialog {
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--glass-edge) 22%, transparent), transparent 45%), var(--glass-strong);
+  background: linear-gradient(to bottom, var(--glass-sheen), transparent 50%), var(--glass-strong);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-float);
   -webkit-backdrop-filter: var(--glass-filter);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Account, Category } from "../../api/types";
+import { SearchIcon } from "../../components/icons";
 import { SelectField } from "../../components/SelectField";
 import { categoryOptionsFor } from "../../lib/categoryOptions";
 import type { FilterPatch, TransactionFilterValues } from "./useTransactionFilters";
@@ -75,14 +76,18 @@ function SearchField({ value, onChange }: SearchFieldProps) {
   return (
     <div className="field">
       <label htmlFor="tx-search">Search</label>
-      <input
-        id="tx-search"
-        type="search"
-        className="field-input"
-        autoComplete="off"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-      />
+      <div className="tx-search">
+        <SearchIcon className="tx-search-icon" />
+        <input
+          id="tx-search"
+          type="search"
+          className="field-input"
+          placeholder="Search transactions"
+          autoComplete="off"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </div>
     </div>
   );
 }

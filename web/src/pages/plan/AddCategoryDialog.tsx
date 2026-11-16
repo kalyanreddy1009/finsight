@@ -94,9 +94,11 @@ function AddCategoryForm({ onCancel, onCreated }: AddCategoryFormProps) {
         onChange={(event) => update({ taxSection: event.target.value as TaxSection })}
       />
       {values.type === "EXPENSE" ? (
-        <label className="check-row">
+        <label className="switch-row">
           <input
             type="checkbox"
+            role="switch"
+            className="switch"
             checked={values.essential}
             disabled={saving}
             onChange={(event) => update({ essential: event.target.checked })}
@@ -104,9 +106,11 @@ function AddCategoryForm({ onCancel, onCreated }: AddCategoryFormProps) {
           Essential spending
         </label>
       ) : null}
-      <label className="check-row">
+      <label className="switch-row">
         <input
           type="checkbox"
+          role="switch"
+          className="switch"
           checked={values.privateToAi}
           disabled={saving}
           onChange={(event) => update({ privateToAi: event.target.checked })}

@@ -1,0 +1,144 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { InsightsSummary } from "../../api/types";
+import { TrendChart } from "./TrendChart";
+
+const summary: InsightsSummary = {
+  as_of: "2026-11-12",
+  month: "2026-11",
+  income_minor: 9000000,
+  expense_minor: 2500000,
+  net_minor: 6500000,
+  previous_expense_minor: 3125000,
+  categories: [],
+  highlights: [],
+  trend: [
+    { year_month: "2026-09", income_minor: 9000000, expense_minor: 2600000 },
+    { year_month: "2026-10", income_minor: 8000000, expense_minor: 3125000 },
+    { year_month: "2026-11", income_minor: 9500000, expense_minor: 2500000 },
+  ],
+};
+
+const SEPT = "September 2026: Income ₹90,000.00 · Spending ₹26,000.00";
+const OCT = "October 2026: Income ₹80,000.00 · Spending ₹31,250.00";
+const NOV = "November 2026: Income ₹95,000.00 · Spending ₹25,000.00";
+
+function readout(): string {
+  return document.querySelector(".trend-readout")?.textContent ?? "";
+}
+
+function target(name: string): HTMLElement {
+  return screen.getByRole("button", { name });
+}
+
+describe("TrendChart interaction", () => {
+  it("shows the latest month in the readout by default", () => {
+    render(<TrendChart summary={summary} />);
+
+    expect(readout()).toBe(NOV);
+    expect(document.querySelector(".trend-readout")?.hasAttribute("aria-live")).toBe(false);
+  });
+
+  it("gives every month an accessible name with the same text", () => {
+    render(<TrendChart summary={summary} />);
+
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    expect(target(SEPT)).toBeTruthy();
+  });
+
+  it("changes the readout on hover and restores it on pointer leave", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+
+    await user.hover(target(OCT));
+    expect(readout()).toBe(OCT);
+    await user.unhover(target(OCT));
+
+    expect(readout()).toBe(NOV);
+  });
+
+  it("exposes the summary once: svg hidden, buttons grouped under the description", () => {
+    render(<TrendChart summary={summary} />);
+
+    expect(document.querySelector("svg.trend-chart")?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByRole("group", { name: /^Income and spending for the last 3 months/ })).toBeTruthy();
+  });
+
+  it("falls back to the focused month when the pointer leaves", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    target(SEPT).focus();
+
+    await user.hover(target(OCT));
+    expect(readout()).toBe(OCT);
+    await user.unhover(target(OCT));
+
+    expect(readout()).toBe(SEPT);
+  });
+
+  it("changes the readout on focus", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+
+    await user.tab();
+
+    expect(target(NOV)).toBe(document.activeElement);
+    await user.keyboard("{ArrowLeft}");
+    expect(readout()).toBe(OCT);
+  });
+
+  it("dims the other months while one is active", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+
+    await user.hover(target(SEPT));
+
+    expect(document.querySelectorAll(".trend-month.is-dim")).toHaveLength(2);
+    expect(document.querySelectorAll(".trend-month.is-active")).toHaveLength(1);
+  });
+
+  it("moves with arrow keys, Home and End, and Escape returns to the default", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    target(NOV).focus();
+
+    await user.keyboard("{Home}");
+    expect(readout()).toBe(SEPT);
+    expect(target(SEPT)).toBe(document.activeElement);
+    await user.keyboard("{ArrowRight}");
+    expect(readout()).toBe(OCT);
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(readout()).toBe(NOV);
+    await user.keyboard("{End}");
+    expect(readout()).toBe(NOV);
+    await user.keyboard("{Home}{Escape}");
+    expect(readout()).toBe(NOV);
+  });
+
+  it("is a single tab stop", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">before</button>
+        <TrendChart summary={summary} />
+        <button type="button">after</button>
+      </>,
+    );
+    const stops = screen.getAllByRole("button").filter((el) => el.tabIndex === 0);
+
+    expect(stops).toHaveLength(3);
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(target(NOV));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "after" }));
+  });
+
+  it("renders no readout or targets without data", () => {
+    render(<TrendChart summary={{ ...summary, trend: [] }} />);
+
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+});

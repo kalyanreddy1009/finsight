@@ -40,7 +40,7 @@ export function TransactionsPage() {
   const filtersActive = filters.q.trim() !== "" || filters.accountId !== "" || filters.categoryId !== "" || filters.needsReview;
 
   return (
-    <div className="tx-page">
+    <div className="tx-page" data-enter>
       <header className="tx-header">
         <h1 className="large-title">Transactions</h1>
         <Button variant="primary" onClick={openAdd}>

@@ -13,13 +13,13 @@ import { TaxSection } from "./TaxSection";
 
 export function PlanPage() {
   useDocumentTitle("Plan");
-  const categories = useLoader(listCategories);
+  const categories = useLoader(listCategories, "categories");
   const [addOpen, setAddOpen] = useState(false);
   const state = categories.state;
   // Budget and bill dialogs need the categories. They show a note until these have loaded.
   const loadedCategories = state.status === "ready" ? state.data : null;
   return (
-    <div className="plan-page">
+    <div className="plan-page" data-enter>
       <header className="plan-header">
         <h1 className="large-title">Plan</h1>
       </header>
@@ -27,17 +27,19 @@ export function PlanPage() {
       <BillsSection categories={loadedCategories} />
       <GoalsSection />
       <TaxSection />
-      {state.status === "loading" ? (
-        <p className="empty-state" role="status">
-          Loading categories…
-        </p>
-      ) : null}
-      {state.status === "error" ? (
-        <LoadError message="Could not load your categories. Check your connection and try again." onRetry={categories.reload} />
-      ) : null}
-      {state.status === "ready" ? (
-        <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} />
-      ) : null}
+      <div className="plan-categories">
+        {state.status === "loading" ? (
+          <p className="empty-state" role="status">
+            Loading categories…
+          </p>
+        ) : null}
+        {state.status === "error" ? (
+          <LoadError message="Could not load your categories. Check your connection and try again." onRetry={categories.reload} />
+        ) : null}
+        {state.status === "ready" ? (
+          <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} />
+        ) : null}
+      </div>
       <AddCategoryDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}

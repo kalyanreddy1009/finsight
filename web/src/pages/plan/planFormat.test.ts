@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fyForDate, fyLabel, fyOptions } from "./taxForm";
 import {
+  budgetLineFor,
   formatPlanDate,
   frequencyLabel,
   limitStatusFor,
@@ -87,5 +88,24 @@ describe("progress percent", () => {
   it("handles a zero limit without dividing", () => {
     expect(usedPercent(0, 0)).toBe(0);
     expect(usedPercent(100, 0)).toBe(100);
+  });
+});
+
+describe("budget summary line", () => {
+  it("shows the share used and what is left", () => {
+    expect(budgetLineFor(4200000, 5000000)).toBe("84% used · ₹8,000.00 left");
+  });
+
+  it("shows the share past 100 and how far over the limit", () => {
+    expect(budgetLineFor(5350000, 5000000)).toBe("107% used · ₹3,500.00 over");
+  });
+
+  it("treats spending exactly at the limit as nothing left", () => {
+    expect(budgetLineFor(5000000, 5000000)).toBe("100% used · ₹0.00 left");
+  });
+
+  it("handles a zero limit without dividing", () => {
+    expect(budgetLineFor(0, 0)).toBe("0% used · ₹0.00 left");
+    expect(budgetLineFor(100, 0)).toBe("100% used · ₹1.00 over");
   });
 });

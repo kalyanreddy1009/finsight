@@ -13,7 +13,7 @@ interface GoalDialogState {
 }
 
 export function GoalsSection() {
-  const loader = useLoader(listGoals);
+  const loader = useLoader(listGoals, "goals");
   const [dialog, setDialog] = useState<GoalDialogState | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);

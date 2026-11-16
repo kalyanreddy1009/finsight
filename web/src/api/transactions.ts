@@ -111,6 +111,7 @@ export async function reverseTransaction(id: string, idempotencyKey: string): Pr
 }
 
 // Accounts for the pickers. The Accounts tab owns api/accounts.ts; this is a read-only call.
+// Shares the "accounts" loader cache key with listAccounts (api/accounts.ts). Keep the same shape.
 export async function listAccountsForPicker(): Promise<Account[]> {
   const { data } = await request<Account[]>("GET", "/accounts");
   return data;

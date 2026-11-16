@@ -5,7 +5,15 @@ import { ReverseSection } from "./ReverseSection";
 import { TransactionEditForm } from "./TransactionEditForm";
 import { Dialog } from "../../components/Dialog";
 import { formatDateHeading } from "./groupByDate";
-import { displayTitle, isMoneyIn, isSplitExpense, signedAmountText, statusLabel } from "./transactionLabels";
+import {
+  displayTitle,
+  isMoneyIn,
+  isSplitExpense,
+  otherAccountName,
+  signedAmountText,
+  statusLabel,
+  transactionTypeLabel,
+} from "./transactionLabels";
 
 interface TransactionDetailDialogProps {
   transaction: Transaction | null;
@@ -92,11 +100,14 @@ function TransactionFacts({ transaction }: { transaction: Transaction }) {
     ["Amount", signedAmountText(transaction)],
     ["Direction", isMoneyIn(transaction) ? "Money in" : "Money out"],
     ["Account", transaction.account_name],
-    ["Counterparty", transaction.counterparty_account_name],
-    ["Type", transaction.transaction_type],
+    ["Type", transactionTypeLabel(transaction.transaction_type)],
     ["Status", statusLabel(transaction.review_status)],
     ["Verified", transaction.is_verified ? "Yes" : "No"],
   ];
+  const otherAccount = otherAccountName(transaction);
+  if (otherAccount !== null) {
+    facts.splice(facts.findIndex(([label]) => label === "Account") + 1, 0, ["Other account", otherAccount]);
+  }
   if (isSplitExpense(transaction)) {
     facts.splice(5, 0, ["Your share", formatMinor(transaction.user_share_minor)]);
   }

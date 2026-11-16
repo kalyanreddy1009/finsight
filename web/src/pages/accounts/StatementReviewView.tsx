@@ -15,8 +15,8 @@ interface StatementReviewViewProps {
 
 export function StatementReviewView({ statementId }: StatementReviewViewProps) {
   useDocumentTitle("Statement review");
-  const review = useLoader(() => getStatementReview(statementId));
-  const categories = useLoader(listCategories);
+  const review = useLoader(() => getStatementReview(statementId), `statement-review:${statementId}`);
+  const categories = useLoader(listCategories, "categories");
   const rowActions = useRowActions(review.update);
   const state = review.state;
   const categoryList = categories.state.status === "ready" ? categories.state.data : [];

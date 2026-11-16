@@ -53,7 +53,8 @@
 }
 
 .row-amount {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum", "lnum";
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: end;

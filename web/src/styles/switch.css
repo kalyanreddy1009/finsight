@@ -1,0 +1,142 @@
+/* Switch: a native <input type="checkbox" role="switch" class="switch"> inside a .switch-row label.
+   The input keeps its keyboard behaviour, form value and focus ring. The thumb is the ::after and moves with
+   transform only. On-state cues besides colour: the thumb sits at the far end, and under prefers-contrast: more
+   and forced colors the track also gets a 2px outline. */
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 2.75rem;
+  font-size: 1rem;
+  line-height: 1.375rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.switch {
+  -webkit-appearance: none;
+  appearance: none;
+  --switch-width: 2.75rem;
+  --switch-height: 1.625rem;
+  --switch-border: 1.5px;
+  --switch-inset: 0.1875rem;
+  /* 70% of the secondary text colour: about 3.7:1 on --surface and 3.3:1 on --well (light), 5.0:1 or more (dark). */
+  --switch-edge: color-mix(in srgb, var(--text-secondary) 70%, transparent);
+  --switch-thumb: calc(var(--switch-height) - 2 * (var(--switch-border) + var(--switch-inset)));
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  order: 1;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  margin: 0;
+  border: var(--switch-border) solid var(--switch-edge);
+  border-radius: 999px;
+  background: var(--well);
+  cursor: pointer;
+  transition:
+    background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    filter var(--t-fast) var(--ease-out);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--switch-thumb);
+  height: var(--switch-thumb);
+  margin-block: auto;
+  margin-inline-start: var(--switch-inset);
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition:
+    transform var(--t-spring) var(--ease-spring),
+    background-color var(--t-fast) var(--ease-out);
+}
+
+.switch:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.switch:checked::after {
+  background: var(--on-accent);
+  transform: translateX(calc(var(--switch-width) - var(--switch-height)));
+}
+
+.switch:dir(rtl):checked::after,
+[dir="rtl"] .switch:checked::after {
+  transform: translateX(calc(var(--switch-height) - var(--switch-width)));
+}
+
+.switch:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .switch-row:hover .switch:not(:checked, :disabled) {
+    border-color: var(--accent);
+  }
+}
+
+/* Press feedback on pointer-down: a tint on an off track, a slight darkening on an on track. */
+.switch-row:active .switch:not(:checked, :disabled) {
+  background: var(--accent-border);
+}
+
+.switch-row:active .switch:checked:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+@media (prefers-contrast: more) {
+  .switch:checked {
+    outline: 2px solid var(--text);
+    outline-offset: 0;
+  }
+
+  .switch:checked:focus-visible {
+    outline-color: var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@media (forced-colors: active) {
+  .switch {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: Field;
+  }
+
+  .switch::after {
+    background: ButtonText;
+  }
+
+  .switch:checked {
+    border-color: Highlight;
+    background: Highlight;
+    outline: 2px solid ButtonText;
+    outline-offset: 0;
+  }
+
+  .switch:checked::after {
+    background: HighlightText;
+  }
+
+  .switch:checked:focus-visible {
+    outline-color: Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* Reduced motion: the thumb jumps; only opacity may transition. */
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::after {
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+}

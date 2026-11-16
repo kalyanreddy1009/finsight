@@ -26,9 +26,9 @@
   max-width: 100%;
 }
 
-/* Toolbar card (glass recipe in base.css). Stacked on small screens; from 48rem the search spans the
-   top row and the two selects and the checkbox share the row below. The checkbox is 2.75rem tall, the
-   same as the select inputs, so with end alignment its centre matches theirs. */
+/* Toolbar card (glass recipe in base.css). Stacked with visible labels below 48rem. From 48rem it is one
+   row: search (flex 1), Account and Category selects, and the Needs Review chip. The labels stay in the
+   DOM and are visually hidden there; the search placeholder and the chip text carry the meaning. */
 .tx-filters {
   display: flex;
   flex-direction: column;
@@ -42,20 +42,98 @@
 }
 
 @media (min-width: 48rem) {
+  /* The row wraps: below 64rem search takes the first row, the selects and the chip share the second. From
+     64rem it is one row. Search never shrinks below --tx-search-min. */
   .tx-filters {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
-    align-items: end;
-    gap: var(--space-3) var(--space-4);
+    --tx-search-min: 14rem;
+    --tx-select-width: 14rem;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
   }
 
   .tx-filters > .field {
-    grid-column: 1 / -1;
+    flex: 1 1 100%;
+  }
+
+  .tx-filter-grid > .field {
+    flex: 1 1 calc(var(--tx-select-width) / 1.5);
+  }
+
+  .tx-filters .tx-toggle {
+    flex: none;
   }
 
   .tx-filter-grid {
     display: contents;
   }
+
+  /* Labels are visually hidden here, with the same technique as .visually-hidden in base.css. */
+  .tx-filters .field > label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .tx-filters .field-input {
+    height: 2.5rem;
+    min-height: 2.5rem;
+  }
+
+  .tx-filters .tx-toggle {
+    min-height: 2.5rem;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border-control);
+    border-radius: 999px;
+    background: var(--well);
+    white-space: nowrap;
+  }
+
+  .tx-filters .tx-toggle:has(input:checked) {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+}
+
+@media (min-width: 64rem) {
+  .tx-filters > .field {
+    flex: 1 1 var(--tx-search-min);
+  }
+
+  .tx-filter-grid > .field {
+    flex: 0 0 var(--tx-select-width);
+  }
+}
+
+/* Search: pill field with a decorative magnifier on the leading edge. */
+.tx-search {
+  position: relative;
+}
+
+.tx-search .field-input {
+  display: block;
+  width: 100%;
+  padding-inline-start: calc(var(--space-3) + 1.25rem + var(--space-2));
+  border-radius: 999px;
+}
+
+.tx-search-icon {
+  position: absolute;
+  inset-inline-start: var(--space-3);
+  inset-block: 0;
+  margin-block: auto;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--text-secondary);
+  pointer-events: none;
 }
 
 .tx-toggle {
@@ -66,12 +144,23 @@
   font-size: 0.9375rem;
   font-weight: 600;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out);
 }
 
-.tx-toggle input {
-  width: 1.5rem;
-  height: 1.5rem;
-  accent-color: var(--accent);
+/* Press feedback starts on pointer-down. The drawn checkbox itself is in controls.css. */
+.tx-toggle:active {
+  transform: scale(0.97);
+}
+
+/* From 48rem the chip is a pill: hover brightens its edge, unless it is already checked (that tint wins). */
+@media (min-width: 48rem) and (hover: hover) {
+  .tx-filters .tx-toggle:hover {
+    border-color: var(--accent);
+  }
 }
 
 .tx-list {
@@ -90,10 +179,10 @@
 
 .tx-date-heading {
   margin: 0;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-secondary);
 }
@@ -122,8 +211,9 @@
 }
 
 .tx-row {
+  gap: var(--space-3);
   width: 100%;
-  min-height: 2.75rem;
+  min-height: 3.5rem;
   padding: var(--space-3) var(--card-pad);
   border: 0;
   border-radius: 0;
@@ -145,6 +235,22 @@
 /* Press feedback starts on pointer-down. */
 .tx-row:active {
   transform: scale(0.97);
+}
+
+/* Category initial on a soft accent disc. Decorative: the row text carries the meaning. */
+.tx-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9375rem;
+  line-height: 1;
+  font-weight: 650;
 }
 
 .tx-row-main {
@@ -191,6 +297,11 @@
   font-weight: 600;
 }
 
+/* Money in is positive; money out keeps the row text color. Declared before the reversed rule, which wins. */
+.tx-row .tx-amount--in {
+  color: var(--positive);
+}
+
 .tx-row--reversed .tx-row-title,
 .tx-row--reversed .row-amount {
   text-decoration: line-through;
@@ -222,6 +333,7 @@
 }
 
 .tx-segmented {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-1);
@@ -232,6 +344,8 @@
 }
 
 .tx-segment {
+  position: relative;
+  z-index: 1;
   min-height: 2.75rem;
   padding: var(--space-2);
   border: 0;
@@ -242,19 +356,40 @@
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform var(--t-fast) var(--ease-out);
+  /* The label colour follows the sliding fill, so it waits a beat for the fill to arrive. */
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out) 40ms;
 }
 
 .tx-segment:active {
   transform: scale(0.97);
 }
 
-/* Pressed state uses fill, weight and underline, not color alone. */
+@media (hover: hover) {
+  .tx-segment[aria-pressed="false"]:hover {
+    background: var(--accent-soft);
+  }
+}
+
+/* Pressed state uses fill, weight and underline, not color alone. The fill is the sliding indicator below;
+   until the hook has measured it (data-indicator), the segment paints its own fill. */
 .tx-segment[aria-pressed="true"] {
   background: linear-gradient(to bottom, var(--accent-fill-top), var(--accent));
   color: var(--on-accent);
   font-weight: 700;
   text-decoration: underline;
+}
+
+.tx-segmented[data-indicator] .tx-segment[aria-pressed="true"] {
+  background: transparent;
+}
+
+/* Same indicator as the header (motion.css): a clipped fill with its own radius. */
+.tx-segmented > .sliding-indicator {
+  --ind-radius: var(--radius-sm);
+  --ind-fill: linear-gradient(to bottom, var(--accent-fill-top), var(--accent));
 }
 
 .tx-split {
@@ -287,9 +422,10 @@
 
 .tx-share {
   margin: 0;
-  font-family: var(--font-mono);
-  font-weight: 600;
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum";
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .tx-dialog-body {
@@ -325,19 +461,28 @@
 }
 
 .tx-details dd.num {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum";
+  font-variant-numeric: tabular-nums;
 }
 
-/* Reduced motion: no transitions or press scale; the press shows as a fade instead. */
+/* Reduced motion: no press scale; the press shows as a fade instead. The global rule in base.css already limits
+   transitions to a 150ms opacity fade, so nothing is switched off here (a `transition: none` would lose to its
+   !important anyway). Sits last so it wins. */
 @media (prefers-reduced-motion: reduce) {
-  .tx-row,
-  .tx-segment {
-    transition: none;
-  }
-
   .tx-row:active,
-  .tx-segment:active {
+  .tx-segment:active,
+  .tx-toggle:active {
     transform: none;
     opacity: 0.7;
+  }
+}
+
+/* Touch: the filter controls reach the 44px target below 64rem (fine pointers keep the compact 40px). */
+@media (pointer: coarse) and (max-width: 63.999rem) {
+  .tx-filters .field-input,
+  .tx-filters .tx-toggle {
+    height: auto;
+    min-height: 2.75rem;
   }
 }

@@ -51,6 +51,10 @@
 
 .app-header .sign-out-button {
   margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  font-weight: 500;
 }
 
 /* Brand lockup (components/BrandMark.tsx). */
@@ -127,9 +131,20 @@
   font-weight: 500;
   text-decoration: none;
   text-align: center;
-  transition: opacity var(--t-fast) var(--ease-out);
+  touch-action: manipulation;
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    opacity var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out);
 }
 
+/* Press feedback starts on pointer-down. */
+.primary-nav-link:active {
+  transform: scale(0.97);
+}
+
+/* The tab bar's icon highlight cross-fades between tabs. */
 .primary-nav-icon {
   box-sizing: content-box;
   width: 1.5rem;
@@ -137,6 +152,19 @@
   padding: var(--space-1) var(--space-3);
   border: 1px solid transparent;
   border-radius: 999px;
+  transition:
+    background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+}
+
+/* The sliding indicator (motion.css) only shows from 48rem; the tab bar uses the icon highlight above. */
+.primary-nav > .sliding-indicator {
+  display: none;
+}
+
+.primary-nav-list {
+  position: relative;
 }
 
 .primary-nav-link[aria-current="page"] {
@@ -152,7 +180,30 @@
 /* One line always: a wrapped label ("Transaction s") reads as a defect. A long label may
    run a pixel or two into the gap either side; it stays centred on its tab. */
 .primary-nav-label {
+  display: inline-grid;
+  justify-items: center;
   white-space: nowrap;
+}
+
+/* Reserve the bold width: a hidden, zero-height copy of the label (data-label) at the current-tab weight sits
+   in a second grid row, so the column is as wide as the bold text. A link never changes size between current
+   and not current, and the sliding indicator measured around it stays centred. The empty alt text keeps
+   screen readers from reading the copy. */
+.primary-nav-label::after {
+  content: attr(data-label);
+  content: attr(data-label) / "";
+  height: 0;
+  overflow: hidden;
+  font-weight: 700;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (min-width: 48rem) {
+  .primary-nav-label::after {
+    font-weight: 600;
+  }
 }
 
 @media (max-width: 22.5rem) {
@@ -213,7 +264,7 @@
   }
 
   .primary-nav {
-    position: static;
+    position: relative;
     padding: var(--space-1);
     background: var(--well);
     border-radius: 999px;
@@ -248,14 +299,31 @@
     border: 0;
   }
 
+  /* The active tab is a raised glass lozenge: brighter fill, full-strength label, sky icon. */
   .primary-nav-link[aria-current="page"] {
-    background: linear-gradient(to bottom, var(--accent-fill-top), var(--accent));
-    color: var(--on-accent);
-    box-shadow: 0 0 1rem var(--glow);
+    background: var(--nav-active-bg);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: var(--nav-active-shadow);
   }
 
   .primary-nav-link[aria-current="page"] .primary-nav-icon {
     background: none;
+    color: var(--accent);
+  }
+
+  /* One lozenge element slides under the current tab. It is the same raised glass the link used to carry,
+     so the link drops its own fill once the indicator has measured itself (data-indicator). */
+  .primary-nav > .sliding-indicator {
+    display: block;
+    --ind-radius: 999px;
+    --ind-fill: var(--nav-active-bg);
+    --ind-filter: var(--nav-active-filter);
+  }
+
+  .primary-nav[data-indicator] .primary-nav-link[aria-current="page"] {
+    background: none;
+    box-shadow: none;
   }
 
   .app-main {
@@ -269,7 +337,12 @@
   }
 
   .primary-nav-link[aria-current="page"]:hover {
-    color: var(--on-accent);
+    color: var(--text);
+  }
+
+  .app-header .sign-out-button:hover {
+    color: var(--text);
+    background: var(--well);
   }
 }
 
@@ -284,7 +357,7 @@
   }
 }
 
-/* Room for five labelled links: keep the wordmark readable to assistive tech only. */
+/* Room for five labelled links and Sign Out on one row: wordmark hidden visually, tighter link padding. */
 @media (min-width: 48rem) and (max-width: 59.999rem) {
   .app-header .brand-word {
     position: absolute;
@@ -293,6 +366,10 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+  }
+
+  .primary-nav-link {
+    padding-inline: var(--space-2);
   }
 }
 
@@ -303,9 +380,20 @@
   }
 }
 
-@media (prefers-contrast: more) {
+/* The current link carries a 2px outline. Forced colours strip the indicator's fill, so there the outline is
+   the only mark of the current tab. */
+@media (prefers-contrast: more), (forced-colors: active) {
   .primary-nav-link[aria-current="page"] {
     outline: 2px solid var(--text);
     outline-offset: -2px;
+  }
+}
+
+/* Reduced motion: no press scale; the press shows as a fade instead. Sits last so it wins. */
+@media (prefers-reduced-motion: reduce) {
+  .primary-nav-link:active,
+  .primary-nav-link[aria-current="page"]:active {
+    transform: none;
+    opacity: 0.7;
   }
 }

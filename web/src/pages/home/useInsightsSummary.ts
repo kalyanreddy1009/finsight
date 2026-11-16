@@ -5,5 +5,5 @@ const loadInsights = () => getInsightsSummary();
 
 // Shared by the Home insights and the Assistant "This Month" card. Loads once, reload() retries.
 export function useInsightsSummary() {
-  return useLoader(loadInsights);
+  return useLoader(loadInsights, "insights");
 }

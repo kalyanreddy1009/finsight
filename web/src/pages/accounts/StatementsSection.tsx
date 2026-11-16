@@ -23,7 +23,7 @@ interface StatementsSectionProps {
 export function StatementsSection({ accounts }: StatementsSectionProps) {
   const navigate = useNavigate();
   const [uploadOpen, setUploadOpen] = useState(false);
-  const statements = useLoader(() => listStatements());
+  const statements = useLoader(() => listStatements(), "statements");
   return (
     <section className="accounts-section" aria-labelledby="statements-heading">
       <div className="section-header">

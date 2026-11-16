@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDashboardSummary } from "../api/dashboard";
 import { ApiError } from "../api/client";
 import type { DashboardSummary } from "../api/types";
+import { clearLoaderCache } from "../hooks/loaderCache";
 import { HomePage } from "./HomePage";
 
 vi.mock("../api/dashboard", () => ({ getDashboardSummary: vi.fn() }));
@@ -73,6 +74,7 @@ function renderHome() {
 describe("HomePage", () => {
   beforeEach(() => {
     getSummaryMock.mockReset();
+    clearLoaderCache();
   });
 
   it("shows the safe-to-spend amounts, breakdown legend and stat rows from the summary", async () => {

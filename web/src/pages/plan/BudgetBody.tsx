@@ -18,7 +18,7 @@ interface BudgetBodyProps {
 
 // Loads one month's budget and owns its dialogs. Mounted per month via key.
 export function BudgetBody({ month, categories }: BudgetBodyProps) {
-  const loader = useLoader(() => getBudget(month));
+  const loader = useLoader(() => getBudget(month), `budget:${month}`);
   const [dialog, setDialog] = useState<BudgetDialogMode>(null);
   const state = loader.state;
   if (state.status === "loading") {

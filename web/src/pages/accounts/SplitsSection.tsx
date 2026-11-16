@@ -20,7 +20,7 @@ interface SplitsSectionProps {
 }
 
 export function SplitsSection({ accounts }: SplitsSectionProps) {
-  const splits = useLoader(loadOutstandingSplits);
+  const splits = useLoader(loadOutstandingSplits, "splits");
   const [active, setActive] = useState<Split | null>(null);
   return (
     <section className="accounts-section" aria-labelledby="owed-heading">

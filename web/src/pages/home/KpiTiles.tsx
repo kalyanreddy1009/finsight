@@ -32,6 +32,11 @@ export function savingsContext(expenseMinor: number, incomeMinor: number): strin
   return difference < 0 ? `Overspent ${formatMinor(-difference)}` : `Saved ${formatMinor(difference)}`;
 }
 
+// Tone of the savings line: "is-positive" when saved (difference zero or more), "is-negative" when overspent.
+export function savingsTone(expenseMinor: number, incomeMinor: number): "is-positive" | "is-negative" {
+  return incomeMinor - expenseMinor < 0 ? "is-negative" : "is-positive";
+}
+
 // Three equal tiles: label, amount, and one line of context computed from the dashboard summary only.
 export function KpiTiles({ netWorthMinor, monthExpenseMinor, monthIncomeMinor }: KpiTilesProps) {
   return (
@@ -46,6 +51,7 @@ export function KpiTiles({ netWorthMinor, monthExpenseMinor, monthIncomeMinor }:
         label="This Month's Income"
         value={formatMinor(monthIncomeMinor)}
         context={savingsContext(monthExpenseMinor, monthIncomeMinor)}
+        tone={savingsTone(monthExpenseMinor, monthIncomeMinor)}
       />
     </dl>
   );
@@ -55,14 +61,16 @@ interface KpiTileProps {
   label: string;
   value: string;
   context?: string;
+  tone?: "is-positive" | "is-negative";
 }
 
-function KpiTile({ label, value, context }: KpiTileProps) {
+function KpiTile({ label, value, context, tone }: KpiTileProps) {
+  const contextClassName = tone === undefined ? "footnote kpi-context" : `footnote kpi-context ${tone}`;
   return (
     <div className="card kpi-tile">
       <dt className="eyebrow">{label}</dt>
       <dd className="kpi-value num">{value}</dd>
-      {context === undefined ? null : <dd className="footnote kpi-context">{context}</dd>}
+      {context === undefined ? null : <dd className={contextClassName}>{context}</dd>}
     </div>
   );
 }

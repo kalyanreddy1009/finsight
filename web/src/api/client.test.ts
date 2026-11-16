@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signOut } from "./auth";
+import { clearLoaderCache, readCache, writeCache } from "../hooks/loaderCache";
 import { ApiError, onSignedOut, request, setAccessToken } from "./client";
 
 type FetchHandler = (url: string, init: RequestInit) => Response | Promise<Response>;
@@ -284,5 +285,60 @@ describe("api client", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("clearing the loader cache on save", () => {
+    beforeEach(() => {
+      clearLoaderCache();
+      writeCache("dashboard", { stale: true });
+    });
+
+    it.each(["POST", "PUT", "PATCH", "DELETE"] as const)("clears the cache after a successful %s", async (method) => {
+      mockFetch(() => jsonResponse(200, envelope({ ok: true })));
+
+      await request(method, "/transactions/t1");
+
+      expect(readCache("dashboard")).toBeUndefined();
+    });
+
+    it("clears the cache when the save succeeds on the retry after a refresh", async () => {
+      setAccessToken("expired");
+      mockFetch((url, init) => {
+        if (url === "/api/v1/auth/refresh") {
+          return jsonResponse(200, envelope({ access_token: "fresh", token_type: "Bearer" }));
+        }
+        return authHeader(init) === "Bearer fresh"
+          ? jsonResponse(200, envelope({ ok: true }))
+          : jsonResponse(401, errorEnvelope("UNAUTHORIZED", "Authentication required."));
+      });
+
+      await request("POST", "/goals", { body: { name: "Bike" } });
+
+      expect(readCache("dashboard")).toBeUndefined();
+    });
+
+    it("keeps the cache after a read", async () => {
+      mockFetch(() => jsonResponse(200, envelope({ ok: true })));
+
+      await request("GET", "/dashboard/summary");
+
+      expect(readCache("dashboard")).toEqual({ stale: true });
+    });
+
+    it("keeps the cache when the save fails", async () => {
+      mockFetch(() => jsonResponse(422, errorEnvelope("VALIDATION_ERROR", "Enter an amount.")));
+
+      await request("POST", "/goals", { body: {} }).catch(() => undefined);
+
+      expect(readCache("dashboard")).toEqual({ stale: true });
+    });
+
+    it("keeps the cache for assistant requests, which save nothing", async () => {
+      mockFetch(() => jsonResponse(200, envelope({ reply: "Hello" })));
+
+      await request("POST", "/ai/chat", { body: { message: "Hi" } });
+
+      expect(readCache("dashboard")).toEqual({ stale: true });
+    });
   });
 });

@@ -5,12 +5,13 @@ import { AuthProvider } from "./auth/AuthProvider";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { AppShell } from "./layout/AppShell";
 import { HomePage } from "./pages/HomePage";
+import { loadAccountsPage, loadAssistantPage, loadPlanPage, loadTransactionsPage } from "./routePreload";
 
 // Home and the auth screens stay in the main bundle. The other pages load when first opened.
-const TransactionsPage = lazy(() => import("./pages/transactions/TransactionsPage").then((m) => ({ default: m.TransactionsPage })));
-const AccountsPage = lazy(() => import("./pages/accounts/AccountsPage").then((m) => ({ default: m.AccountsPage })));
-const PlanPage = lazy(() => import("./pages/plan/PlanPage").then((m) => ({ default: m.PlanPage })));
-const AssistantPage = lazy(() => import("./pages/AssistantPage").then((m) => ({ default: m.AssistantPage })));
+const TransactionsPage = lazy(() => loadTransactionsPage().then((m) => ({ default: m.TransactionsPage })));
+const AccountsPage = lazy(() => loadAccountsPage().then((m) => ({ default: m.AccountsPage })));
+const PlanPage = lazy(() => loadPlanPage().then((m) => ({ default: m.PlanPage })));
+const AssistantPage = lazy(() => loadAssistantPage().then((m) => ({ default: m.AssistantPage })));
 
 function PageSkeleton() {
   return (

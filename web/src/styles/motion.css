@@ -1,0 +1,156 @@
+/* Motion that is shared across screens: the page entrance, the sliding selection indicator and the one-time
+   reveals of data marks. Press, hover and focus feedback live beside each control. CSS only; every rule animates
+   transform, opacity or clip-path (filter and plain colour tints of 150ms or less sit with the controls).
+   Under prefers-reduced-motion the global rule in base.css sets `animation: none !important` and limits
+   transitions to a 150ms opacity fade, so every mark below is simply shown at its final value. */
+
+/* Page entrance: opt-in. A page puts data-enter on its real content root (never on a skeleton, error banner or
+   loading state); on mount the children of that element rise 8px and fade in, 40ms apart, first six only:
+   5 x 40ms + 200ms = 400ms in all. A skeleton or notice child is skipped. `backwards` fill: nothing is held
+   afterwards, so hover and press transforms keep working. It runs once per mount of a child, so a data refresh
+   (same elements, new values) does not replay it. */
+@keyframes page-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice) {
+  animation: page-rise var(--t) var(--ease-out) backwards;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(2) {
+  animation-delay: 40ms;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(3) {
+  animation-delay: 80ms;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(4) {
+  animation-delay: 120ms;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(5) {
+  animation-delay: 160ms;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(6) {
+  animation-delay: 200ms;
+}
+
+[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(n + 7) {
+  animation: none;
+}
+
+/* Sliding indicator (hooks/useSlidingIndicator.ts). The span fills its container. Its drop-shadow filter gives the
+   lozenge its shadow, following the clipped shape. Its ::before holds the fill and is clipped to the active
+   item with clip-path: inset(...) from the four insets the hook writes, so the pill keeps its true radius while
+   the clip transitions (clip-path on a small mark; no scale, so no distorted caps). Hidden until measured. The
+   first placement has no transition, so it never starts from the wrong position; a resize snaps and re-arms.
+   Interruptible: a new target retargets the running transition. Fill, radius and filter come from the
+   stylesheet of the control that owns the indicator (--ind-fill, --ind-radius, --ind-filter). */
+.sliding-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  filter: var(--ind-filter, none);
+}
+
+.sliding-indicator::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ind-fill, transparent);
+  clip-path: inset(var(--ind-t, 0) var(--ind-r, 0) var(--ind-b, 0) var(--ind-l, 0) round var(--ind-radius, 999px));
+}
+
+[data-indicator="ready"] > .sliding-indicator,
+[data-indicator="live"] > .sliding-indicator {
+  opacity: 1;
+}
+
+[data-indicator="live"] > .sliding-indicator {
+  transition: opacity var(--t-fast) var(--ease-out);
+}
+
+[data-indicator="live"] > .sliding-indicator::before {
+  transition: clip-path var(--t-spring) var(--ease-spring);
+}
+
+/* One-time reveals of data marks: a clip-path wipe from the mark's origin, on mount only. `both` fill means the
+   mark rests at its full box; a value that changes later only changes the mark's own size, and the clip is
+   relative to that box, so nothing stale is left behind. Small marks only. */
+@keyframes reveal-x {
+  from {
+    clip-path: inset(0 100% 0 0 round 999px);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0 round 999px);
+  }
+}
+
+@keyframes reveal-up {
+  from {
+    clip-path: inset(100% 0 0 0) fill-box;
+  }
+
+  to {
+    clip-path: inset(0 0 0 0) fill-box;
+  }
+}
+
+.plan-progress-fill,
+.cat-fill,
+.breakdown-segment {
+  animation: reveal-x var(--t-slow) var(--ease-out) both;
+}
+
+/* Hero breakdown: segments wipe in left to right, 50ms apart. */
+.breakdown-segment:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.breakdown-segment:nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.breakdown-segment:nth-child(n + 4) {
+  animation-delay: 150ms;
+}
+
+/* Category bars: 30ms apart, capped at the sixth row. */
+.cat-row:nth-child(2) .cat-fill {
+  animation-delay: 30ms;
+}
+
+.cat-row:nth-child(3) .cat-fill {
+  animation-delay: 60ms;
+}
+
+.cat-row:nth-child(4) .cat-fill {
+  animation-delay: 90ms;
+}
+
+.cat-row:nth-child(5) .cat-fill {
+  animation-delay: 120ms;
+}
+
+.cat-row:nth-child(n + 6) .cat-fill {
+  animation-delay: 150ms;
+}
+
+/* Trend bars rise from the baseline. Their stagger is set per bar in TrendChart.tsx (capped so the whole reveal
+   ends within 600ms). */
+.trend-bar {
+  animation: reveal-up var(--t-slow) var(--ease-out) both;
+}

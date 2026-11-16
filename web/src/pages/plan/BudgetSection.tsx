@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
+import { ChevronIcon, ChevronLeftIcon } from "../../components/icons";
 import { monthKeyOf, monthLabel, shiftMonth } from "./planFormat";
 import { BudgetBody } from "./BudgetBody";
 
@@ -19,12 +20,17 @@ export function BudgetSection({ categories }: BudgetSectionProps) {
           Budget
         </h2>
         <div className="plan-month-nav">
-          <Button variant="plain" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
-            Previous month
+          <Button
+            variant="plain"
+            className="plan-month-step"
+            aria-label="Previous month"
+            onClick={() => setMonth(shiftMonth(month, -1))}
+          >
+            <ChevronLeftIcon className="plan-month-icon" />
           </Button>
           <span className="plan-month-name">{monthLabel(month)}</span>
-          <Button variant="plain" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
-            Next month
+          <Button variant="plain" className="plan-month-step" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
+            <ChevronIcon className="plan-month-icon" />
           </Button>
         </div>
       </div>

@@ -14,7 +14,7 @@ interface BillsSectionProps {
 }
 
 export function BillsSection({ categories }: BillsSectionProps) {
-  const loader = useLoader(listRecurring);
+  const loader = useLoader(listRecurring, "recurring");
   // Open dialog: { rule: null } adds a bill, { rule } edits that one.
   const [dialog, setDialog] = useState<{ rule: RecurringRule | null } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);

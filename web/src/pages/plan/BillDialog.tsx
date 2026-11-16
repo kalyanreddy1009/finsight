@@ -119,9 +119,11 @@ function BillForm({ rule, categories, onCancel, onSaved }: BillFormProps) {
         error={errors.nextDate}
         onChange={(event) => update({ nextDate: event.target.value })}
       />
-      <label className="check-row">
+      <label className="switch-row">
         <input
           type="checkbox"
+          role="switch"
+          className="switch"
           checked={values.mandatory}
           disabled={saving}
           onChange={(event) => update({ mandatory: event.target.checked })}

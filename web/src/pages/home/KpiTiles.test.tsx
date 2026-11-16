@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { KpiTiles, savingsContext, spendPercentOfIncome, spendingContext } from "./KpiTiles";
+import { KpiTiles, savingsContext, savingsTone, spendPercentOfIncome, spendingContext } from "./KpiTiles";
 
 describe("KPI tile helpers", () => {
   it("rounds spending as a percent of income half up, using whole paise", () => {
@@ -20,6 +20,12 @@ describe("KPI tile helpers", () => {
     expect(savingsContext(250050, 900000)).toBe("Saved ₹6,499.50");
     expect(savingsContext(900000, 250050)).toBe("Overspent ₹6,499.50");
     expect(savingsContext(500000, 500000)).toBe("Saved ₹0.00");
+  });
+
+  it("tones the savings line positive when saved and negative when overspent", () => {
+    expect(savingsTone(250050, 900000)).toBe("is-positive");
+    expect(savingsTone(500000, 500000)).toBe("is-positive");
+    expect(savingsTone(900000, 250050)).toBe("is-negative");
   });
 });
 
@@ -43,5 +49,16 @@ describe("KpiTiles", () => {
 
     const netWorthTile = container.querySelector(".kpi-tile") as HTMLElement;
     expect(netWorthTile.querySelectorAll(".kpi-context")).toHaveLength(0);
+  });
+
+  it("adds the tone class to the income context line only", () => {
+    const { container } = render(<KpiTiles netWorthMinor={100} monthExpenseMinor={900000} monthIncomeMinor={250050} />);
+
+    const contexts = container.querySelectorAll(".kpi-context");
+    expect(contexts).toHaveLength(2);
+    expect(contexts[0]?.classList.contains("is-positive")).toBe(false);
+    expect(contexts[0]?.classList.contains("is-negative")).toBe(false);
+    expect(contexts[1]?.classList.contains("is-negative")).toBe(true);
+    expect(contexts[1]?.textContent).toBe("Overspent ₹6,499.50");
   });
 });

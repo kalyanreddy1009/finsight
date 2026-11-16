@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getAuthConfigured, restoreSession, setupOwner, signIn, signOut } from "../api/auth";
 import { onSignedOut } from "../api/client";
+import { clearLoaderCache } from "../hooks/loaderCache";
 
 export const SIGN_OUT_FAILED_NOTICE =
   "Signed out on this device, but the server could not be reached. Sign in and sign out again to end the session.";
@@ -43,7 +44,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const [signOutNotice, setSignOutNotice] = useState<string | null>(null);
 
-  useEffect(() => onSignedOut(() => setStatus("signedOut")), []);
+  useEffect(
+    () =>
+      onSignedOut(() => {
+        clearLoaderCache();
+        setStatus("signedOut");
+      }),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -64,16 +72,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setUp = useCallback(async (password: string, deviceName: string, setupToken: string) => {
     await setupOwner(password, deviceName, setupToken);
+    clearLoaderCache();
     setStatus("signedIn");
   }, []);
 
   const signInWithPassword = useCallback(async (password: string) => {
     await signIn(password);
     setSignOutNotice(null);
+    clearLoaderCache();
     setStatus("signedIn");
   }, []);
 
   const signOutOfApp = useCallback(async () => {
+    clearLoaderCache();
     try {
       await signOut();
       setSignOutNotice(null);

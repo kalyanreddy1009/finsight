@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteBudget, getBudget, saveBudget, type Budget } from "../../api/budgets";
 import type { Category } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { BudgetSection } from "./BudgetSection";
 
@@ -42,6 +43,7 @@ const budget: Budget = {
 };
 
 beforeEach(() => {
+  clearLoaderCache();
   installDialogStub();
   vi.resetAllMocks();
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -57,7 +59,9 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget });
     render(<BudgetSection categories={categories} />);
 
-    expect(await screen.findByText("₹42,000.00 spent of ₹50,000.00")).toBeTruthy();
+    expect(await screen.findByText("spent of ₹50,000.00")).toBeTruthy();
+    expect(screen.getByText("₹42,000.00")).toBeTruthy();
+    expect(screen.getByText("84% used · ₹8,000.00 left")).toBeTruthy();
     const bar = screen.getByRole("progressbar", { name: "Budget used" });
     expect(bar.getAttribute("aria-valuenow")).toBe("84");
     expect(screen.getByText("₹9,000.00 of ₹10,000.00")).toBeTruthy();
@@ -88,7 +92,7 @@ describe("BudgetSection", () => {
 
     expect(await screen.findByText("Could not load this budget. Check your connection and try again.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Try Again" }));
-    expect(await screen.findByText("₹42,000.00 spent of ₹50,000.00")).toBeTruthy();
+    expect(await screen.findByText("spent of ₹50,000.00")).toBeTruthy();
   });
 
   it("loads the next month when Next month is pressed", async () => {
@@ -177,7 +181,7 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget });
     vi.mocked(deleteBudget).mockResolvedValue();
     render(<BudgetSection categories={categories} />);
-    await screen.findByText("₹42,000.00 spent of ₹50,000.00");
+    await screen.findByText("spent of ₹50,000.00");
 
     await user.click(screen.getByRole("button", { name: "Remove Budget" }));
     const dialog = screen.getByRole("dialog", { name: "Remove Budget" });

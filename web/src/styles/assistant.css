@@ -80,7 +80,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--well);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum", "lnum";
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
@@ -130,11 +131,11 @@
   gap: var(--space-2);
 }
 
+/* No minimum height: an empty log takes no space above the suggestion chips. */
 .chat-log {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 4rem;
   max-height: 28rem;
   overflow-y: auto;
 }
@@ -161,7 +162,7 @@
 }
 
 .chat-who {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -176,13 +177,17 @@
   gap: var(--space-3);
 }
 
+/* Phones: chips stack, each full width with its text on the start edge. */
 .chat-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: var(--space-2);
 }
 
 .chat-chip {
+  display: flex;
+  align-items: center;
+  width: 100%;
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-control);
@@ -194,15 +199,21 @@
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    opacity var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out);
 }
 
 .chat-chip:active:not(:disabled) {
   transform: scale(0.97);
 }
 
+/* Disabled chips keep their text at 4.5:1 or better: the colour changes, not the opacity. */
 .chat-chip:disabled {
-  opacity: 0.55;
+  border-color: var(--border);
+  color: var(--text-secondary);
   cursor: default;
 }
 
@@ -210,6 +221,19 @@
   .chat-chip:hover:not(:disabled) {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+}
+
+/* From 48rem the chips sit in a row that wraps, each sized to its text. */
+@media (min-width: 48rem) {
+  .chat-chips {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .chat-chip {
+    width: auto;
   }
 }
 
@@ -223,5 +247,12 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-chip:active:not(:disabled) {
     transform: none;
+  }
+}
+
+/* Check Again fills the card on a phone and is content-width, left-aligned, from 40rem. */
+@media (min-width: 40rem) {
+  .ai-check-again {
+    align-self: flex-start;
   }
 }

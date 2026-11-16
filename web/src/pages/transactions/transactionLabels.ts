@@ -39,6 +39,31 @@ export function statusLabel(status: ReviewStatus): string {
   return STATUS_LABELS[status];
 }
 
+const TYPE_LABELS: Readonly<Record<string, string>> = {
+  EXPENSE: "Expense",
+  INCOME: "Income",
+  TRANSFER: "Transfer",
+  CARD_SETTLEMENT: "Card payment",
+  REFUND: "Refund",
+};
+
+// The ledger's transaction type in words. Unknown types read as sentence case ("SOME_TYPE" -> "Some type").
+export function transactionTypeLabel(type: string): string {
+  const known = TYPE_LABELS[type];
+  if (known !== undefined) {
+    return known;
+  }
+  const words = type.toLowerCase().replace(/_/g, " ").trim();
+  return words === "" ? "Other" : words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// Expenses and income post against their category's ledger account, which the Category field already
+// shows. Only account-to-account entries (transfers, card payments) have another account worth naming.
+export function otherAccountName(transaction: Transaction): string | null {
+  const type = transaction.transaction_type;
+  return type === "EXPENSE" || type === "INCOME" ? null : transaction.counterparty_account_name;
+}
+
 // Text badges shown on a row. Status never relies on color alone.
 export function badgesFor(transaction: Transaction): string[] {
   switch (transaction.review_status) {

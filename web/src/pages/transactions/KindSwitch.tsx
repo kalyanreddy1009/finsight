@@ -1,3 +1,4 @@
+import { useSlidingIndicator } from "../../hooks/useSlidingIndicator";
 import type { EntryKind } from "./transactionForm";
 import { KIND_LABELS } from "./transactionForm";
 
@@ -10,8 +11,14 @@ interface KindSwitchProps {
 
 // Segmented choice. The pressed state is shown by weight and fill, not color alone.
 export function KindSwitch({ value, onChange }: KindSwitchProps) {
+  const groupRef = useSlidingIndicator<HTMLDivElement>({
+    itemSelector: ".tx-segment",
+    activeSelector: '.tx-segment[aria-pressed="true"]',
+    activeKey: value,
+  });
   return (
-    <div className="tx-segmented" role="group" aria-label="Entry type">
+    <div className="tx-segmented" role="group" aria-label="Entry type" ref={groupRef}>
+      <span className="sliding-indicator" aria-hidden="true" />
       {KINDS.map((kind) => (
         <button
           key={kind}

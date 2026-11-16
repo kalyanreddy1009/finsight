@@ -15,6 +15,7 @@ export interface AccountCreateBody {
   opening_date?: string;
 }
 
+// Shares the "accounts" loader cache key with listAccountsForPicker (api/transactions.ts). Keep the same shape.
 export async function listAccounts(): Promise<Account[]> {
   const { data } = await request<Account[]>("GET", "/accounts");
   return data;

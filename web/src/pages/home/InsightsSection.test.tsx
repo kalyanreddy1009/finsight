@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { getInsightsSummary } from "../../api/insights";
 import type { InsightsSummary } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { InsightsSection } from "./InsightsSection";
 import { categoryTakeaway, percentText, trendTakeaway } from "./insightFormat";
 
@@ -48,6 +49,7 @@ function insightsFixture(overrides: Partial<InsightsSummary> = {}): InsightsSumm
 describe("InsightsSection", () => {
   beforeEach(() => {
     getInsightsMock.mockReset();
+    clearLoaderCache();
   });
 
   it("shows a loading status while the insights load", () => {
@@ -74,15 +76,17 @@ describe("InsightsSection", () => {
     expect(within(card).getByText("12.5%")).toBeTruthy();
   });
 
-  it("describes the trend in words, as an image label and as a table with every month", async () => {
+  it("describes the trend in words, as a group label and as a table with every month", async () => {
     getInsightsMock.mockResolvedValue(insightsFixture());
 
     render(<InsightsSection />);
 
     const card = (await screen.findByRole("heading", { name: "Six-Month Trend" })).closest("section") as HTMLElement;
     expect(within(card).getByText(/Spending so far this month is 20% lower than last month/)).toBeTruthy();
-    const chart = within(card).getByRole("img");
+    const chart = within(card).getByRole("group", { name: /Income and spending for the last 3 months/ });
     expect(chart.getAttribute("aria-label")).toContain("income ₹90,000.00, spending ₹26,000.00");
+    expect(within(card).queryByRole("img")).toBeNull();
+    expect(card.querySelector("svg.trend-chart")?.getAttribute("aria-hidden")).toBe("true");
     const table = within(card).getByRole("table", { name: "Income and spending by month" });
     expect(within(table).getAllByRole("row")).toHaveLength(4);
     // The legend names both series in text, in addition to the table headers.

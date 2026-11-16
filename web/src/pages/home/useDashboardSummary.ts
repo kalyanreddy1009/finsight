@@ -1,39 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo } from "react";
 import { getDashboardSummary } from "../../api/dashboard";
 import type { DashboardSummary } from "../../api/types";
+import { useLoader, type LoadState } from "../../hooks/useLoader";
 
 export type SummaryState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready"; summary: DashboardSummary };
 
+// Maps the shared loader state onto the Home summary states.
+function toSummaryState(state: LoadState<DashboardSummary>): SummaryState {
+  if (state.status === "ready") {
+    return { status: "ready", summary: state.data };
+  }
+  return state.status === "error" ? { status: "error" } : { status: "loading" };
+}
+
+// Shows the cached summary at once on a repeat visit, then refreshes it in the background.
 export function useDashboardSummary(): { state: SummaryState; reload: () => void } {
-  const [state, setState] = useState<SummaryState>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    getDashboardSummary().then(
-      (summary) => {
-        if (!cancelled) {
-          setState({ status: "ready", summary });
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setState({ status: "error" });
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
-  const reload = useCallback(() => {
-    setState({ status: "loading" });
-    setAttempt((count) => count + 1);
-  }, []);
-
-  return { state, reload };
+  const loader = useLoader(getDashboardSummary, "dashboard");
+  const state = useMemo(() => toSummaryState(loader.state), [loader.state]);
+  return { state, reload: loader.reload };
 }

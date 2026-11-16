@@ -7,6 +7,7 @@ import { listGoals } from "../../api/goals";
 import { listRecurring } from "../../api/recurring";
 import { getTaxSummary } from "../../api/tax";
 import type { Category } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { PlanPage } from "./PlanPage";
 
@@ -43,6 +44,7 @@ const categories: Category[] = [
 
 beforeEach(() => {
   installDialogStub();
+  clearLoaderCache();
   vi.resetAllMocks();
   vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
   vi.mocked(listRecurring).mockResolvedValue([]);
@@ -64,7 +66,9 @@ describe("PlanPage categories", () => {
 
     const spending = groupOf("Spending");
     expect(within(spending).getByText("Groceries")).toBeTruthy();
-    expect(within(spending).getByText("Tax 80C · Essential · Private")).toBeTruthy();
+    expect(within(spending).getByText("Tax 80C")).toBeTruthy();
+    expect(within(spending).getByText("Essential")).toBeTruthy();
+    expect(within(spending).getByText("Private")).toBeTruthy();
     expect(within(spending).getByText("Built in")).toBeTruthy();
     expect(within(groupOf("Income")).getByText("Salary")).toBeTruthy();
   });
@@ -77,6 +81,15 @@ describe("PlanPage categories", () => {
 
     const headings = Array.from(container.querySelectorAll(".plan-section-title")).map((node) => node.textContent);
     expect(headings).toEqual(["Budget", "Bills", "Goals", "Tax", "Categories"]);
+  });
+
+  it("uses the standard bordered button for Add Category, not the filled primary one", async () => {
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    render(<PlanPage />);
+
+    const addCategory = await screen.findByRole("button", { name: "Add Category" });
+    expect(addCategory.classList.contains("btn-secondary")).toBe(true);
+    expect(addCategory.classList.contains("btn-primary")).toBe(false);
   });
 
   it("submits is_discretionary false when Essential spending is checked", async () => {
@@ -113,5 +126,37 @@ describe("PlanPage categories", () => {
 
     expect(within(dialog).getByText("Enter a name for the category.")).toBeTruthy();
     expect(createCategory).not.toHaveBeenCalled();
+  });
+
+  it("keeps one stable categories root across loading and loaded", async () => {
+    let resolve: (value: Category[]) => void = () => undefined;
+    vi.mocked(listCategories).mockReturnValue(new Promise<Category[]>((done) => (resolve = done)));
+    const { container } = render(<PlanPage />);
+    const root = container.querySelector(".plan-categories");
+    expect(root).not.toBeNull();
+    expect(await within(root as HTMLElement).findByText("Loading categories…")).toBeTruthy();
+
+    resolve(categories);
+    await screen.findByText("Groceries");
+    expect(container.querySelector(".plan-categories")).toBe(root);
+    expect(root?.parentElement?.hasAttribute("data-enter")).toBe(true);
+  });
+
+  it("renders the boolean options as native switches that toggle from the keyboard", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue([]);
+    render(<PlanPage />);
+
+    await user.click(await screen.findByRole("button", { name: "Add Category" }));
+    const dialog = screen.getByRole("dialog", { name: "Add Category" });
+    const essential = within(dialog).getByRole("switch", { name: "Essential spending" }) as HTMLInputElement;
+    expect(essential.type).toBe("checkbox");
+    expect(essential.checked).toBe(false);
+
+    essential.focus();
+    await user.keyboard(" ");
+    expect(essential.checked).toBe(true);
+    await user.keyboard(" ");
+    expect(essential.checked).toBe(false);
   });
 });

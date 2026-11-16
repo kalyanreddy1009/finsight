@@ -1,4 +1,8 @@
+import { clearLoaderCache } from "../hooks/loaderCache";
 import type { ApiEnvelope, ApiMeta, SessionData } from "./types";
+
+// A successful write under any other path is a save, and every save clears the loader cache.
+const NOT_A_SAVE_PREFIXES: readonly string[] = ["/auth/", "/ai/"];
 
 // Paths passed to request() are relative to /api/v1, e.g. "/dashboard/summary".
 const API_BASE = "/api/v1";
@@ -176,7 +180,7 @@ export async function request<T>(
   const sentWith = accessToken;
   const response = await send(method, path, options, sentWith, idempotencyKey);
   if (response.status !== UNAUTHORIZED || skipsRefreshRetry(path)) {
-    return parseEnvelope<T>(response);
+    return afterSave(method, path, await parseEnvelope<T>(response));
   }
 
   const unauthorized = errorFromBody(response.status, await readJson(response), false);
@@ -189,5 +193,14 @@ export async function request<T>(
     }
   }
   const retried = await send(method, path, options, accessToken, idempotencyKey);
-  return parseEnvelope<T>(retried);
+  return afterSave(method, path, await parseEnvelope<T>(retried));
+}
+
+// Saved data can change what any page shows (a transaction moves the dashboard, budgets and tax),
+// so nothing cached before a save is shown again. The page that saved reloads its own data.
+function afterSave<T>(method: HttpMethod, path: string, result: ApiResult<T>): ApiResult<T> {
+  if (method !== "GET" && !NOT_A_SAVE_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    clearLoaderCache();
+  }
+  return result;
 }

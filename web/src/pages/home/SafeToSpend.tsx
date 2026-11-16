@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { SafeToSpend as SafeToSpendData } from "../../api/types";
 import { WarningIcon } from "../../components/icons";
 import { formatMinor } from "../../lib/money";
 import { BreakdownBar } from "./BreakdownBar";
+import type { BreakdownKey } from "./breakdown";
 
 export function SafeToSpend({ safe }: { safe: SafeToSpendData }) {
+  const [activeKey, setActiveKey] = useState<BreakdownKey | null>(null);
   return (
     <section className="card safe-to-spend hero" aria-labelledby="safe-to-spend-heading">
       <h2 id="safe-to-spend-heading" className="eyebrow">
@@ -26,7 +29,7 @@ export function SafeToSpend({ safe }: { safe: SafeToSpendData }) {
           <p className="footnote">Safe to spend today: {formatMinor(safe.daily_safe_burn_minor)}</p>
         </>
       )}
-      <BreakdownBar safe={safe} />
+      <BreakdownBar safe={safe} activeKey={activeKey} onActiveChange={setActiveKey} />
     </section>
   );
 }

@@ -10,10 +10,10 @@
   overflow-wrap: anywhere;
 }
 
-/* A header that holds a labelled field (the tax year selector) aligns to the bottom, so the eyebrow
-   shares a baseline with the select. The label itself does not need the header-height minimum. */
+/* A header that holds a labelled field (the tax year selector) centres the eyebrow on the field, so the
+   title and the selector share one row. */
 .plan-section-header:has(.field) {
-  align-items: end;
+  align-items: center;
 }
 
 .plan-section-header:has(.field) > * {
@@ -38,40 +38,113 @@
   min-height: 2.75rem;
 }
 
+/* Month switcher: two icon buttons either side of the month, always on one row. */
 .plan-month-nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.btn.plan-month-step {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.plan-month-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+@media (hover: hover) {
+  .btn.plan-month-step:hover:not(:disabled) {
+    background: var(--well);
+  }
 }
 
 .plan-month-name {
   min-width: 8rem;
   font-weight: 600;
   text-align: center;
+  white-space: nowrap;
 }
 
+.plan-budget {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Headline: the spent amount large, the limit in secondary text on the same baseline. */
 .plan-amount-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.375rem;
-  font-family: var(--font-mono);
-  font-weight: 600;
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum", "lnum";
   font-variant-numeric: tabular-nums;
+}
+
+.plan-amount-spent {
+  font-size: 1.75rem;
+  line-height: 2.125rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.plan-amount-of {
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
 }
 
 .plan-progress {
   width: 100%;
-  height: 0.625rem;
+  height: 0.5rem;
   overflow: hidden;
   border-radius: 999px;
   background: var(--track);
 }
 
+/* Same accent run as the Home category bars. */
 .plan-progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
+  background: linear-gradient(to right, var(--accent), var(--glint));
+}
+
+/* Budget, tax, goal and bill rows: line 1 is the name and figures; the bar (where there is one) is full width;
+   then a joined meta line and the actions. */
+.plan-budget-row .row-main {
+  flex: 1 1 auto;
+}
+
+.plan-budget-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.plan-budget-line > .row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plan-budget-figures {
+  margin-inline-start: auto;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .plan-status {
@@ -82,27 +155,52 @@
   color: var(--negative);
 }
 
+/* Neutral pill, the same shape as .tx-badge. Text on --well is 6.4:1 light, 9.4:1 dark. */
 .plan-tag {
+  /* Keeps the pill at its text width inside column rows (Bills, Goals). */
   align-self: flex-start;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--accent-border);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--accent-soft);
-  font-size: 0.8125rem;
+  background: var(--well);
+  font-size: 0.75rem;
   line-height: 1rem;
-  color: var(--text);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
-.plan-item-row {
-  align-items: flex-start;
+/* Categories: Spending and Income side by side from 48rem, stacked below. */
+.plan-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.plan-category-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plan-tags {
+  display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .plan-row-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--space-2);
+}
+
+.plan-row-actions > .btn {
+  min-height: 2.75rem;
 }
 
 .plan-confirm {
@@ -134,4 +232,107 @@
 
 .plan-fy-select {
   min-width: 10rem;
+}
+
+/* From 30rem the Financial year label sits left of its select, so the header stays one row high. */
+@media (min-width: 30rem) {
+  .plan-fy-select .field {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+}
+
+/* Below 40rem the header stacks: the eyebrow on its own row, then the label and select on one row. */
+@media (max-width: 39.999rem) {
+  .plan-section-header:has(.plan-fy-select) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .plan-fy-select {
+    min-width: 0;
+  }
+
+  .plan-fy-select .field {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .plan-fy-select .field > label {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .plan-fy-select .field-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+/* Goal rows: below 40rem the name and the amount are two left-aligned lines, the bar below. */
+@media (max-width: 39.999rem) {
+  .plan-budget-line > .plan-goal-amount {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+    white-space: normal;
+  }
+}
+
+/* Tax summary: the period on the left, the total on the right; stacked into two lines below 30rem. */
+.plan-tax-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.plan-tax-total {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.plan-tax-total-amount {
+  font-family: var(--font-ui);
+  font-feature-settings: "tnum", "lnum";
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+@media (min-width: 30rem) {
+  .plan-tax-summary {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-3);
+  }
+}
+
+/* A tax row with no limit: the amount sits on the trailing edge of line 1, in primary text. */
+.plan-tax-amount {
+  margin-inline-start: auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (min-width: 48rem) {
+  .plan-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--section-gap);
+    align-items: start;
+  }
+}
+
+/* Reduced motion: no press scale; the press shows as a fade instead. Sits last so it wins. */
+@media (prefers-reduced-motion: reduce) {
+  .btn.plan-month-step:active:not(:disabled) {
+    transform: none;
+    opacity: 0.7;
+  }
 }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import { listCategories } from "../../api/categories";
 import { listAccountsForPicker } from "../../api/transactions";
 import type { Account, Category } from "../../api/types";
+import { useLoader, type LoadState } from "../../hooks/useLoader";
 
 export interface ReferenceView {
   status: "loading" | "ready" | "error";
@@ -10,41 +11,33 @@ export interface ReferenceView {
   reload: () => void;
 }
 
-interface ReferenceSnapshot {
-  generation: number;
-  status: "ready" | "error";
-  accounts: Account[];
-  categories: Category[];
+// Ready only when both lists are; an error from either one shows as an error.
+function referenceStatus(accounts: LoadState<Account[]>, categories: LoadState<Category[]>): ReferenceView["status"] {
+  if (accounts.status === "ready" && categories.status === "ready") {
+    return "ready";
+  }
+  return accounts.status === "error" || categories.status === "error" ? "error" : "loading";
 }
 
-// Accounts and categories for the pickers. Loaded once per reload.
+function dataOf<T>(state: LoadState<T[]>): T[] {
+  return state.status === "ready" ? state.data : [];
+}
+
+// Accounts and categories for the pickers. Seeded from the cache; refreshed on mount and reload().
+// listAccountsForPicker is the same GET /accounts as listAccounts, so both share the "accounts" key.
 export function useReferenceData(): ReferenceView {
-  const [generation, setGeneration] = useState(0);
-  const [snapshot, setSnapshot] = useState<ReferenceSnapshot | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([listAccountsForPicker(), listCategories()]).then(
-      ([accounts, categories]) => {
-        if (active) {
-          setSnapshot({ generation, status: "ready", accounts, categories });
-        }
-      },
-      () => {
-        if (active) {
-          setSnapshot({ generation, status: "error", accounts: [], categories: [] });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [generation]);
-
-  const reload = useCallback(() => setGeneration((value) => value + 1), []);
-
-  if (snapshot === null || snapshot.generation !== generation) {
-    return { status: "loading", accounts: [], categories: [], reload };
-  }
-  return { status: snapshot.status, accounts: snapshot.accounts, categories: snapshot.categories, reload };
+  const accounts = useLoader(listAccountsForPicker, "accounts");
+  const categories = useLoader(listCategories, "categories");
+  const { reload: reloadAccounts } = accounts;
+  const { reload: reloadCategories } = categories;
+  const reload = useCallback(() => {
+    reloadAccounts();
+    reloadCategories();
+  }, [reloadAccounts, reloadCategories]);
+  return {
+    status: referenceStatus(accounts.state, categories.state),
+    accounts: dataOf(accounts.state),
+    categories: dataOf(categories.state),
+    reload,
+  };
 }

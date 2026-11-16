@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import * as categoriesApi from "../../api/categories";
 import * as transactionsApi from "../../api/transactions";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { TransactionsPage } from "./TransactionsPage";
 import { installDialogStub } from "./testDialog";
 import { makeAccount, makeCategory, makeTransaction } from "./testFixtures";
@@ -43,6 +44,7 @@ function currentSearch(): string {
 
 describe("TransactionsPage", () => {
   beforeEach(() => {
+    clearLoaderCache();
     installDialogStub();
     listTransactions.mockReset();
     listAccounts.mockReset();

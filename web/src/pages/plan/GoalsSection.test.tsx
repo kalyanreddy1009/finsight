@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createGoal, deleteGoal, listGoals, updateGoal, type Goal } from "../../api/goals";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { GoalsSection } from "./GoalsSection";
 
@@ -32,6 +33,7 @@ const goals: Goal[] = [
 ];
 
 beforeEach(() => {
+  clearLoaderCache();
   installDialogStub();
   vi.resetAllMocks();
 });
@@ -50,7 +52,10 @@ describe("GoalsSection", () => {
     expect(await screen.findByText("Emergency fund")).toBeTruthy();
     expect(screen.getByText("Money set aside for active goals is held back from Safe to Spend.")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByText("₹15,000.00 of ₹3,00,000.00")).toBeTruthy();
-    expect(within(rowOf("Emergency fund")).getByText("Target 31 Mar 2027")).toBeTruthy();
+    expect(within(rowOf("Emergency fund")).getByText("Priority 1 · Target 31 Mar 2027")).toBeTruthy();
+    // Figures share the name's line, as in the Budget and Tax rows.
+    const figures = within(rowOf("Emergency fund")).getByText("₹15,000.00 of ₹3,00,000.00");
+    expect(figures.parentElement).toBe(screen.getByText("Emergency fund").parentElement);
     expect(within(rowOf("Emergency fund")).getByRole("progressbar", { name: "Emergency fund set aside" })).toBeTruthy();
     expect(within(rowOf("Holiday")).getByText("Paused")).toBeTruthy();
   });
@@ -61,7 +66,7 @@ describe("GoalsSection", () => {
 
     await screen.findByText("Bike");
 
-    expect(within(rowOf("Bike")).getByText("Priority 3")).toBeTruthy();
+    expect(within(rowOf("Bike")).getByText(/^Priority 3/)).toBeTruthy();
   });
 
   it("sends the chosen priority when adding and editing, and rejects values outside 1 to 99", async () => {
@@ -86,7 +91,7 @@ describe("GoalsSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save Goal" }));
 
     await waitFor(() => expect(updateGoal).toHaveBeenCalledWith("g1", expect.objectContaining({ priority: 7 })));
-    expect(await screen.findByText("Priority 7")).toBeTruthy();
+    expect(await screen.findByText(/^Priority 7/)).toBeTruthy();
   });
 
   it("offers to add a goal when there are none", async () => {

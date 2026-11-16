@@ -14,6 +14,7 @@ import {
 } from "../../api/statements";
 import { listCategories } from "../../api/categories";
 import type { Category } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { AccountsPage } from "./AccountsPage";
 
 vi.mock("../../api/accounts", () => ({ listAccounts: vi.fn(), createAccount: vi.fn() }));
@@ -101,6 +102,7 @@ function renderReview() {
 }
 
 beforeEach(() => {
+  clearLoaderCache();
   vi.resetAllMocks();
   vi.mocked(listCategories).mockResolvedValue([foodCategory]);
   vi.mocked(patchStatementRow).mockImplementation(async (rowId, patch) => ({ ...rowFixture({ id: rowId }), ...patch }));

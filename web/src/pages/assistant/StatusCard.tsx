@@ -42,7 +42,9 @@ function StatusBody({ state, onCheck }: StatusCardProps) {
             Ollama is running, but <span className="num">{state.model}</span> is not installed
           </StatusLine>
           <CopyCommand command={`ollama pull ${state.model}`} />
-          <Button onClick={onCheck}>Check Again</Button>
+          <Button className="ai-check-again" onClick={onCheck}>
+            Check Again
+          </Button>
         </>
       );
     case "down":
@@ -65,7 +67,9 @@ function StatusBody({ state, onCheck }: StatusCardProps) {
               )}
             </li>
           </ol>
-          <Button onClick={onCheck}>Check Again</Button>
+          <Button className="ai-check-again" onClick={onCheck}>
+            Check Again
+          </Button>
         </>
       );
     case "error":
@@ -74,7 +78,9 @@ function StatusBody({ state, onCheck }: StatusCardProps) {
           <StatusLine tone="warning" label="Unavailable">
             {state.message}
           </StatusLine>
-          <Button onClick={onCheck}>Check Again</Button>
+          <Button className="ai-check-again" onClick={onCheck}>
+            Check Again
+          </Button>
         </>
       );
   }

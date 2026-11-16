@@ -10,6 +10,7 @@ import {
   type RecurringRule,
 } from "../../api/recurring";
 import type { Category } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { BillsSection } from "./BillsSection";
 
@@ -58,6 +59,7 @@ const rules: RecurringRule[] = [
 ];
 
 beforeEach(() => {
+  clearLoaderCache();
   installDialogStub();
   vi.resetAllMocks();
 });
@@ -76,10 +78,22 @@ describe("BillsSection", () => {
     await screen.findByText("Netflix");
     const titles = Array.from(container.querySelectorAll(".row-title")).map((node) => node.textContent);
     expect(titles.slice(0, 3)).toEqual(["Gym", "Insurance", "Netflix"]);
-    expect(screen.getByText("₹499.00 · Monthly · Due 5 Dec 2026")).toBeTruthy();
-    expect(screen.getByText("₹12,000.00 · Yearly · Due 20 Nov 2026")).toBeTruthy();
+    expect(screen.getByText("Monthly · Due 5 Dec 2026")).toBeTruthy();
+    expect(screen.getByText("Yearly · Due 20 Nov 2026")).toBeTruthy();
     expect(within(rowOf("Gym")).getByText("Optional")).toBeTruthy();
     expect(within(rowOf("Netflix")).queryByText("Optional")).toBeNull();
+  });
+
+  it("puts the amount on line 1 with the name and joins frequency and due date on one meta line", async () => {
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    render(<BillsSection categories={categories} />);
+
+    await screen.findByText("Netflix");
+    const row = rowOf("Netflix");
+    const amountLine = within(row).getByText("₹499.00").closest(".plan-budget-line") as HTMLElement;
+    expect(within(amountLine).getByText("Netflix")).toBeTruthy();
+    const metaLine = within(row).getByText("Monthly · Due 5 Dec 2026").closest(".plan-budget-line") as HTMLElement;
+    expect(metaLine.textContent).toBe("Monthly · Due 5 Dec 2026");
   });
 
   it("edits a bill with a prefilled form and sends only the editable fields in the PATCH", async () => {
@@ -111,7 +125,8 @@ describe("BillsSection", () => {
         category_id: "food",
       }),
     );
-    expect(await screen.findByText("₹649.00 · Monthly · Due 5 Dec 2026")).toBeTruthy();
+    expect(await screen.findByText("₹649.00")).toBeTruthy();
+    expect(screen.getByText("Monthly · Due 5 Dec 2026")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull();
   });
 

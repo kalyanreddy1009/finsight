@@ -11,11 +11,11 @@ import { useLoader } from "../../hooks/useLoader";
 
 export function AccountsOverview() {
   useDocumentTitle("Accounts");
-  const accounts = useLoader(listAccounts);
+  const accounts = useLoader(listAccounts, "accounts");
   const [addOpen, setAddOpen] = useState(false);
   const state = accounts.state;
   return (
-    <div className="accounts-page">
+    <div className="accounts-page" data-enter>
       <header className="page-header">
         <h1 className="large-title">Accounts</h1>
         <Button variant="primary" onClick={() => setAddOpen(true)}>

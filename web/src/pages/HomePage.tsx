@@ -21,8 +21,9 @@ export function HomePage() {
 }
 
 function HomeContent({ summary }: { summary: DashboardSummary }) {
+  // display: contents (home.css) keeps these cards as grid items of .home; data-enter opts them into the entrance.
   return (
-    <>
+    <div className="home-content" data-enter>
       <SafeToSpend safe={summary.safe_to_spend} />
       <KpiTiles
         netWorthMinor={summary.net_worth_minor}
@@ -32,6 +33,6 @@ function HomeContent({ summary }: { summary: DashboardSummary }) {
       <InsightsSection />
       <UpcomingBills bills={summary.upcoming_bills} />
       <ReviewRow pendingCount={summary.pending_review_count} />
-    </>
+    </div>
   );
 }
