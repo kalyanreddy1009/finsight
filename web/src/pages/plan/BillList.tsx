@@ -47,6 +47,45 @@ export function BillList({ rules, busyId, confirmId, actions }: BillListProps) {
   );
 }
 
+const BPS_PER_PERCENT = 100;
+const ONE_DECIMAL_BELOW_PERCENT = 10;
+
+// 1200 bps reads "12%"; 550 bps reads "5.5%"; 501 bps reads "5.1%". Below 10%, one decimal rounded up
+// to the tenth, so the label never reads lower than the real rise. No trailing ".0" (500 bps reads "5%").
+function riseLabel(bps: number): string {
+  const percent = bps / BPS_PER_PERCENT;
+  if (percent < ONE_DECIMAL_BELOW_PERCENT) {
+    return `${Math.ceil(bps / 10) / 10}%`;
+  }
+  return `${Math.round(percent)}%`;
+}
+
+// Absent or null fields (older backend) mean the earlier charge is unknown.
+function lastChargeText(rule: RecurringRule): string | null {
+  const charge = rule.latest_charge_minor ?? null;
+  if (charge === null || !rule.latest_charge_date) {
+    return null;
+  }
+  return `Last charged ${formatMinor(charge)} on ${formatPlanDate(rule.latest_charge_date)}`;
+}
+
+interface PriceCreep {
+  badge: string;
+  lastCharged: string | null;
+}
+
+// Null unless the backend flags a price creep. Absent fields mean no badge.
+function priceCreepFor(rule: RecurringRule): PriceCreep | null {
+  if (rule.is_price_creep !== true) {
+    return null;
+  }
+  const bps = rule.price_change_bps ?? null;
+  return {
+    badge: bps === null ? "Price up" : `Up ${riseLabel(bps)}`,
+    lastCharged: lastChargeText(rule),
+  };
+}
+
 interface BillRowProps {
   rule: RecurringRule;
   busyId: string | null;
@@ -56,13 +95,16 @@ interface BillRowProps {
 
 function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
   const busy = busyId === rule.id;
-  const meta = `${frequencyLabel(rule.frequency)} · Due ${formatPlanDate(rule.next_expected_date)}`;
+  const creep = priceCreepFor(rule);
+  const dueText = `${frequencyLabel(rule.frequency)} · Due ${formatPlanDate(rule.next_expected_date)}`;
+  const meta = [dueText, creep?.lastCharged].filter(Boolean).join(" · ");
   return (
     <li className="row plan-budget-row">
       <div className="row-main">
         <div className="plan-budget-line">
           <span className="row-title">{rule.merchant_name}</span>
           <span className="num plan-budget-figures">{formatMinor(rule.expected_amount_minor)}</span>
+          {creep ? <span className="plan-price-badge">{creep.badge}</span> : null}
         </div>
         <div className="plan-budget-line">
           <span className="secondary-text">{meta}</span>

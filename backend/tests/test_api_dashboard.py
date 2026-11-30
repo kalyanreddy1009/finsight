@@ -65,7 +65,13 @@ def build_known_ledger(env: ApiEnv) -> dict[str, str]:
 def add_obligations(env: ApiEnv, ids: dict[str, str]) -> None:
     with env.db() as conn:
         conn.execute("INSERT INTO merchants (id, canonical_name) VALUES ('m1', 'Landlord')")
-        conn.execute("INSERT INTO merchants (id, canonical_name) VALUES ('m2', 'Netflix')")
+        # Netflix is a bundled library merchant seeded at startup: reuse it rather than insert a duplicate.
+        netflix = conn.execute(
+            "SELECT id FROM merchants WHERE canonical_name = 'Netflix' COLLATE NOCASE"
+        ).fetchone()
+        netflix_id = netflix["id"] if netflix else "m2"
+        if netflix is None:
+            conn.execute("INSERT INTO merchants (id, canonical_name) VALUES (?, 'Netflix')", (netflix_id,))
         rule = (
             "INSERT INTO recurring_rules (id, merchant_id, category_id, expected_amount_minor, "
             "moving_avg_amount_minor, frequency, next_expected_date, is_mandatory, is_active) "
@@ -74,7 +80,7 @@ def add_obligations(env: ApiEnv, ids: dict[str, str]) -> None:
         for rule_id, merchant, amount, due, mandatory, active in (
             ("r1", "m1", 20_000, "2026-11-20", 1, 1),  # in 30d, not in 7d
             ("r2", "m1", 5_000, "2026-11-15", 1, 1),  # in both
-            ("r3", "m2", 7_000, "2026-11-14", 0, 1),  # optional: listed, not an obligation
+            ("r3", netflix_id, 7_000, "2026-11-14", 0, 1),  # optional: listed, not an obligation
             ("r4", "m1", 11_111, "2026-12-20", 1, 1),  # beyond 30 days
             ("r5", "m1", 22_222, "2026-11-16", 1, 0),  # inactive
         ):

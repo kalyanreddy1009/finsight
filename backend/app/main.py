@@ -9,7 +9,7 @@ from app.api.v1.router import api_router
 from app.core import security
 from app.core.config import Settings, get_settings
 from app.database.migrate import apply_migrations
-from app.database.seed import seed_system_accounts
+from app.database.seed import seed_merchant_library, seed_system_accounts
 from app.database.session import connect
 
 _CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -22,6 +22,7 @@ def _prepare_database(settings: Settings) -> None:
     try:
         apply_migrations(conn)
         seed_system_accounts(conn)
+        seed_merchant_library(conn)
     finally:
         conn.close()
 

@@ -1,20 +1,32 @@
-"""Rule-based merchant and category matcher (exact VPA, then alias substring/regex)."""
+"""Rule-based merchant and category matcher.
+
+Stages, in order: exact VPA, user descriptor alias, existing merchant regex/substring alias,
+library descriptor alias, fuzzy descriptor match. The user's own rules always outrank the bundled
+library. Only the first four can reach the auto-approve threshold.
+"""
 
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
 from app.database import seed
+from app.ingestion.merchant_cleaner import descriptor_key, key_similarity
 
 VPA_CONFIDENCE = 0.99
+DESCRIPTOR_CONFIDENCE = 0.97
 ALIAS_CONFIDENCE = 0.96
+FUZZY_CONFIDENCE = 0.80
+FUZZY_MIN_RATIO = 0.85
 MAX_PATTERN_LENGTH = 200
 MAX_MATCH_TEXT_LENGTH = 200
 REGEX_PREFIX = "re:"
 # A quantified group such as (a+)+ can backtrack catastrophically; such patterns are never run.
 _QUANTIFIED_GROUP = re.compile(r"\)\s*[+*{]")
+
+Stage = Literal["VPA", "LIBRARY_ALIAS", "USER_ALIAS", "ALIAS", "FUZZY", "NONE"]
 
 
 @dataclass(frozen=True)
@@ -22,7 +34,23 @@ class CategoryMatch:
     merchant_id: str | None
     category_id: str
     confidence: float
-    stage: str  # 'VPA' | 'ALIAS' | 'NONE'
+    stage: Stage
+
+
+@dataclass(frozen=True)
+class AliasEntry:
+    descriptor_key: str
+    merchant_id: str
+    source: str  # 'LIBRARY' | 'USER'
+
+
+@dataclass(frozen=True)
+class MerchantIndex:
+    """Merchants and descriptor aliases loaded once per batch; aliases are longest-first."""
+
+    merchants: tuple[sqlite3.Row, ...]
+    by_id: Mapping[str, sqlite3.Row]
+    aliases: tuple[AliasEntry, ...]
 
 
 def _uncategorized_id(direction: str) -> str:
@@ -66,7 +94,7 @@ def _usable_category(conn: sqlite3.Connection, category_id: str | None, directio
 
 
 def _result(
-    conn: sqlite3.Connection, merchant: sqlite3.Row, direction: str, confidence: float, stage: str
+    conn: sqlite3.Connection, merchant: sqlite3.Row, direction: str, confidence: float, stage: Stage
 ) -> CategoryMatch:
     category_id = _usable_category(conn, merchant["default_category_id"], direction)
     if category_id is None:
@@ -74,12 +102,47 @@ def _result(
     return CategoryMatch(merchant["id"], category_id, confidence, stage)
 
 
-def load_merchants(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Merchants in deterministic matching order; load once and pass to ``categorize``."""
-    return conn.execute(
-        "SELECT id, upi_vpa_patterns, aliases_json, default_category_id FROM merchants "
+def _alias_order(entry: AliasEntry) -> tuple[int, bool, str]:
+    """Longest key first; on equal length a USER alias beats a LIBRARY one; then by key."""
+    return (-len(entry.descriptor_key), entry.source != "USER", entry.descriptor_key)
+
+
+def load_merchants(conn: sqlite3.Connection) -> MerchantIndex:
+    """Merchants and aliases for a batch; load once and pass to ``categorize``."""
+    merchants = conn.execute(
+        "SELECT id, canonical_name, upi_vpa_patterns, aliases_json, default_category_id FROM merchants "
         "ORDER BY canonical_name, id"
     ).fetchall()
+    alias_rows = conn.execute("SELECT descriptor_key, merchant_id, source FROM merchant_aliases").fetchall()
+    aliases = sorted(
+        (AliasEntry(r["descriptor_key"], r["merchant_id"], r["source"]) for r in alias_rows), key=_alias_order
+    )
+    return MerchantIndex(tuple(merchants), {m["id"]: m for m in merchants}, tuple(aliases))
+
+
+def match_descriptor_alias(index: MerchantIndex, key: str, *, source: str | None = None) -> AliasEntry | None:
+    """First alias (longest, USER first on ties) whose key appears in ``key`` as whole tokens.
+
+    ``source`` restricts the search to 'USER' or 'LIBRARY' aliases.
+    """
+    padded = f" {key} "
+    for entry in index.aliases:
+        if source is not None and entry.source != source:
+            continue
+        if f" {entry.descriptor_key} " in padded:
+            return entry
+    return None
+
+
+def _fuzzy_alias(index: MerchantIndex, key: str) -> AliasEntry | None:
+    """Alias whose key is most similar to ``key`` at or above FUZZY_MIN_RATIO."""
+    best: AliasEntry | None = None
+    best_ratio = 0.0
+    for entry in index.aliases:
+        ratio = key_similarity(key, entry.descriptor_key, FUZZY_MIN_RATIO)
+        if ratio >= FUZZY_MIN_RATIO and ratio > best_ratio:
+            best, best_ratio = entry, ratio
+    return best
 
 
 def categorize(
@@ -88,17 +151,27 @@ def categorize(
     clean_description: str,
     extracted_vpa: str | None,
     direction: str,
-    merchants: Sequence[sqlite3.Row] | None = None,
+    merchants: MerchantIndex | None = None,
 ) -> CategoryMatch:
     """Match a row to a merchant/category; fall back to Uncategorized with confidence 0.0."""
-    if merchants is None:
-        merchants = load_merchants(conn)
+    index = load_merchants(conn) if merchants is None else merchants
     if extracted_vpa:
         vpa = extracted_vpa.lower()
-        for merchant in merchants:
+        for merchant in index.merchants:
             if vpa in (p.lower() for p in _json_strings(merchant["upi_vpa_patterns"])):
                 return _result(conn, merchant, direction, VPA_CONFIDENCE, "VPA")
-    for merchant in merchants:
+    key = descriptor_key(clean_description)
+    user = match_descriptor_alias(index, key, source="USER") if key else None
+    if user is not None:
+        return _result(conn, index.by_id[user.merchant_id], direction, DESCRIPTOR_CONFIDENCE, "USER_ALIAS")
+    for merchant in index.merchants:
         if any(_alias_matches(a, clean_description) for a in _json_strings(merchant["aliases_json"])):
             return _result(conn, merchant, direction, ALIAS_CONFIDENCE, "ALIAS")
+    library = match_descriptor_alias(index, key, source="LIBRARY") if key else None
+    if library is not None:
+        merchant = index.by_id[library.merchant_id]
+        return _result(conn, merchant, direction, DESCRIPTOR_CONFIDENCE, "LIBRARY_ALIAS")
+    fuzzy = _fuzzy_alias(index, key) if key else None
+    if fuzzy is not None:
+        return _result(conn, index.by_id[fuzzy.merchant_id], direction, FUZZY_CONFIDENCE, "FUZZY")
     return CategoryMatch(None, _uncategorized_id(direction), 0.0, "NONE")

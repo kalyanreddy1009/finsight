@@ -4,6 +4,7 @@ import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import "../../styles/transactions.css";
+import { MerchantReviewSection } from "./MerchantReviewSection";
 import { QuickAddDialog } from "./QuickAddDialog";
 import { TransactionDetailDialog } from "./TransactionDetailDialog";
 import { TransactionFilters } from "./TransactionFilters";
@@ -57,6 +58,7 @@ export function TransactionsPage() {
         onChange={setFilters}
       />
       <TransactionList view={list} filtersActive={filtersActive} onSelect={setSelected} onAdd={openAdd} />
+      <MerchantReviewSection onLinked={reloadList} />
       <QuickAddDialog
         open={addOpen}
         accounts={references.accounts}

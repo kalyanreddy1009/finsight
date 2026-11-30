@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { commitStatement, type CommitResult, type Statement, type StatementRow } from "../../api/statements";
 import { Button } from "../../components/Button";
 import { messageFor } from "./format";
@@ -26,13 +26,21 @@ export function commitBlocker(pending: number, difference: number | null): strin
 
 export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) {
   const [committing, setCommitting] = useState(false);
+  // Synchronous re-entry guard: a second click before the state update must not send a second commit.
+  const inFlight = useRef(false);
   const [result, setResult] = useState<CommitResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pending = rows.filter((row) => row.row_status === "PENDING_REVIEW").length;
   const readOnly = statement.processing_status !== "REVIEW_REQUIRED";
   const blocker = commitBlocker(pending, statement.reconciliation_diff_minor);
 
+  // Busy until the commit fails: a success keeps the guard set and hides the button (see below), so a
+  // repeat click cannot commit again.
   async function handleCommit() {
+    if (inFlight.current || committing) {
+      return;
+    }
+    inFlight.current = true;
     setCommitting(true);
     setError(null);
     try {
@@ -40,9 +48,9 @@ export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) 
       setResult(outcome);
       onCommitted();
     } catch (failure) {
-      setError(messageFor(failure));
-    } finally {
+      inFlight.current = false;
       setCommitting(false);
+      setError(messageFor(failure));
     }
   }
 
@@ -53,11 +61,16 @@ export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) 
       </h2>
       {result ? <CommitOutcomeText outcome={result} /> : null}
       {!result && readOnly ? <p className="empty-state">This statement is already committed.</p> : null}
-      {readOnly ? null : (
+      {readOnly || result !== null ? null : (
         <>
           {blocker ? <p className="empty-state">{blocker}</p> : null}
           <div>
-            <Button variant="primary" disabled={blocker !== null || committing} onClick={() => void handleCommit()}>
+            <Button
+              variant="primary"
+              disabled={blocker !== null}
+              aria-disabled={committing || undefined}
+              onClick={() => void handleCommit()}
+            >
               {committing ? "Committing…" : "Commit Statement"}
             </Button>
           </div>

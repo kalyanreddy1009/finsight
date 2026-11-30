@@ -759,3 +759,41 @@ def test_due_mandatory_bill_and_goal_lock_change_dashboard_figures(env: ApiEnv) 
     with_lock = summary(env)["safe_to_spend"]
     assert with_lock["goal_locks_minor"] == 75_000
     assert with_lock["safe_to_spend_minor"] == with_bill["safe_to_spend"]["safe_to_spend_minor"] - 75_000
+
+
+# ------------------------------------------------------- recurring price creep
+
+
+def test_list_recurring_price_creep_fields_are_empty_without_charges(env: ApiEnv) -> None:
+    rule = create_rule(env, env.category("Dining"))
+    assert rule["latest_charge_minor"] is None
+    assert rule["is_price_creep"] is False
+    row = env.client.get(f"{API}/recurring").json()["data"][0]
+    assert row["latest_charge_minor"] is None
+    assert row["latest_charge_date"] is None
+    assert row["price_change_bps"] is None
+    assert row["is_price_creep"] is False
+
+
+def test_list_recurring_flags_price_creep_from_latest_expense(env: ApiEnv) -> None:
+    dining = env.category("Dining")
+    account = bank(env)
+    create_rule(env, dining, merchant_name="Landlord", expected_amount_minor=20_000)
+    env.expense(account, dining, 20_000, "2026-10-05", description="Landlord")
+    env.expense(account, dining, 21_200, "2026-11-05", description="Landlord rent")
+    row = env.client.get(f"{API}/recurring").json()["data"][0]
+    assert row["latest_charge_minor"] == 21_200
+    assert row["latest_charge_date"] == "2026-11-05"
+    assert row["price_change_bps"] == 600
+    assert row["is_price_creep"] is True
+    assert "price_creep_threshold_pct" not in row
+
+
+def test_list_recurring_applies_the_rule_threshold(env: ApiEnv) -> None:
+    dining = env.category("Dining")
+    rule = create_rule(env, dining, merchant_name="Landlord", expected_amount_minor=20_000)
+    env.expense(bank(env), dining, 20_400, "2026-11-05", description="Landlord")  # +2%
+    assert env.client.get(f"{API}/recurring").json()["data"][0]["is_price_creep"] is False
+    with env.db() as conn:
+        conn.execute("UPDATE recurring_rules SET price_creep_threshold_pct = 1.5 WHERE id = ?", (rule["id"],))
+    assert env.client.get(f"{API}/recurring").json()["data"][0]["is_price_creep"] is True

@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     cloud_ai_enabled: bool = False
     # Local-only AI assistant (Ollama). The host must be loopback; anything else is refused.
     ollama_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "llama3.2:3b"
+    ollama_model: str = "qwen3.5:2b"
     ai_timeout_seconds: int = Field(default=120, gt=0, le=600)
     # Signs access tokens; must be at least 32 bytes. Required to start the API.
     jwt_secret: SecretStr | None = None

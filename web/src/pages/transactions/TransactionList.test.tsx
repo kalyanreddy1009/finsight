@@ -99,6 +99,17 @@ describe("TransactionList", () => {
     expect(screen.queryByRole("button", { name: "Load More" })).toBeNull();
   });
 
+  it("keeps the busy Load More button focusable (aria-disabled, not disabled) so keyboard focus is not lost", () => {
+    renderList(view({ items: [makeTransaction()], nextCursor: "abc", isLoadingMore: true }));
+
+    const busy = screen.getByRole("button", { name: "Loading…" });
+    busy.focus();
+
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(busy);
+  });
+
   it("shows the empty state with an Add Expense button", async () => {
     const user = userEvent.setup();
     const { onAdd } = renderList(view({ items: [] }));

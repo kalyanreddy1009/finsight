@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.database.session import transaction
+from app.finance import price_creep
 
 Record = dict[str, Any]
 
@@ -36,7 +37,7 @@ GOAL_WRITABLE = frozenset(
 RECURRING_SELECT = (
     "SELECT r.id, r.merchant_id, m.canonical_name AS merchant_name, r.category_id, "
     "c.name AS category_name, r.account_id, r.expected_amount_minor, r.frequency, "
-    "r.next_expected_date, r.is_mandatory, r.is_active "
+    "r.next_expected_date, r.is_mandatory, r.is_active, r.price_creep_threshold_pct "
     "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id "
     "JOIN categories c ON c.id = r.category_id"
 )
@@ -282,18 +283,32 @@ def _merchant_id(conn: sqlite3.Connection, name: str) -> str:
     return merchant_id
 
 
-def _recurring_record(row: sqlite3.Row) -> Record:
-    return {**dict(row), "is_mandatory": bool(row["is_mandatory"]), "is_active": bool(row["is_active"])}
+def _recurring_record(rule: Record, charges: dict[str, tuple[int, str]]) -> Record:
+    """Public row shape: the stored threshold is an input to the price-creep check, not an output."""
+    latest_minor, latest_date = charges.get(rule["id"], (None, None))
+    return {
+        **{k: v for k, v in rule.items() if k != "price_creep_threshold_pct"},
+        "is_mandatory": bool(rule["is_mandatory"]),
+        "is_active": bool(rule["is_active"]),
+        "latest_charge_date": latest_date,
+        **price_creep.assess(rule["expected_amount_minor"], latest_minor, rule["price_creep_threshold_pct"]),
+    }
+
+
+def _with_price_creep(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[Record]:
+    rules = [dict(row) for row in rows]
+    charges = price_creep.latest_charges(conn, rules)
+    return [_recurring_record(rule, charges) for rule in rules]
 
 
 def list_recurring(conn: sqlite3.Connection) -> list[Record]:
     rows = conn.execute(f"{RECURRING_SELECT} ORDER BY r.next_expected_date, r.id").fetchall()  # noqa: S608
-    return [_recurring_record(r) for r in rows]
+    return _with_price_creep(conn, rows)
 
 
 def get_recurring(conn: sqlite3.Connection, rule_id: str) -> Record | None:
     row = conn.execute(f"{RECURRING_SELECT} WHERE r.id = ?", (rule_id,)).fetchone()  # noqa: S608
-    return _recurring_record(row) if row else None
+    return _with_price_creep(conn, [row])[0] if row else None
 
 
 def create_recurring(conn: sqlite3.Connection, merchant_name: str, fields: Record) -> str:

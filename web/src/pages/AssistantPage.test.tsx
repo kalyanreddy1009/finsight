@@ -140,7 +140,9 @@ describe("AssistantPage summary", () => {
 
     await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
     const pending = screen.getByRole("button", { name: "Summarising…" }) as HTMLButtonElement;
-    expect(pending.disabled).toBe(true);
+    // In flight: aria-disabled keeps focus on the button; the click is ignored by the summary's guard.
+    expect(pending.disabled).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     resolve({
       insight: {
         summary_headline: "Spending is steady <b>mostly</b>",

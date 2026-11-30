@@ -103,6 +103,8 @@ function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
 
   async function copy() {
+    // Clear the last result first, so a repeat copy or failure is announced again.
+    setCopied("idle");
     try {
       await navigator.clipboard.writeText(command);
       setCopied("done");
@@ -117,7 +119,14 @@ function CopyCommand({ command }: { command: string }) {
       <Button variant="secondary" onClick={() => void copy()}>
         {copied === "done" ? "Copied" : "Copy Command"}
       </Button>
-      {copied === "failed" ? <p className="field-error">Could not copy. Select the command and copy it by hand.</p> : null}
+      <p className="visually-hidden" role="status">
+        {copied === "done" ? "Command copied." : ""}
+      </p>
+      {copied === "failed" ? (
+        <p className="field-error" role="alert">
+          Could not copy. Select the command and copy it by hand.
+        </p>
+      ) : null}
     </div>
   );
 }

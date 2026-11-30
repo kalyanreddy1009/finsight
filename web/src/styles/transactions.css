@@ -486,3 +486,47 @@
     min-height: 2.75rem;
   }
 }
+
+/* Merchants to Review (MerchantReviewSection.tsx): a card below the ledger. Block flow, so the empty status
+   line adds no gap. Rows reuse .row and .row-main (content.css) and the .tx-row-* text classes above. */
+.tx-merchant-review {
+  display: block;
+}
+
+.tx-review-help {
+  margin: var(--space-2) 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+/* The status line stays in the DOM when empty, so a screen reader announces what is written into it. */
+.tx-review-status {
+  margin: var(--space-2) 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tx-review-status:empty {
+  margin: 0;
+}
+
+.tx-review-state,
+.tx-review-list,
+.tx-review-note {
+  margin: var(--space-2) 0 0;
+}
+
+/* Under the name on narrow widths, beside it on wide ones. */
+.tx-review-row {
+  flex-wrap: wrap;
+}
+
+.tx-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

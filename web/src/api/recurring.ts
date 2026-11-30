@@ -16,6 +16,13 @@ export interface RecurringRule {
   next_expected_date: string;
   is_mandatory: boolean;
   is_active: boolean;
+  // Price creep. Optional: an older backend omits them, and absent means no badge.
+  latest_charge_minor?: number | null;
+  // YYYY-MM-DD.
+  latest_charge_date?: string | null;
+  // Integer basis points, e.g. 1200 is +12%.
+  price_change_bps?: number | null;
+  is_price_creep?: boolean;
 }
 
 // POST /recurring body. account_id is omitted when not chosen.

@@ -1,0 +1,86 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { commitStatement, type Statement } from "../../api/statements";
+import { CommitPanel } from "./CommitPanel";
+
+vi.mock("../../api/statements", () => ({ commitStatement: vi.fn() }));
+
+const STATEMENT: Statement = {
+  id: "stmt-1",
+  account_id: "acc-1",
+  statement_kind: "CSV",
+  original_filename: "may.csv",
+  statement_start_date: "2026-05-01",
+  statement_end_date: "2026-05-31",
+  opening_balance_minor: 0,
+  closing_balance_minor: 0,
+  reconciliation_diff_minor: 0,
+  processing_status: "REVIEW_REQUIRED",
+  uploaded_at: "2026-06-01T00:00:00Z",
+  approved_at: null,
+};
+
+function renderPanel() {
+  render(<CommitPanel statement={STATEMENT} rows={[]} onCommitted={vi.fn()} />);
+}
+
+describe("CommitPanel button while the commit is in flight", () => {
+  it("keeps focus on the button and leaves it enabled (aria-disabled, not disabled)", async () => {
+    vi.mocked(commitStatement).mockReset();
+    vi.mocked(commitStatement).mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+
+    const busy = screen.getByRole("button", { name: "Committing…" });
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(busy);
+  });
+
+  it("does not send a second commit when clicked again while in flight", async () => {
+    vi.mocked(commitStatement).mockReset();
+    vi.mocked(commitStatement).mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await user.click(screen.getByRole("button", { name: "Committing…" }));
+
+    expect(commitStatement).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send a second commit after a successful commit, even though the panel stays mounted", async () => {
+    vi.mocked(commitStatement).mockReset();
+    vi.mocked(commitStatement).mockResolvedValue({
+      statement_id: "stmt-1",
+      committed_count: 2,
+      skipped_count: 0,
+      already_committed: false,
+      snapshot_written: true,
+    });
+    const onCommitted = vi.fn();
+    const user = userEvent.setup();
+    render(<CommitPanel statement={STATEMENT} rows={[]} onCommitted={onCommitted} />);
+
+    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await vi.waitFor(() => expect(onCommitted).toHaveBeenCalledTimes(1));
+    // After success the button is either gone or still busy; a click on whichever is present must not commit again.
+    const after = screen.queryByRole("button", { name: /Commit Statement|Committing…/ });
+    if (after !== null) {
+      await user.click(after);
+    }
+
+    expect(commitStatement).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays disabled, with the reason, when the statement is not reconciled", () => {
+    vi.mocked(commitStatement).mockReset();
+    render(<CommitPanel statement={{ ...STATEMENT, reconciliation_diff_minor: null }} rows={[]} onCommitted={vi.fn()} />);
+
+    const button = screen.getByRole("button", { name: "Commit Statement" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+  });
+});

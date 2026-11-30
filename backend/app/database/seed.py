@@ -2,6 +2,8 @@
 
 import sqlite3
 
+from app.ingestion import merchant_library
+
 PENDING_REIMBURSEMENTS_ACCOUNT_ID = "sys-pending-reimbursements"
 OPENING_EQUITY_ACCOUNT_ID = "sys-opening-equity"
 
@@ -40,3 +42,8 @@ def seed_system_accounts(conn: sqlite3.Connection) -> None:
             "is_discretionary, is_system_category) VALUES (?, ?, 'Uncategorized', ?, 0, 1)",
             (category_id, account_id, kind),
         )
+
+
+def seed_merchant_library(conn: sqlite3.Connection) -> None:
+    """Insert the bundled brand library and its descriptor aliases if missing (idempotent)."""
+    merchant_library.seed_library(conn)

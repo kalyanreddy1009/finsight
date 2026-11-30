@@ -11,7 +11,12 @@ export function AppShell() {
 
   async function handleSignOut() {
     setSigningOut(true);
-    await signOut();
+    try {
+      await signOut();
+    } catch {
+      // AuthProvider reports a failed sign-out through its notice; here only the button is re-enabled.
+      setSigningOut(false);
+    }
   }
 
   return (

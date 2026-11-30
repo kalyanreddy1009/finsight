@@ -170,6 +170,21 @@
   white-space: nowrap;
 }
 
+/* Price creep on a bill: the words "Up 12%" carry the meaning; --warning on --well is contrast-tested. */
+.plan-price-badge {
+  align-self: center;
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--well);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  color: var(--warning);
+  white-space: nowrap;
+}
+
 /* Categories: Spending and Income side by side from 48rem, stacked below. */
 .plan-groups {
   display: flex;

@@ -100,4 +100,16 @@ describe("AppShell", () => {
     const pending = await screen.findByRole("button", { name: "Signing Out…" });
     expect((pending as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("re-enables the Sign Out button when signing out is rejected", async () => {
+    const user = userEvent.setup();
+    const signOut = vi.fn(() => Promise.reject(new Error("offline")));
+    renderShell("/", signOut);
+
+    await user.click(screen.getByRole("button", { name: "Sign Out" }));
+
+    expect(signOut).toHaveBeenCalledTimes(1);
+    const button = (await screen.findByRole("button", { name: "Sign Out" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
 });

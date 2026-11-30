@@ -104,6 +104,7 @@ def test_chat_request_shape_and_schema_format() -> None:
         "model": "llama3.2:3b",
         "messages": messages,
         "stream": False,
+        "think": False,
         "keep_alive": "2m",
         "options": {"temperature": 0.2, "num_ctx": 4096},
     }

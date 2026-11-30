@@ -34,7 +34,7 @@ export function TransactionList({ view, filtersActive, onSelect, onAdd }: Transa
         </p>
       ) : null}
       {view.nextCursor !== null ? (
-        <Button className="tx-load-more" onClick={view.loadMore} disabled={view.isLoadingMore}>
+        <Button className="tx-load-more" onClick={view.loadMore} aria-disabled={view.isLoadingMore || undefined}>
           {view.isLoadingMore ? "Loading…" : "Load More"}
         </Button>
       ) : null}

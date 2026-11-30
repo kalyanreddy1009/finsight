@@ -19,6 +19,11 @@ vi.mock("../../api/transactions", () => ({
   reverseTransaction: vi.fn(),
 }));
 vi.mock("../../api/categories", () => ({ listCategories: vi.fn() }));
+vi.mock("../../api/merchants", () => ({
+  listMerchantReview: vi.fn(async () => []),
+  listMerchants: vi.fn(async () => []),
+  linkMerchantAlias: vi.fn(),
+}));
 
 const listTransactions = vi.mocked(transactionsApi.listTransactions);
 const listAccounts = vi.mocked(transactionsApi.listAccountsForPicker);

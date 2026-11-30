@@ -225,3 +225,13 @@ class ChatMessageIn(Body):
 class ChatIn(Body):
     question: ChatText
     history: list[ChatMessageIn] = Field(default_factory=list, max_length=6)
+
+
+# ------------------------------------------------------------------ merchants
+
+
+class MerchantAliasIn(Body):
+    """descriptor_key must already be normalised; the router checks it against the cleaner."""
+
+    descriptor_key: Annotated[StrictStr, Field(min_length=1, max_length=120)]
+    merchant_name: Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]

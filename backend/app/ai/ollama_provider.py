@@ -96,6 +96,7 @@ class OllamaProvider:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "think": False,
             "keep_alive": KEEP_ALIVE,
             "options": {"temperature": TEMPERATURE, "num_ctx": NUM_CTX},
         }

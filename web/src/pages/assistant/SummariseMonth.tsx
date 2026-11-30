@@ -67,7 +67,12 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
 
   return (
     <div className="ai-summary">
-      <Button variant="primary" onClick={() => void summarise()} disabled={pending || aiBusy}>
+      <Button
+        variant="primary"
+        onClick={() => void summarise()}
+        disabled={aiBusy && !pending}
+        aria-disabled={pending || undefined}
+      >
         {pending ? "Summarising…" : "Summarise My Month"}
       </Button>
       {pending ? (

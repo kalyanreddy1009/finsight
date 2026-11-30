@@ -28,11 +28,13 @@
 }
 
 /* Press feedback starts on pointer-down. */
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled="true"]) {
   transform: scale(0.97);
 }
 
-.btn:disabled {
+/* aria-disabled keeps a busy button focusable, so keyboard focus stays on it while its request runs. */
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }
@@ -57,7 +59,8 @@
 }
 
 /* Disabled primary: a neutral well with secondary text, so the label stays readable (6.4:1 light, 9.4:1 dark). */
-.btn-primary:disabled {
+.btn-primary:disabled,
+.btn-primary[aria-disabled="true"] {
   opacity: 1;
   background: var(--well);
   border-color: var(--border);
@@ -66,7 +69,8 @@
   cursor: not-allowed;
 }
 
-.btn-primary:disabled::after {
+.btn-primary:disabled::after,
+.btn-primary[aria-disabled="true"]::after {
   display: none;
 }
 
@@ -84,15 +88,15 @@
 }
 
 @media (hover: hover) {
-  .btn-primary:hover:not(:disabled)::after {
+  .btn-primary:hover:not(:disabled, [aria-disabled="true"])::after {
     opacity: 1;
   }
 
-  .btn-secondary:hover:not(:disabled) {
+  .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--accent);
   }
 
-  .btn-plain:hover:not(:disabled) {
+  .btn-plain:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--accent-soft);
   }
 }

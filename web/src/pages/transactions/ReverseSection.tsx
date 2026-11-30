@@ -16,17 +16,25 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
   const [confirming, setConfirming] = useState(false);
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Synchronous re-entry guard: a second click before the state update must not post a second reversal.
+  const inFlight = useRef(false);
   const idempotencyKey = useRef(crypto.randomUUID());
   useReportBusy(posting, onBusyChange);
 
+  // Busy until the section unmounts or the post fails: a success keeps the guard set, so a repeat click
+  // cannot post again. The key is kept, so a repeat of the same request is de-duplicated by the server.
   async function handlePost() {
+    if (inFlight.current || posting) {
+      return;
+    }
+    inFlight.current = true;
     setPosting(true);
     setError(null);
     try {
       await reverseTransaction(transaction.id, idempotencyKey.current);
-      idempotencyKey.current = crypto.randomUUID();
       onReversed();
     } catch (failure) {
+      inFlight.current = false;
       setPosting(false);
       setError(describeError(failure));
     }
@@ -51,7 +59,7 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
         </p>
       ) : null}
       <div className="tx-action-row">
-        <Button variant="secondary" onClick={handlePost} disabled={posting}>
+        <Button variant="secondary" onClick={handlePost} aria-disabled={posting || undefined}>
           {posting ? "Posting…" : "Post Reversal"}
         </Button>
         <Button variant="plain" onClick={() => setConfirming(false)} disabled={posting}>

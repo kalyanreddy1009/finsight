@@ -23,7 +23,7 @@ The full specification is in [finsight_v2_0_technical_architecture_and_engineeri
 | Bank and card PDF parsers | Not built | PDF uploads are rejected (`NO_PARSER`); needs sample statements |
 | Budgets | Built | Monthly total limit and per-category limits; spending is read from posted ledger entries |
 | Recurring bills | Built | Add, edit, mark paid (advances the next due date only), pause or resume, delete. Editing works in the web client and the API. The merchant cannot be changed after creation |
-| Price-creep detection | Not built | No detection code exists |
+| Price-creep detection | Built | `GET /api/v1/recurring` compares each bill's latest posted expense (matched by merchant, else by description) with its expected amount, in integer basis points. A rise above the bill's threshold (default 5%) shows an "Up N%" badge on the Plan tab. No alerts or renewal reminders yet |
 | Goals | Built | Target, amount set aside, monthly contribution, status (Active, Paused, Completed), priority (1 to 99). Priority can be set and edited in the web client |
 | Investments, CAS import, XIRR screens | Not built | `backend/app/finance/xirr_engine.py` exists; no endpoint or screen uses it |
 | Tax summary | Built | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000 |
@@ -80,7 +80,7 @@ Settings are read from `FINSIGHT_*` environment variables only. The app does not
 | `FINSIGHT_ALLOWED_ORIGINS` | No | JSON list of browser origins allowed to call the API. Empty by default. `"*"` is refused. The Vite dev proxy does not need it. | `'["http://localhost:5173"]'` |
 | `FINSIGHT_CLOUD_AI_ENABLED` | No | Read into settings but nothing uses it yet. | Leave unset |
 | `FINSIGHT_OLLAMA_URL` | No | Address of the local Ollama server. Default `http://127.0.0.1:11434`. The host must be `localhost` or a loopback address (`127.0.0.1`, `::1`, any `127.x.x.x`), with no user name or password. Any other host is refused with `AI_NOT_LOCAL`. | Leave unset unless Ollama listens on another port here |
-| `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `llama3.2:3b`. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you pulled |
+| `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `qwen3.5:2b`. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you pulled |
 | `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one AI request, in whole seconds. Default `120`. Allowed range `1` to `600`. | Leave unset |
 
 Example, with placeholder values only (bash):
@@ -163,8 +163,10 @@ The Assistant tab answers questions with a model that runs on this machine throu
 2. Pull the default model. Its name is the default of `FINSIGHT_OLLAMA_MODEL`:
 
    ```bash
-   ollama pull llama3.2:3b
+   ollama pull qwen3.5:2b
    ```
+
+   Chosen by `backend/scripts/model_eval.py` on a GTX 1050 Ti (4 GB): best number fidelity and tool-call validity of the four small models tried. Any Ollama model can be set with `FINSIGHT_OLLAMA_MODEL`.
 
 3. Start Ollama. The desktop app runs the server in the background. `ollama serve` runs it in a
    terminal. The default address is `http://127.0.0.1:11434`.

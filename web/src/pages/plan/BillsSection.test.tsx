@@ -258,4 +258,74 @@ describe("BillsSection", () => {
     await waitFor(() => expect(deleteRecurring).toHaveBeenCalledWith("gym"));
     await waitFor(() => expect(screen.queryByText("Gym")).toBeNull());
   });
+
+  describe("price creep", () => {
+    const creepRule = ruleFixture({
+      id: "power",
+      merchant_name: "Electricity",
+      expected_amount_minor: 125050,
+      next_expected_date: "2026-12-01",
+      latest_charge_minor: 111650,
+      latest_charge_date: "2026-11-05",
+      price_change_bps: 1200,
+      is_price_creep: true,
+    });
+
+    it("shows an Up percent badge beside the amount and the last charge on the meta line", async () => {
+      vi.mocked(listRecurring).mockResolvedValue([creepRule]);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Electricity");
+      const row = rowOf("Electricity");
+      const badge = within(row).getByText("Up 12%");
+      expect(badge.closest(".plan-budget-line")).toBe(within(row).getByText("₹1,250.50").closest(".plan-budget-line"));
+      expect(within(row).getByText("Monthly · Due 1 Dec 2026 · Last charged ₹1,116.50 on 5 Nov 2026")).toBeTruthy();
+    });
+
+    it("shows one decimal for a rise under 10 percent", async () => {
+      vi.mocked(listRecurring).mockResolvedValue([{ ...creepRule, price_change_bps: 550 }]);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Electricity");
+      expect(within(rowOf("Electricity")).getByText("Up 5.5%")).toBeTruthy();
+    });
+
+    it("hides the badge and the last charge when is_price_creep is false", async () => {
+      vi.mocked(listRecurring).mockResolvedValue([{ ...creepRule, is_price_creep: false }]);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Electricity");
+      const row = rowOf("Electricity");
+      expect(within(row).queryByText(/^Up /)).toBeNull();
+      expect(within(row).queryByText(/Last charged/)).toBeNull();
+    });
+
+    it("hides the badge when the price-creep fields are absent from an older backend", async () => {
+      vi.mocked(listRecurring).mockResolvedValue(rules);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Netflix");
+      expect(screen.queryByText(/^Up \d/)).toBeNull();
+      expect(screen.queryByText(/Last charged/)).toBeNull();
+    });
+
+    it("rounds a rise just over 5 percent up to one decimal so it does not read as 5 percent", async () => {
+      vi.mocked(listRecurring).mockResolvedValue([{ ...creepRule, price_change_bps: 501 }]);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Electricity");
+      expect(within(rowOf("Electricity")).getByText("Up 5.1%")).toBeTruthy();
+    });
+
+    it("omits the last-charge text when the earlier charge is unknown", async () => {
+      vi.mocked(listRecurring).mockResolvedValue([
+        { ...creepRule, latest_charge_minor: null, latest_charge_date: null },
+      ]);
+      render(<BillsSection categories={categories} />);
+
+      await screen.findByText("Electricity");
+      expect(within(rowOf("Electricity")).getByText("Up 12%")).toBeTruthy();
+      expect(within(rowOf("Electricity")).queryByText(/Last charged/)).toBeNull();
+    });
+  });
 });
