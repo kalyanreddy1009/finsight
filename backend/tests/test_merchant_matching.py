@@ -232,4 +232,3 @@ def test_preloaded_index_issues_no_alias_queries(library):
     categorize(library, clean_description="SWIGGYS", extracted_vpa=None, direction="DEBIT", merchants=index)
     library.set_trace_callback(None)
     assert queries == []
-

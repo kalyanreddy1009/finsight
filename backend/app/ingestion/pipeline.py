@@ -5,22 +5,32 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
 from app.database.session import transaction
 from app.ingestion.base_parser import ParsedStatement, StatementParser
+from app.ingestion.card_emi import EmiClass, EmiRow, classify_card_rows
 from app.ingestion.normalizer import (
     IndianBankingNormalizer,
     NormalizationResult,
     NormalizedTransactionCandidate,
 )
 from app.ingestion.rule_categorizer import categorize, load_merchants
+from app.ingestion.transfer_matching import (
+    RowMatch,
+    StageRow,
+    find_linked_duplicate,
+    match_staged_rows,
+)
+from app.ingestion.transfer_review import InvalidTransferUpdateError, apply_review_update
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 AUTO_APPROVE_CONFIDENCE = 0.95
 PROVISIONAL_WINDOW_DAYS = 3
+CARD_SUBTYPE = "CREDIT_CARD"
+MAX_OUTSTANDING_MINOR = 10**15
 STATEMENT_KINDS = ("BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF")
 _PDF_SIGNATURE = b"%PDF-1."
 _EDITABLE_STATUSES = ("PENDING_REVIEW", "AUTO_APPROVED", "USER_APPROVED", "REJECTED", "DUPLICATE")
@@ -80,6 +90,9 @@ class _StagedRow:
     status: str
     duplicate_of: str | None
     provisional_match: str | None
+    balance_verified: bool = False
+    match: RowMatch | None = None
+    emi: EmiClass | None = None
 
 
 # ------------------------------------------------------------------ validation
@@ -100,6 +113,48 @@ def _validate_upload(conn: sqlite3.Connection, account_id: str, content: bytes, 
         raise StatementRejectedError("ACCOUNT_NOT_FOUND: unknown account")
     if not account["is_active"]:
         raise StatementRejectedError("ACCOUNT_INACTIVE: account is not active")
+
+
+def _validate_outstanding(subtype: str, opening: int | None, closing: int | None) -> None:
+    supplied = [v for v in (opening, closing) if v is not None]
+    if not supplied:
+        return
+    if subtype != CARD_SUBTYPE:
+        raise StatementRejectedError(
+            "OUTSTANDING_NOT_APPLICABLE: outstanding amounts apply to credit cards only"
+        )
+    for value in supplied:
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_OUTSTANDING_MINOR:
+            raise StatementRejectedError(
+                "INVALID_OUTSTANDING: outstanding must be a non-negative integer in paise"
+            )
+
+
+def _card_balances(
+    subtype: str, parsed: ParsedStatement, opening: int | None, closing: int | None
+) -> tuple[ParsedStatement, str]:
+    """Apply user-supplied card outstanding amounts and report where the balances came from.
+
+    The ledger keeps a liability as a NEGATIVE balance equal to what is owed, so an outstanding of
+    N paise is the statement balance -N; purchases (debits) then lower it and payments raise it.
+    Per-row stated balances are dropped when outstanding amounts are supplied: card exports state
+    them in the owed-is-positive convention, and the opening/closing check already covers them.
+    """
+    if subtype != CARD_SUBTYPE:
+        return parsed, "STATEMENT"
+    if opening is None and closing is None:
+        has_balances = any(r.stated_running_balance_minor is not None for r in parsed.rows)
+        return parsed, "STATEMENT" if has_balances else "UNVERIFIED"
+    rows = tuple(replace(r, stated_running_balance_minor=None) for r in parsed.rows)
+    return (
+        replace(
+            parsed,
+            rows=rows,
+            opening_balance_minor=parsed.opening_balance_minor if opening is None else -opening,
+            closing_balance_minor=parsed.closing_balance_minor if closing is None else -closing,
+        ),
+        "USER_SUPPLIED",
+    )
 
 
 def _existing_statement_id(conn: sqlite3.Connection, sha256_hex: str) -> str | None:
@@ -181,61 +236,130 @@ def find_provisional_match(
     return None if best is None else best[1]
 
 
+def find_any_duplicate(
+    conn: sqlite3.Connection,
+    account_id: str,
+    *,
+    direction: str,
+    amount_minor: int,
+    external_reference: str | None,
+    dedup_fingerprint: str,
+    exclude_statement_id: str | None = None,
+) -> str | None:
+    """A live transaction, or the transfer/reversal a committed row of this account links to."""
+    kwargs: dict[str, Any] = {
+        "direction": direction,
+        "amount_minor": amount_minor,
+        "external_reference": external_reference,
+        "dedup_fingerprint": dedup_fingerprint,
+        "exclude_statement_id": exclude_statement_id,
+    }
+    return find_duplicate_transaction(conn, account_id, **kwargs) or find_linked_duplicate(
+        conn, account_id, **kwargs
+    )
+
+
+def _account_subtype(conn: sqlite3.Connection, account_id: str) -> str:
+    return conn.execute("SELECT account_subtype FROM accounts WHERE id = ?", (account_id,)).fetchone()[0]
+
+
+def _row_status(
+    duplicate_of: str | None,
+    emi: EmiClass | None,
+    match: RowMatch | None,
+    ready: bool,
+    category_auto: bool,
+) -> str:
+    """Staging status; ``ready`` means the row's balance is verified and the statement reconciles."""
+    if duplicate_of:
+        return "DUPLICATE"
+    approved, pending = "AUTO_APPROVED", "PENDING_REVIEW"
+    if emi is not None:
+        return approved if emi.kind and ready else pending
+    if match is not None and match.status == "SUGGESTED":
+        return pending
+    if match is not None and (match.status == "AUTO" or match.reversal_role == "REVERSAL"):
+        return approved if ready else pending
+    return approved if category_auto and ready else pending
+
+
 def _stage_rows(
     conn: sqlite3.Connection,
     account_id: str,
     parsed: ParsedStatement,
     result: NormalizationResult,
     reconciled: bool,
+    trust_total: bool = False,
 ) -> list[_StagedRow]:
+    pairs = list(zip(parsed.rows, result.candidates, strict=True))
+    duplicates = {
+        c.row_index: find_any_duplicate(
+            conn, account_id, direction=c.direction, amount_minor=c.amount_minor,
+            external_reference=c.external_utr, dedup_fingerprint=c.dedup_fingerprint,
+        )
+        for _, c in pairs
+    }  # fmt: skip
+    emi = _emi_classes(conn, account_id, result.candidates, duplicates)
+    stage_rows = [
+        StageRow(c.row_index, c.tx_date, c.direction, c.amount_minor, c.raw_description, c.extracted_vpa)
+        for c in result.candidates
+        if duplicates[c.row_index] is None and c.row_index not in emi
+    ]
+    matches = match_staged_rows(conn, account_id, stage_rows)
     claimed: set[str] = set()
     staged: list[_StagedRow] = []
     merchants = load_merchants(conn)
-    for raw, c in zip(parsed.rows, result.candidates, strict=True):
-        duplicate_of = find_duplicate_transaction(
-            conn,
-            account_id,
-            direction=c.direction,
-            amount_minor=c.amount_minor,
-            external_reference=c.external_utr,
-            dedup_fingerprint=c.dedup_fingerprint,
-        )
-        match = categorize(
-            conn,
-            clean_description=c.clean_description,
-            extracted_vpa=c.extracted_vpa,
-            direction=c.direction,
-            merchants=merchants,
-        )
+    for raw, c in pairs:
+        duplicate_of, row_emi, match = duplicates[c.row_index], emi.get(c.row_index), matches.get(c.row_index)
+        cat = categorize(
+            conn, clean_description=c.clean_description, extracted_vpa=c.extracted_vpa,
+            direction=c.direction, merchants=merchants,
+        )  # fmt: skip
         provisional = None
         if duplicate_of is None:
             provisional = find_provisional_match(
-                conn,
-                account_id,
-                direction=c.direction,
-                amount_minor=c.amount_minor,
-                tx_date=c.tx_date,
-                external_reference=c.external_utr,
-                claimed=claimed,
-            )
+                conn, account_id, direction=c.direction, amount_minor=c.amount_minor,
+                tx_date=c.tx_date, external_reference=c.external_utr, claimed=claimed,
+            )  # fmt: skip
         if provisional:
             claimed.add(provisional)
-        auto = match.confidence >= AUTO_APPROVE_CONFIDENCE and c.balance_verified and reconciled
-        status = "DUPLICATE" if duplicate_of else ("AUTO_APPROVED" if auto else "PENDING_REVIEW")
+        verified = c.balance_verified or (trust_total and reconciled)
+        status = _row_status(
+            duplicate_of, row_emi, match, verified and reconciled, cat.confidence >= AUTO_APPROVE_CONFIDENCE
+        )
         staged.append(
             _StagedRow(
                 c,
                 raw.page_number,
                 raw.stated_running_balance_minor,
-                match.merchant_id,
-                match.category_id,
-                match.confidence,
+                cat.merchant_id,
+                cat.category_id,
+                cat.confidence,
                 status,
                 duplicate_of,
                 provisional,
+                verified,
+                match,
+                row_emi,
             )  # fmt: skip
         )
     return staged
+
+
+def _emi_classes(
+    conn: sqlite3.Connection,
+    account_id: str,
+    candidates: Sequence[NormalizedTransactionCandidate],
+    duplicates: dict[int, str | None],
+) -> dict[int, EmiClass]:
+    if _account_subtype(conn, account_id) != "CREDIT_CARD":
+        return {}
+    rows = [
+        EmiRow(c.row_index, c.direction, c.amount_minor, c.raw_description)
+        for c in candidates
+        if duplicates[c.row_index] is None
+    ]
+    return classify_card_rows(conn, account_id, rows)
 
 
 # ----------------------------------------------------------------------- writes
@@ -249,6 +373,7 @@ def _insert_statement(
     file_info: tuple[str, str],
     parsed: ParsedStatement,
     computed: int,
+    balance_source: str,
 ) -> None:
     statement_id, account_id = ids
     sha, path = file_info
@@ -256,33 +381,42 @@ def _insert_statement(
         "INSERT INTO statements (id, account_id, statement_kind, original_filename, file_hash_sha256, "
         "layout_fingerprint, parser_name, parser_version, storage_path, statement_start_date, "
         "statement_end_date, opening_balance_minor, closing_balance_minor, computed_closing_minor, "
-        "reconciliation_diff_minor, processing_status) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
+        "reconciliation_diff_minor, balance_source, processing_status) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
         (
             statement_id, account_id, kind, filename, sha, parsed.layout_fingerprint, parsed.parser_name,
             parsed.parser_version, path, parsed.statement_start_date.isoformat(),
             parsed.statement_end_date.isoformat(), parsed.opening_balance_minor,
             parsed.closing_balance_minor, computed, computed - parsed.closing_balance_minor,
+            balance_source,
         ),
     )  # fmt: skip
 
 
+_ROW_COLUMNS = (
+    "id, statement_id, row_index, page_number, tx_date, raw_description, clean_description, channel, "
+    "extracted_vpa, external_reference, dedup_fingerprint, amount_minor, direction, stated_balance_minor, "
+    "balance_verified, merchant_id, suggested_category_id, confidence_score, row_status, "
+    "duplicate_of_transaction_id, provisional_match_transaction_id, transfer_status, transfer_account_id, "
+    "transfer_counterpart_tx_id, transfer_score, transfer_reasons, reversal_role, emi_kind, review_hint"
+)
+
+
 def _insert_rows(conn: sqlite3.Connection, statement_id: str, staged: Sequence[_StagedRow]) -> None:
+    placeholders = ", ".join("?" * len(_ROW_COLUMNS.split(",")))
     for s in staged:
-        c = s.candidate
+        c, m = s.candidate, s.match or RowMatch()
+        emi_kind = s.emi.kind if s.emi else None
+        hint = (s.emi.hint if s.emi else None) or m.hint
         conn.execute(
-            "INSERT INTO statement_rows (id, statement_id, row_index, page_number, tx_date, "
-            "raw_description, clean_description, channel, extracted_vpa, external_reference, "
-            "dedup_fingerprint, amount_minor, direction, stated_balance_minor, balance_verified, "
-            "merchant_id, suggested_category_id, confidence_score, row_status, "
-            "duplicate_of_transaction_id, provisional_match_transaction_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO statement_rows ({_ROW_COLUMNS}) VALUES ({placeholders})",  # noqa: S608
             (
                 str(uuid.uuid4()), statement_id, c.row_index, s.page_number, c.tx_date.isoformat(),
                 c.raw_description, c.clean_description, c.channel, c.extracted_vpa, c.external_utr,
                 c.dedup_fingerprint, c.amount_minor, c.direction, s.stated_balance_minor,
-                int(c.balance_verified), s.merchant_id, s.category_id, s.confidence, s.status,
-                s.duplicate_of, s.provisional_match,
+                int(s.balance_verified), s.merchant_id, s.category_id, s.confidence, s.status,
+                s.duplicate_of, s.provisional_match, m.status or "NONE", m.account_id,
+                m.counterpart_tx_id, m.score, m.reasons_json(), m.reversal_role, emi_kind, hint,
             ),
         )  # fmt: skip
 
@@ -327,8 +461,12 @@ def ingest_statement(
     parsers: Sequence[StatementParser],
     document_store: Any,
     verify_layout: Callable[[str | None, str], None],
+    opening_outstanding_minor: int | None = None,
+    closing_outstanding_minor: int | None = None,
 ) -> IngestResult:
     _validate_upload(conn, account_id, content, statement_kind)
+    subtype = _account_subtype(conn, account_id)
+    _validate_outstanding(subtype, opening_outstanding_minor, closing_outstanding_minor)
     sha = hashlib.sha256(content).hexdigest()
     if (existing := _existing_statement_id(conn, sha)) is not None:
         raise DuplicateStatementError(existing)
@@ -337,18 +475,22 @@ def ingest_statement(
         raise StatementRejectedError("NO_PARSER: no parser recognises this statement")
     parsed = parser.parse(content, filename)
     verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
+    parsed, balance_source = _card_balances(
+        subtype, parsed, opening_outstanding_minor, closing_outstanding_minor
+    )
     result = IndianBankingNormalizer.normalize_and_verify_rows(
         account_id, parsed.opening_balance_minor, parsed.closing_balance_minor, list(parsed.rows)
     )
     diff = result.final_computed_balance_minor - parsed.closing_balance_minor
-    staged = _stage_rows(conn, account_id, parsed, result, not result.mismatches and diff == 0)
+    reconciled = not result.mismatches and diff == 0
+    staged = _stage_rows(conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED")
     statement_id = str(uuid.uuid4())
     try:
         with transaction(conn):
             path = document_store.save(content, sha)
             _insert_statement(
                 conn, (statement_id, account_id), statement_kind, filename, (sha, path), parsed,
-                result.final_computed_balance_minor,
+                result.final_computed_balance_minor, balance_source,
             )  # fmt: skip
             _insert_rows(conn, statement_id, staged)
             _insert_mismatches(conn, statement_id, parsed, result)
@@ -365,11 +507,15 @@ def ingest_statement(
 
 # ------------------------------------------------------------------ review API
 
+_BALANCE_NOTES = {
+    "UNVERIFIED": "The balance could not be verified: the file has no balance column and no "
+    "opening/closing outstanding was supplied.",
+}
 _SUMMARY_SQL = (
     "SELECT id, account_id, statement_kind, original_filename, parser_name, parser_version, "
     "statement_start_date, statement_end_date, opening_balance_minor, closing_balance_minor, "
-    "computed_closing_minor, reconciliation_diff_minor, processing_status, uploaded_at, approved_at "
-    "FROM statements WHERE id = ?"
+    "computed_closing_minor, reconciliation_diff_minor, balance_source, processing_status, "
+    "uploaded_at, approved_at FROM statements WHERE id = ?"
 )
 
 
@@ -383,7 +529,16 @@ def get_review(conn: sqlite3.Connection, statement_id: str) -> StatementReview:
     errors = conn.execute(
         "SELECT * FROM import_errors WHERE statement_id = ? ORDER BY row_index, id", (statement_id,)
     ).fetchall()
-    return StatementReview(dict(stmt), tuple(dict(r) for r in rows), tuple(dict(e) for e in errors))
+    summary = dict(stmt)
+    summary["balance_note"] = _BALANCE_NOTES.get(summary["balance_source"])
+    return StatementReview(summary, tuple(_row_dict(r) for r in rows), tuple(dict(e) for e in errors))
+
+
+def _row_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """A staged row as a dict; the reason codes are decoded from their JSON column."""
+    out = dict(row)
+    out["transfer_reasons"] = json.loads(out["transfer_reasons"]) if out["transfer_reasons"] else []
+    return out
 
 
 def get_statement_row(conn: sqlite3.Connection, row_id: str) -> dict[str, Any]:
@@ -391,7 +546,7 @@ def get_statement_row(conn: sqlite3.Connection, row_id: str) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM statement_rows WHERE id = ?", (row_id,)).fetchone()
     if row is None:
         raise RowNotFoundError("Unknown statement row.")
-    return dict(row)
+    return _row_dict(row)
 
 
 def update_row(
@@ -400,19 +555,21 @@ def update_row(
     *,
     row_status: str | None = None,
     suggested_category_id: str | None = None,
+    transfer_decision: str | None = None,
+    transfer_account_id: str | None = None,
+    emi_kind: str | None = None,
 ) -> None:
-    """Review a staged row: approve, reject or re-queue it, and/or change its category."""
-    if row_status is None and suggested_category_id is None:
+    """Review a staged row: approve, reject or re-queue it, change its category, or settle whether
+    it is a transfer (accept the suggestion, pick another own account, or "not a transfer") or a
+    card EMI row. Accepting a transfer or EMI kind approves a pending row unless a status is given.
+    """
+    changes = (row_status, suggested_category_id, transfer_decision, transfer_account_id, emi_kind)
+    if all(change is None for change in changes):
         raise InvalidRowUpdateError("Nothing to update.")
     if row_status is not None and row_status not in _TARGET_STATUSES:
         raise InvalidRowUpdateError("Row status cannot be set to that value.")
     with transaction(conn):
-        row = conn.execute(
-            "SELECT r.id, r.row_status, r.direction, r.duplicate_override, s.processing_status "
-            "FROM statement_rows r "
-            "JOIN statements s ON s.id = r.statement_id WHERE r.id = ?",
-            (row_id,),
-        ).fetchone()
+        row = conn.execute(_ROW_EDIT_SQL, (row_id,)).fetchone()
         if row is None:
             raise RowNotFoundError("Unknown statement row.")
         if row["processing_status"] != "REVIEW_REQUIRED" or row["row_status"] not in _EDITABLE_STATUSES:
@@ -426,11 +583,28 @@ def update_row(
                 "UPDATE statement_rows SET suggested_category_id = ? WHERE id = ?",
                 (suggested_category_id, row_id),
             )
+        try:
+            approves = apply_review_update(
+                conn, row, decision=transfer_decision, transfer_account_id=transfer_account_id,
+                emi_kind=emi_kind,
+            )  # fmt: skip
+        except InvalidTransferUpdateError as exc:
+            raise InvalidRowUpdateError(str(exc)) from None
+        if row_status is None and approves and row["row_status"] == "PENDING_REVIEW":
+            row_status = "USER_APPROVED"
         if row_status is not None:
             conn.execute(
                 "UPDATE statement_rows SET row_status = ?, duplicate_override = ? WHERE id = ?",
                 (row_status, 1 if is_duplicate else row["duplicate_override"], row_id),
             )
+
+
+_ROW_EDIT_SQL = (
+    "SELECT r.id, r.row_status, r.direction, r.duplicate_override, r.transfer_status, "
+    "r.transfer_account_id, s.processing_status, s.account_id AS statement_account_id, "
+    "a.account_subtype AS statement_account_subtype FROM statement_rows r "
+    "JOIN statements s ON s.id = r.statement_id JOIN accounts a ON a.id = s.account_id WHERE r.id = ?"
+)
 
 
 def _check_category(conn: sqlite3.Connection, category_id: str, direction: str) -> None:

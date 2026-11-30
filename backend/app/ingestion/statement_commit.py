@@ -12,15 +12,23 @@ from app.database.session import transaction
 from app.finance.ledger_service import LedgerService
 from app.ingestion.pipeline import (
     StatementNotFoundError,
-    find_duplicate_transaction,
+    find_any_duplicate,
     find_provisional_match,
 )
+from app.ingestion.transfer_commit import is_special_row, post_special_row, refresh_matches
 
 _APPROVED_ROW_STATUSES = ("AUTO_APPROVED", "USER_APPROVED")
 
 
 class StatementNotReconciledError(Exception):
     """The statement cannot be committed yet (unreconciled, import errors or pending rows)."""
+
+
+class StatementOutOfOrderError(Exception):
+    """An older statement is being committed after newer ledger history of the same account.
+
+    The message is plain text meant to be shown to the user as is.
+    """
 
 
 @dataclass(frozen=True)
@@ -44,14 +52,17 @@ def commit_statement(conn: sqlite3.Connection, statement_id: str, *, idempotency
         if stmt["processing_status"] != "REVIEW_REQUIRED":
             raise ValueError("Statement is not awaiting review.")
         _require_committable(conn, stmt)
+        _require_in_order(conn, stmt)
         ledger = LedgerService(conn)
         _post_opening_balance(conn, ledger, stmt)
+        refresh_matches(conn, stmt)
         rows = conn.execute(
             "SELECT * FROM statement_rows WHERE statement_id = ? ORDER BY row_index", (statement_id,)
         ).fetchall()
         committed = 0
         claimed: set[str] = set()
-        for row in rows:
+        # Reversal credits go last so the debit they cancel is already in the ledger.
+        for row in sorted(rows, key=lambda r: (r["reversal_role"] == "REVERSAL", r["row_index"])):
             if row["row_status"] not in _APPROVED_ROW_STATUSES:
                 continue
             provisional_id = _recheck_row(conn, stmt, row, claimed)
@@ -75,7 +86,7 @@ def _recheck_row(
     transaction, otherwise the provisional transaction id to upgrade, or None.
     """
     if not row["duplicate_override"]:
-        duplicate_of = find_duplicate_transaction(
+        duplicate_of = find_any_duplicate(
             conn,
             stmt["account_id"],
             direction=row["direction"],
@@ -91,6 +102,8 @@ def _recheck_row(
                 (duplicate_of, row["id"]),
             )
             return _DUPLICATE
+    if is_special_row(row):
+        return None  # transfers, reversals and EMI rows never upgrade a provisional expense
     provisional_id = find_provisional_match(
         conn,
         stmt["account_id"],
@@ -109,6 +122,30 @@ def _recheck_row(
     return provisional_id
 
 
+def _require_in_order(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
+    """Statements of one account must be committed oldest first.
+
+    A committed statement of this account that starts after this one, or an opening-balance entry
+    dated after this statement's start, means newer history is already posted; posting older rows
+    now would leave the opening balance and the transfer pairings wrong. A statement with the SAME
+    start date (a re-import or an overlap) is fine, and so are entries booked from ANOTHER
+    account's statement (transfers).
+    """
+    newer = conn.execute(
+        "SELECT 1 FROM statements WHERE account_id = ? AND processing_status = 'APPROVED' "
+        "AND statement_start_date > ? AND id != ? "
+        "UNION ALL SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "WHERE l.account_id = ? AND e.entry_type = 'OPENING_BALANCE' AND e.is_provisional = 0 "
+        "AND e.entry_date > ? LIMIT 1",
+        (
+            stmt["account_id"], stmt["statement_start_date"], stmt["id"],
+            stmt["account_id"], stmt["statement_start_date"],
+        ),
+    ).fetchone()  # fmt: skip
+    if newer is not None:
+        raise StatementOutOfOrderError("Import statements for this account oldest first.")
+
+
 def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
     if stmt["reconciliation_diff_minor"] != 0:
         raise StatementNotReconciledError("Statement does not reconcile to its closing balance.")
@@ -122,16 +159,37 @@ def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
         raise StatementNotReconciledError("Statement still has rows pending review.")
 
 
+def _ledger_balance_before(conn: sqlite3.Connection, account_id: str, start: str) -> int:
+    """Sum of posted, non-provisional journal lines on the account dated before ``start``."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(l.signed_amount_minor), 0) AS bal FROM journal_lines l "
+        "JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "WHERE e.status = 'POSTED' AND e.is_provisional = 0 AND l.account_id = ? AND e.entry_date < ?",
+        (account_id, start),
+    ).fetchone()
+    return int(row["bal"])
+
+
 def _post_opening_balance(conn: sqlite3.Connection, ledger: LedgerService, stmt: sqlite3.Row) -> None:
     opening = stmt["opening_balance_minor"]
     if opening == 0:
         return
-    has_entries = conn.execute(
+    # Only an opening-balance entry, or an earlier entry from a statement OF THIS ACCOUNT, means the
+    # opening is already in the ledger. Entries booked from another account's statement (a transfer)
+    # are not part of this account's statement history: they are netted out so the posted opening
+    # makes the ledger balance at the statement start equal the statement's opening balance.
+    start = stmt["statement_start_date"]
+    already_opened = conn.execute(
         "SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
-        "WHERE l.account_id = ? AND e.is_provisional = 0 LIMIT 1",
-        (stmt["account_id"],),
+        "LEFT JOIN statements s ON s.id = e.source_statement_id "
+        "WHERE l.account_id = ? AND e.is_provisional = 0 AND e.status = 'POSTED' "
+        "AND (e.entry_type = 'OPENING_BALANCE' OR (e.entry_date < ? AND s.account_id = ?)) LIMIT 1",
+        (stmt["account_id"], start, stmt["account_id"]),
     ).fetchone()
-    if has_entries:
+    if already_opened:
+        return
+    opening -= _ledger_balance_before(conn, stmt["account_id"], start)
+    if opening == 0:
         return
     ledger.record_opening_balance(
         account_id=stmt["account_id"],
@@ -149,11 +207,12 @@ def _commit_row(
     row: sqlite3.Row,
     provisional_id: str | None,
 ) -> None:
-    tx_id = None
-    if provisional_id:
-        tx_id = _upgrade_provisional(conn, stmt, row, provisional_id)
+    tx_id = _upgrade_provisional(conn, stmt, row, provisional_id) if provisional_id else None
+    created = False
     if tx_id is None:
-        tx_id = _post_new(ledger, stmt, row)
+        special = post_special_row(conn, ledger, stmt, row)
+        tx_id, created = special if special is not None else (_post_new(ledger, stmt, row), True)
+    if created:
         conn.execute(
             "UPDATE transactions SET review_status = ?, extracted_vpa = ?, confidence_score = ?, "
             "is_verified = ? WHERE id = ?",
