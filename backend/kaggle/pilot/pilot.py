@@ -122,6 +122,8 @@ def setup_python(bundle_src: Path) -> bool:
 
 
 def install_ollama() -> str:
+    # The Ollama installer extracts a .tar.zst archive; the Kaggle image has no zstd.
+    run(["sh", "-c", "apt-get update -qq && apt-get install -y -qq zstd"])
     run(["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"])
     return run(["ollama", "--version"])
 
