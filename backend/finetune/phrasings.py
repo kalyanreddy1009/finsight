@@ -1,6 +1,6 @@
 """Question phrasings for every intent: 12 per intent across six styles, with a stable template id each.
 
-Placeholders are filled by finetune.rendering. Template index 3, 7 and 11 are held out for validation
+Placeholders are filled by finetune.rendering. The last template of each style is held out for validation
 and test (see finetune.splits); the others are used for training only.
 """
 

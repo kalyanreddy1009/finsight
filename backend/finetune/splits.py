@@ -1,7 +1,13 @@
 """Ledger and phrasing splits, and the leakage checks that guard them."""
 
+import argparse
+import itertools
+import json
 import random
+import sys
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 from finetune.phrasings import Template
 
@@ -68,3 +74,96 @@ def _claim(table: dict, key: object, split: str, label: str) -> None:
     owner = table.setdefault(key, split)
     if owner != split:
         raise ValueError(f"{label} crosses splits: {owner} and {split}")
+
+
+SEALED_VARIANT = "sealed"
+LEGACY_VARIANT = "base"  # manifests written before variants existed were the base dataset
+VALUE_SPLITS = (VAL, TEST)
+
+
+@dataclass(frozen=True)
+class BuiltDataset:
+    """One built dataset folder: its variant, its ledgers and its records by split."""
+
+    folder: Path
+    variant: str
+    details: list[dict]
+    records: dict[str, list[dict]]
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def load_dataset(folder: Path) -> BuiltDataset:
+    """Read a built dataset folder. A manifest without a variant key is treated as the base dataset."""
+    folder = Path(folder)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    records = {split: _read_jsonl(folder / f"{split}.jsonl") for split in SPLITS}
+    return BuiltDataset(folder, manifest.get("variant", LEGACY_VARIANT), manifest["ledger_details"], records)
+
+
+def _normal_question(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _questions(dataset: BuiltDataset, splits: tuple[str, ...]) -> set[str]:
+    return {_normal_question(r["question"]) for split in splits for r in dataset.records[split]}
+
+
+def _question_overlaps(first: BuiltDataset, second: BuiltDataset) -> set[str]:
+    """Normalised questions a train split shares with the other variant's val or test, or with the
+    sealed holdout in any split."""
+    found: set[str] = set()
+    for train_side, other in ((first, second), (second, first)):
+        if train_side.variant == other.variant:
+            continue
+        other_splits = SPLITS if other.variant == SEALED_VARIANT else VALUE_SPLITS
+        found |= _questions(train_side, (TRAIN,)) & _questions(other, other_splits)
+    return found
+
+
+def assert_no_cross_variant_leakage(first: Path, second: Path) -> None:
+    """Raise ValueError if two built datasets share a ledger seed, if either is the sealed holdout and the
+    two use a household profile in common, or if a train question's text (case and spacing ignored)
+    appears in the other variant's val or test, or anywhere in the sealed holdout."""
+    left, right = load_dataset(first), load_dataset(second)
+    shared_seeds = {d["seed"] for d in left.details} & {d["seed"] for d in right.details}
+    if shared_seeds:
+        raise ValueError(f"ledger seed(s) shared across variants {left.variant} and {right.variant}: "
+                         f"{sorted(shared_seeds)}")
+    if SEALED_VARIANT in (left.variant, right.variant):
+        shared_profiles = {d["profile"] for d in left.details} & {d["profile"] for d in right.details}
+        if shared_profiles:
+            raise ValueError(f"profile(s) shared with the sealed holdout: {sorted(shared_profiles)}")
+    overlaps = _question_overlaps(left, right)
+    if overlaps:
+        sample = sorted(overlaps)[:3]
+        raise ValueError(f"{len(overlaps)} question(s) in train of one variant appear in the other "
+                         f"({left.variant} vs {right.variant}), e.g. {sample}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`check <dir> <dir>...`: run the cross-variant checks on every pair of built datasets."""
+    parser = argparse.ArgumentParser(description="Leakage checks across built dataset folders.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="Check every pair of dataset folders for leakage.")
+    check.add_argument("folders", nargs="+", type=Path, help="Built dataset folders with a manifest.json.")
+    args = parser.parse_args(argv)
+    if len(args.folders) < 2:
+        parser.error("check needs at least two dataset folders.")
+    failures = []
+    for first, second in itertools.combinations(args.folders, 2):
+        try:
+            assert_no_cross_variant_leakage(first, second)
+        except ValueError as error:
+            failures.append(f"LEAKAGE {first} vs {second}: {error}")
+    for failure in failures:
+        print(failure, file=sys.stderr)
+    if not failures:
+        print(f"No leakage across {len(args.folders)} dataset folders.")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

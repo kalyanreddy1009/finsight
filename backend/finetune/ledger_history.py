@@ -19,7 +19,8 @@ from app.ingestion.rule_categorizer import MerchantIndex, categorize
 from finetune.catalog import SHOPS, Profile, Shop, render_descriptor
 from finetune.months import month_bounds, month_key, parse_key, shift_month
 
-ASSET_ROLES = ("savings", "salary", "cash")
+ASSET_ROLES = ("savings", "salary", "salary2", "cash")
+SALARY_ROLES = ("salary", "salary2")
 CARD_SHARE_PERCENT = 60
 CASH_SHARE_PERCENT = 70
 REFUND_SHARE_PERCENT = 12
@@ -30,7 +31,28 @@ CARD_BILL_DAY = 5
 REFUND_DAYS = (3, 10)
 REFUND_CATEGORY = "Shopping"
 FREELANCE_PAID_PERCENT = 85
+MONTHLY_TRANSFER_INCOME = ("allowance", "pension")
+PERCENT = 100
 Action = Callable[[], None]
+
+
+@dataclass(frozen=True)
+class LedgerKnobs:
+    """Settings a variant may change for one ledger. The defaults give the base dataset."""
+
+    scale_percent: int = PERCENT  # applied to every money amount in the ledger
+    refund_share_percent: int = REFUND_SHARE_PERCENT
+    reversals_per_month: int = 1
+    empty_category: str | None = None  # no discretionary spend in this category in one month
+    all_bills: bool = False  # every catalogue bill is active, not only the profile's
+    creep_bonus_points: int = 0  # added to each bill's price rise, where it has one
+    shops: tuple[Shop, ...] = SHOPS
+    as_of_choices: tuple[date, ...] | None = None  # when set, as_of is drawn from these
+
+
+def scaled(minor: int, percent: int) -> int:
+    """An amount in paise scaled by a whole percentage, rounded down. 100 percent is the identity."""
+    return minor * percent // PERCENT
 
 
 @dataclass(frozen=True)
@@ -71,6 +93,8 @@ class Book:
     pending: dict[str, list[tuple[date, int, Action]]] = field(default_factory=dict)
     sequence: int = 0
     match_cache: dict[tuple[str, str | None], str | None] = field(default_factory=dict)
+    knobs: LedgerKnobs = field(default_factory=LedgerKnobs)
+    empty_month: str | None = None  # the month whose discretionary spend skips knobs.empty_category
 
     @property
     def service(self) -> LedgerService:
@@ -209,7 +233,7 @@ def _maybe_refund(book: Book, posted: Posted) -> None:
     """Some card purchases in the shopping category are refunded, in full or in part, a few days later."""
     if posted.role != "card" or posted.category != REFUND_CATEGORY:
         return
-    if book.rng.randrange(100) >= REFUND_SHARE_PERCENT:
+    if book.rng.randrange(100) >= book.knobs.refund_share_percent:
         return
     tx_date = posted.tx_date + timedelta(days=book.rng.randint(*REFUND_DAYS))
     if tx_date > book.as_of:
@@ -220,11 +244,16 @@ def _maybe_refund(book: Book, posted: Posted) -> None:
 
 
 def schedule_reversal(book: Book, candidates: list[Posted]) -> None:
-    """Reverse one of the month's local expenses, dated on the same day as the original."""
+    """Reverse the month's local expenses, dated on the same day as each original (one by default)."""
     if not candidates:
         return
-    original = book.rng.choice(candidates)
+    count = min(book.knobs.reversals_per_month, len(candidates))
+    originals = [book.rng.choice(candidates)] if count == 1 else book.rng.sample(candidates, count)
+    for original in originals:
+        _schedule_reversal_of(book, original)
 
+
+def _schedule_reversal_of(book: Book, original: Posted) -> None:
     def reverse() -> None:
         if original.tx_id is None or original.role == "card":
             return
@@ -316,39 +345,52 @@ def _settle_card(book: Book, paid_on: date, key: str) -> None:
 
 
 def _post_salary(book: Book, profile: Profile, key: str, first: date, last: date) -> None:
-    tx_date = first.replace(day=book.rng.randint(1, min(SALARY_DAYS, last.day)))
-    amount = book.rng.randint(*profile.income_rupees) * 100
-    schedule_income(
-        book, role="salary", tx_date=tx_date, raw=f"NEFT CR-{profile.payer}-SALARY",
-        amount_minor=amount, category="Salary", key=f"salary:{key}",
-    )  # fmt: skip
-    schedule_transfer(
-        book, source="salary", dest="savings", tx_date=tx_date, raw="TRF TO SAVINGS",
-        amount_minor=amount * SALARY_SWEEP_PERCENT // 100, key=f"sweep:{key}",
-    )  # fmt: skip
+    salary_roles = SALARY_ROLES if profile.income == "dual_salary" else SALARY_ROLES[:1]
+    for role in salary_roles:
+        tag = "" if role == SALARY_ROLES[0] else f"{role}:"
+        tx_date = first.replace(day=book.rng.randint(1, min(SALARY_DAYS, last.day)))
+        amount = scaled(book.rng.randint(*profile.income_rupees) * 100, book.knobs.scale_percent)
+        schedule_income(
+            book, role=role, tx_date=tx_date, raw=f"NEFT CR-{profile.payer}-SALARY",
+            amount_minor=amount, category="Salary", key=f"salary:{tag}{key}",
+        )  # fmt: skip
+        schedule_transfer(
+            book, source=role, dest="savings", tx_date=tx_date, raw="TRF TO SAVINGS",
+            amount_minor=amount * SALARY_SWEEP_PERCENT // 100, key=f"sweep:{tag}{key}",
+        )  # fmt: skip
 
 
 def _post_income(book: Book, profile: Profile, key: str, first: date, last: date) -> None:
     rng = book.rng
-    if profile.income == "salary":
+    percent = book.knobs.scale_percent
+    if profile.income in ("salary", "dual_salary"):
         _post_salary(book, profile, key, first, last)
-    elif profile.income == "allowance":
+    elif profile.income in MONTHLY_TRANSFER_INCOME:
         schedule_income(
             book, role="savings", tx_date=random_day(rng, first, last),
-            raw=f"NEFT CR {profile.payer}", amount_minor=rng.randint(*profile.income_rupees) * 100,
+            raw=f"NEFT CR {profile.payer}",
+            amount_minor=scaled(rng.randint(*profile.income_rupees) * 100, percent),
             category="Other income", key=f"allowance:{key}",
         )  # fmt: skip
     elif rng.randrange(100) < FREELANCE_PAID_PERCENT:
         schedule_income(
             book, role="savings", tx_date=random_day(rng, first, last),
             raw=f"NEFT CR-{profile.payer}-INVOICE {key}",
-            amount_minor=rng.randint(*profile.income_rupees) * 100,
+            amount_minor=scaled(rng.randint(*profile.income_rupees) * 100, percent),
             category="Freelance income", key=f"invoice:{key}",
         )  # fmt: skip
 
 
-def _choose_shop(rng: random.Random) -> Shop:
-    return rng.choices(SHOPS, weights=[shop.weight for shop in SHOPS])[0]
+def _eligible_shops(book: Book, key: str) -> tuple[Shop, ...]:
+    """The shops a month can spend at: all of the knobs' shops, less the empty category in its empty month."""
+    shops = book.knobs.shops
+    if key != book.empty_month or book.knobs.empty_category is None:
+        return shops
+    return tuple(shop for shop in shops if shop.category != book.knobs.empty_category)
+
+
+def _choose_shop(rng: random.Random, shops: tuple[Shop, ...]) -> Shop:
+    return rng.choices(shops, weights=[shop.weight for shop in shops])[0]
 
 
 def _pick_role(book: Book, shop: Shop) -> str:
@@ -362,14 +404,17 @@ def _pick_role(book: Book, shop: Shop) -> str:
 
 def _post_discretionary(book: Book, profile: Profile, key: str, first: date, last: date) -> list[Posted]:
     local: list[Posted] = []
+    shops = _eligible_shops(book, key)
     for number in range(book.rng.randint(*profile.expenses)):
-        shop = _choose_shop(book.rng)
+        shop = _choose_shop(book.rng, shops)
         posted = schedule_expense(
             book,
             role=_pick_role(book, shop),
             tx_date=random_day(book.rng, first, last),
             raw=render_descriptor(book.rng.choice(shop.descriptors), book.rng),
-            amount_minor=book.rng.randint(shop.min_rupees * 100, shop.max_rupees * 100),
+            amount_minor=scaled(
+                book.rng.randint(shop.min_rupees * 100, shop.max_rupees * 100), book.knobs.scale_percent
+            ),
             category=shop.category,
             key=f"exp:{key}:{number:03d}",
             local=not shop.in_library,
@@ -389,7 +434,7 @@ def _post_cash_withdrawal(book: Book, key: str, first: date, last: date) -> None
         dest="cash",
         tx_date=random_day(book.rng, first, last),
         raw="ATM CASH WDL",
-        amount_minor=book.rng.randint(*CASH_WITHDRAWAL_RUPEES) * 100,
+        amount_minor=scaled(book.rng.randint(*CASH_WITHDRAWAL_RUPEES) * 100, book.knobs.scale_percent),
         key=f"atm:{key}",
     )
 

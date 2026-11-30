@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from app.finance import plan_queries as plan
 from finetune.catalog import BILLS, EXPENSE_CATEGORIES, GOAL_NAMES, Profile, render_descriptor
-from finetune.ledger_history import Book, primary_role, schedule_expense
+from finetune.ledger_history import Book, primary_role, scaled, schedule_expense
 from finetune.months import month_bounds, month_key
 
 DUE_DAYS = (2, 25)
@@ -38,18 +38,21 @@ class Rule:
 def create_rules(book: Book, profile: Profile) -> list[Rule]:
     """Create the household's recurring bills through the plan service, with a due date soon after as_of."""
     rules = []
+    knobs = book.knobs
     for bill in BILLS:
-        if bill.name not in profile.bills:
+        if not knobs.all_bills and bill.name not in profile.bills:
             continue
         role = "card" if bill.pay_by_card and "card" in book.roles else primary_role(book)
         due = book.as_of + timedelta(days=book.rng.randint(*DUE_DAYS))
+        amount = scaled(bill.rupees * 100, knobs.scale_percent)
+        creep_pct = bill.creep_pct + knobs.creep_bonus_points if bill.creep_pct else 0
         rule_id = plan.create_recurring(
             book.conn,
             bill.name,
             {
                 "category_id": book.categories[bill.category],
                 "account_id": book.roles[role],
-                "expected_amount_minor": bill.rupees * 100,
+                "expected_amount_minor": amount,
                 "frequency": "MONTHLY",
                 "next_expected_date": due,
                 "is_mandatory": 1,
@@ -59,8 +62,8 @@ def create_rules(book: Book, profile: Profile) -> list[Rule]:
             "SELECT merchant_id FROM recurring_rules WHERE id = ?", (rule_id,)
         ).fetchone()[0]
         rules.append(
-            Rule(rule_id, merchant_id, bill.name, bill.category, role, bill.rupees * 100,
-                 bill.creep_pct, due.day, bill.descriptors)  # fmt: skip
+            Rule(rule_id, merchant_id, bill.name, bill.category, role, amount,
+                 creep_pct, due.day, bill.descriptors)  # fmt: skip
         )
     return rules
 
@@ -126,7 +129,8 @@ def create_goals(book: Book) -> tuple[str, ...]:
     """One to three savings goals linked to the savings account."""
     names = book.rng.sample(GOAL_NAMES, book.rng.randint(*GOAL_COUNT))
     for priority, name in enumerate(names, start=1):
-        target = book.rng.randint(50_000, 2_000_000) * 100
+        percent = book.knobs.scale_percent
+        target = scaled(book.rng.randint(50_000, 2_000_000) * 100, percent)
         plan.create_goal(
             book.conn,
             {
@@ -134,7 +138,7 @@ def create_goals(book: Book) -> tuple[str, ...]:
                 "linked_account_id": book.roles["savings"],
                 "target_amount_minor": target,
                 "current_locked_amount_minor": target * book.rng.randint(0, 5) // PERCENT,
-                "monthly_contribution_minor": book.rng.randint(2_000, 40_000) * 100,
+                "monthly_contribution_minor": scaled(book.rng.randint(2_000, 40_000) * 100, percent),
                 "target_date": book.as_of + timedelta(days=book.rng.randint(180, 1000)),
                 "priority": priority,
             },
