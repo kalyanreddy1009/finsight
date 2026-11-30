@@ -1,0 +1,41 @@
+/* Ambient background: a fixed, static, decorative layer behind everything, built to read as frosted glass.
+   body::before is the colour: a graphite base seen through three large, soft, low-intensity fields (sky blue,
+   indigo, cyan). body::after is the frost: a diagonal specular sheen, a soft top-down light and a faint grain.
+   Pseudo-elements are not in the accessibility tree and take no pointer events. No animation, no JS.
+   Peak alphas live in tokens.css and are checked by contrast.test.ts so text stays readable where fields stack. */
+
+body {
+  background: var(--surface-grouped);
+}
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+body::before {
+  z-index: -2;
+  background-image:
+    radial-gradient(70rem 36rem at 12% -8rem, var(--ambient-a), transparent 70%),
+    radial-gradient(56rem 40rem at 104% 30%, var(--ambient-b), transparent 70%),
+    radial-gradient(60rem 40rem at 30% 112%, var(--ambient-c), transparent 70%);
+}
+
+body::after {
+  z-index: -1;
+  background-image:
+    linear-gradient(115deg, transparent 28%, rgb(255 255 255 / 0.035) 42%, transparent 56%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.05) 0%, transparent 38%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Reduced transparency and increased contrast: no glow, no frost; the page is the flat graphite base. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body::before,
+  body::after {
+    display: none;
+  }
+}

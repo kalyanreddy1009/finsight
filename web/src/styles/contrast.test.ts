@@ -1,24 +1,62 @@
 import { describe, expect, it } from "vitest";
+import ambientCss from "./ambient.css?raw";
 import tokensCss from "./tokens.css?raw";
 
-const DARK_MARKER = "@media (prefers-color-scheme: dark)";
-const HEX_DECLARATION = /--([a-z-]+):\s*(#[0-9A-Fa-f]{6})\s*;/g;
+// Every ratio below is computed from the values in tokens.css (WCAG 2.x relative luminance). Translucent
+// tokens are composited over the surface they sit on, so a change to any token re-runs the arithmetic.
+
 const MIN_TEXT_RATIO = 4.5;
+const MIN_GRAPHIC_RATIO = 3;
+const DEFAULT_ALPHA = 1;
 
-const darkStart = tokensCss.indexOf(DARK_MARKER);
-const lightBlock = tokensCss.slice(0, darkStart);
-const darkBlock = tokensCss.slice(darkStart);
+type Rgb = readonly [number, number, number];
 
-function parseTokens(block: string): Map<string, string> {
-  return new Map(Array.from(block.matchAll(HEX_DECLARATION), (match) => [match[1] ?? "", match[2] ?? ""]));
+interface Rgba {
+  rgb: Rgb;
+  alpha: number;
 }
 
-function tokenValue(tokens: Map<string, string>, name: string): string {
-  const value = tokens.get(name);
-  if (value === undefined) {
+const REDUCED_TRANSPARENCY_MARKER = "@media (prefers-reduced-transparency";
+const CONTRAST_MORE_MARKER = "@media (prefers-contrast";
+const SUPPORTS_MARKER = "@supports";
+
+const supportsStart = tokensCss.indexOf(SUPPORTS_MARKER);
+const reducedStart = tokensCss.indexOf(REDUCED_TRANSPARENCY_MARKER);
+const contrastStart = tokensCss.indexOf(CONTRAST_MORE_MARKER);
+const BASE_BLOCK = tokensCss.slice(0, supportsStart);
+const REDUCED_BLOCK = tokensCss.slice(reducedStart, contrastStart);
+const CONTRAST_BLOCK = tokensCss.slice(contrastStart);
+
+function parseColor(value: string): Rgba {
+  const hex = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/.exec(value);
+  if (hex !== null) {
+    return { rgb: [parseInt(hex[1] ?? "", 16), parseInt(hex[2] ?? "", 16), parseInt(hex[3] ?? "", 16)], alpha: DEFAULT_ALPHA };
+  }
+  const fn = /^rgb\((\d+) (\d+) (\d+)(?: \/ ([\d.]+))?\)$/.exec(value);
+  if (fn !== null) {
+    return {
+      rgb: [Number(fn[1]), Number(fn[2]), Number(fn[3])],
+      alpha: fn[4] === undefined ? DEFAULT_ALPHA : Number(fn[4]),
+    };
+  }
+  throw new Error(`Unsupported colour value: ${value}`);
+}
+
+function token(block: string, name: string): Rgba {
+  const match = new RegExp(`--${name}:\\s*([^;]+);`).exec(block);
+  if (match === null) {
     throw new Error(`Missing token --${name}`);
   }
-  return value;
+  return parseColor((match[1] ?? "").trim());
+}
+
+// Source-over compositing of a translucent colour onto an opaque backdrop.
+function over(top: Rgba, backdrop: Rgb): Rgb {
+  return [0, 1, 2].map((i) => top.alpha * top.rgb[i]! + (1 - top.alpha) * backdrop[i]!) as unknown as Rgb;
+}
+
+function scaleAlpha(color: Rgba, factor: number): Rgba {
+  return { rgb: color.rgb, alpha: color.alpha * factor };
 }
 
 function channelLuminance(channel: number): number {
@@ -26,91 +64,145 @@ function channelLuminance(channel: number): number {
   return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
 }
 
-export function relativeLuminance(hex: string): number {
-  const red = channelLuminance(parseInt(hex.slice(1, 3), 16));
-  const green = channelLuminance(parseInt(hex.slice(3, 5), 16));
-  const blue = channelLuminance(parseInt(hex.slice(5, 7), 16));
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+function luminance(rgb: Rgb): number {
+  return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
 }
 
-export function contrastRatio(first: string, second: string): number {
-  const a = relativeLuminance(first);
-  const b = relativeLuminance(second);
+function ratio(first: Rgb, second: Rgb): number {
+  const a = luminance(first);
+  const b = luminance(second);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-const THEMES = {
-  light: parseTokens(lightBlock),
-  dark: parseTokens(darkBlock),
-} as const;
+const t = (name: string): Rgba => token(BASE_BLOCK, name);
 
-// --well is a translucent rgb() fill, so it is composited over the surface before measuring.
-const WELL_DECLARATION = /--well:\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/;
+// Backdrops. "card" is the content-layer fill over the base. The ambient fields are placed apart, so the
+// brightest backdrop a card can sit on is the base under ONE field at its peak alpha; each field is tested.
+const base = t("surface-grouped").rgb;
+const solidSurface = t("surface").rgb;
+const card = over(t("glass"), base);
+const AMBIENT_FIELDS = ["ambient-a", "ambient-b", "ambient-c"] as const;
+const glowBackdrops: ReadonlyArray<readonly [string, Rgb]> = AMBIENT_FIELDS.map((name) => [name, over(t(name), base)]);
+const heroOf = (backdrop: Rgb): Rgb => over(t("hero-aura"), over(t("hero-tint"), over(t("glass"), backdrop)));
 
-interface TranslucentFill {
-  channels: readonly [number, number, number];
-  alpha: number;
-}
+const BACKDROPS: ReadonlyArray<readonly [string, Rgb]> = [
+  ["the base", base],
+  ["the card", card],
+  ["the hero card", heroOf(base)],
+  ...glowBackdrops.map(([name, backdrop]) => [`a card at the peak of --${name}`, over(t("glass"), backdrop)] as const),
+  ...glowBackdrops.map(([name, backdrop]) => [`the hero at the peak of --${name}`, heroOf(backdrop)] as const),
+];
+const glowCards = BACKDROPS.filter(([place]) => place.startsWith("a card at"));
 
-function parseWell(block: string): TranslucentFill {
-  const match = WELL_DECLARATION.exec(block);
-  if (match === null) {
-    throw new Error("Missing token --well");
-  }
-  return { channels: [Number(match[1]), Number(match[2]), Number(match[3])], alpha: Number(match[4]) };
-}
+const TEXT_ROLES = ["text", "text-secondary", "text-tertiary"] as const;
+const COLOUR_TEXT_ROLES = ["accent", "positive", "negative-text", "warning"] as const;
 
-// Source-over compositing of a translucent fill onto an opaque hex surface, rounded to a hex value.
-function compositeOver(fill: TranslucentFill, surfaceHex: string): string {
-  const surface = [0, 2, 4].map((offset) => parseInt(surfaceHex.slice(1 + offset, 3 + offset), 16));
-  const hex = fill.channels.map((channel, index) =>
-    Math.round(fill.alpha * channel + (1 - fill.alpha) * (surface[index] ?? 0)).toString(16).padStart(2, "0"),
-  );
-  return `#${hex.join("")}`;
-}
+describe("dark-only tokens", () => {
+  it("declares color-scheme: dark and no light or prefers-color-scheme branch", () => {
+    expect(tokensCss).toContain("color-scheme: dark;");
+    expect(tokensCss).not.toContain("prefers-color-scheme");
+    expect(tokensCss).not.toMatch(/color-scheme:[^;]*light/);
+  });
 
-const WELL_FILLS = {
-  light: parseWell(lightBlock),
-  dark: parseWell(darkBlock),
-} as const;
-
-const TEXT_ROLES = ["text", "text-secondary", "accent", "positive", "negative", "warning"] as const;
-const SURFACE_ROLES = ["surface", "surface-grouped"] as const;
+  it("ambient layer is static: no animation, no transition", () => {
+    const withoutComments = ambientCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(withoutComments).not.toMatch(/animation|transition|@keyframes/);
+  });
+});
 
 describe("design token contrast (WCAG 2.x, computed from token values)", () => {
-  for (const theme of Object.keys(THEMES) as Array<keyof typeof THEMES>) {
-    for (const surface of SURFACE_ROLES) {
-      it(`${theme}: --warning on the --well fill over --${surface} is at least ${MIN_TEXT_RATIO}:1`, () => {
-        const fill = compositeOver(WELL_FILLS[theme], tokenValue(THEMES[theme], surface));
-        const ratio = contrastRatio(tokenValue(THEMES[theme], "warning"), fill);
-        expect(ratio).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+  for (const [place, backdrop] of BACKDROPS) {
+    for (const role of [...TEXT_ROLES, ...COLOUR_TEXT_ROLES]) {
+      // Tertiary text only labels chart axes on plain cards; the hero never carries it.
+      if (role === "text-tertiary" && place.includes("hero")) {
+        continue;
+      }
+      it(`--${role} on ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+        expect(ratio(over(t(role), backdrop), backdrop)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+      });
+    }
+
+    it(`the focus ring (--accent) on ${place} is at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+      expect(ratio(t("accent").rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+    });
+
+    it(`chart bars and status marks (--accent, --positive, --negative) on ${place} are at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+      for (const role of ["accent", "positive", "negative"] as const) {
+        expect(ratio(t(role).rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+      }
+    });
+  }
+
+  for (const [place, backdrop] of [["the base", base], ["the card", card], ...glowCards] as const) {
+    it(`--warning on the --well fill over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+      const well = over(t("well"), backdrop);
+      expect(ratio(over(t("warning"), well), well)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+    });
+
+    it(`--text-secondary on the --well fill over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+      const well = over(t("well"), backdrop);
+      expect(ratio(over(t("text-secondary"), well), well)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+    });
+
+    it(`control borders and switch edges on ${place} are at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+      expect(ratio(over(t("border-control"), backdrop), backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+      // switch.css: --switch-edge is 70% of the secondary text colour.
+      const edge = scaleAlpha(t("text-secondary"), 0.7);
+      expect(ratio(over(edge, backdrop), backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+    });
+  }
+
+  // Buttons and the selected tab sit on the page or on a card, never on the hero.
+  for (const [place, backdrop] of [["the base", base], ["the card", card], ...glowCards] as const) {
+    for (const stop of ["accent-glass-top", "accent-glass-bottom"] as const) {
+      it(`--on-accent on --${stop} over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+        const fill = over(t(stop), backdrop);
+        expect(ratio(t("on-accent").rgb, fill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
       });
     }
   }
 
-  for (const [theme, tokens] of Object.entries(THEMES)) {
-    for (const surface of SURFACE_ROLES) {
-      for (const role of TEXT_ROLES) {
-        it(`${theme}: --${role} on --${surface} is at least ${MIN_TEXT_RATIO}:1`, () => {
-          const ratio = contrastRatio(tokenValue(tokens, role), tokenValue(tokens, surface));
-          expect(ratio).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-        });
+  it("the frosted dialog tier keeps --text-secondary at least 4.5:1 over the base", () => {
+    const frosted = over(t("glass-frosted-fill"), base);
+    expect(ratio(over(t("text-secondary"), frosted), frosted)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+  });
+});
+
+describe("accessibility fallbacks", () => {
+  for (const role of [...TEXT_ROLES, ...COLOUR_TEXT_ROLES]) {
+    it(`reduced transparency: --${role} on the solid --surface is at least ${MIN_TEXT_RATIO}:1`, () => {
+      expect(ratio(over(t(role), solidSurface), solidSurface)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+    });
+  }
+
+  for (const stop of ["accent-glass-top", "accent-glass-bottom"] as const) {
+    it(`reduced transparency and increased contrast: --on-accent on solid --${stop} is at least ${MIN_TEXT_RATIO}:1`, () => {
+      for (const block of [REDUCED_BLOCK, CONTRAST_BLOCK]) {
+        const fill = token(block, stop);
+        expect(fill.alpha).toBe(DEFAULT_ALPHA);
+        expect(ratio(t("on-accent").rgb, fill.rgb)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+      }
+    });
+  }
+
+  for (const role of ["text", "text-secondary", "text-tertiary"] as const) {
+    it(`increased contrast: --${role} on the solid --surface is at least 7:1`, () => {
+      const color = token(CONTRAST_BLOCK, role);
+      expect(ratio(over(color, solidSurface), solidSurface)).toBeGreaterThanOrEqual(7);
+    });
+  }
+
+  it("increased contrast: separators and control borders are stronger than the default", () => {
+    expect(token(CONTRAST_BLOCK, "separator").alpha).toBeGreaterThanOrEqual(0.35);
+    expect(token(CONTRAST_BLOCK, "border-control").alpha).toBeGreaterThan(t("border-control").alpha);
+    expect(token(CONTRAST_BLOCK, "text-secondary").alpha).toBeGreaterThanOrEqual(0.85);
+  });
+
+  it("reduced transparency and increased contrast make every glass fill the solid surface", () => {
+    for (const block of [REDUCED_BLOCK, CONTRAST_BLOCK]) {
+      for (const name of ["glass", "glass-strong", "glass-frosted-fill", "glass-clear-fill"]) {
+        expect(new RegExp(`--${name}:\\s*var\\(--surface\\)`).test(block)).toBe(true);
       }
     }
-    it(`${theme}: --on-accent on --accent is at least ${MIN_TEXT_RATIO}:1`, () => {
-      const ratio = contrastRatio(tokenValue(tokens, "on-accent"), tokenValue(tokens, "accent"));
-      expect(ratio).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-    });
-  }
-
-  for (const [theme, tokens] of Object.entries(THEMES)) {
-    it(`${theme}: --on-accent on --accent-fill-top is at least ${MIN_TEXT_RATIO}:1`, () => {
-      const ratio = contrastRatio(tokenValue(tokens, "on-accent"), tokenValue(tokens, "accent-fill-top"));
-      expect(ratio).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-    });
-  }
-
-  it("declares both themes with the same token names", () => {
-    expect([...THEMES.dark.keys()].sort()).toEqual([...THEMES.light.keys()].sort());
   });
 });

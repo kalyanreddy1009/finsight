@@ -152,10 +152,10 @@
   font-size: 0.9375rem;
   line-height: 1.25rem;
   font-weight: 600;
-  color: var(--negative);
+  color: var(--negative-text);
 }
 
-/* Neutral pill, the same shape as .tx-badge. Text on --well is 6.4:1 light, 9.4:1 dark. */
+/* Neutral pill, the same shape as .tx-badge. Text on --well is contrast-tested. */
 .plan-tag {
   /* Keeps the pill at its text width inside column rows (Bills, Goals). */
   align-self: flex-start;
@@ -225,7 +225,7 @@
 }
 
 .plan-danger {
-  color: var(--negative);
+  color: var(--negative-text);
 }
 
 .plan-fieldset {

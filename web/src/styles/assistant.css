@@ -200,7 +200,7 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    transform var(--t-fast) var(--ease-out),
+    transform var(--t-press) var(--ease-out),
     opacity var(--t-fast) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     border-color var(--t-fast) var(--ease-out);

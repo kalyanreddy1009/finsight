@@ -1,4 +1,5 @@
-/* Reset, type scale (rem), ambient background, focus ring, the one shared glass recipe, and the accessibility answers. */
+/* Reset, type scale (rem), focus ring, the two glass recipes (content layer and floating layer) and the
+   accessibility answers. The ambient background lives in ambient.css. */
 
 *,
 *::before,
@@ -7,8 +8,13 @@
 }
 
 :root {
-  /* Blur and saturation for every translucent surface. Reduced transparency and no-support set it to none. */
-  --glass-filter: blur(var(--glass-blur)) saturate(160%);
+  /* Content layer: a thin blur, so the ambient colour reads through the card.
+     Floating layer: the Liquid Glass regular blur with saturation. Both go to none under reduced transparency. */
+  --card-filter: blur(var(--card-blur)) saturate(1.2);
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  --frosted-filter: blur(var(--glass-frosted-blur)) saturate(var(--glass-saturate));
+  /* Press feedback is a 100ms scale on pointer-down. */
+  --t-press: 100ms;
   /* One header height: page titles, card labels and header buttons all share it, so their centre lines match. */
   --header-height: 2.75rem;
 }
@@ -21,9 +27,9 @@ html {
 body {
   margin: 0;
   font-family: var(--font-ui);
-  font-feature-settings: "cv11", "ss01";
   font-size: 1rem;
   line-height: 1.5;
+  letter-spacing: var(--track-body);
   color: var(--text);
   background: var(--surface-grouped);
   -webkit-font-smoothing: antialiased;
@@ -35,22 +41,6 @@ body {
     --card-pad: 1.5rem;
     --section-gap: 1.25rem;
   }
-}
-
-/* Fixed ambient layer behind everything: a sky-blue aurora above the content and faint
-   counter-glows low on each side. No grid: depth comes from light, not lines. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  /* The top glow runs at about half strength so secondary text on the glass keeps at least 4.5:1 at its peak. */
-  background-image:
-    radial-gradient(80rem 34rem at 50% -14rem, color-mix(in srgb, var(--ambient-a) 55%, transparent), transparent 72%),
-    radial-gradient(40rem 28rem at 96% 18%, color-mix(in srgb, var(--ambient-b) 70%, transparent), transparent 70%),
-    radial-gradient(50rem 36rem at 0% 100%, var(--ambient-b), transparent 70%),
-    radial-gradient(44rem 30rem at 100% 100%, color-mix(in srgb, var(--ambient-a) 30%, transparent), transparent 70%);
 }
 
 h1,
@@ -79,34 +69,38 @@ a {
   color: var(--accent);
 }
 
-/* Type scale in rem. Nothing below 0.6875rem. Titles carry tightened tracking. */
+/* Type scale in rem, HushScreen stacks and size-specific tracking: display -0.028em, title -0.018em,
+   body -0.005em, small +0.012em. Nothing below 0.6875rem. */
 .large-title {
+  font-family: var(--font-display);
   font-size: 2.125rem;
   line-height: var(--header-height);
   font-weight: 700;
-  letter-spacing: -0.03em;
+  letter-spacing: var(--track-display);
   font-variant-numeric: tabular-nums;
 }
 
 .title {
+  font-family: var(--font-display);
   font-size: 1.75rem;
   line-height: 2.125rem;
   font-weight: 700;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--track-title);
 }
 
 .title2 {
+  font-family: var(--font-display);
   font-size: 1.375rem;
   line-height: 1.75rem;
   font-weight: 650;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--track-title);
 }
 
 .headline {
   font-size: 1.0625rem;
   line-height: 1.375rem;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--track-title);
 }
 
 .subhead {
@@ -119,15 +113,14 @@ a {
 .footnote {
   font-size: 0.8125rem;
   line-height: 1.125rem;
+  letter-spacing: var(--track-small);
   color: var(--text-secondary);
 }
 
-/* Figures: the UI face with tabular, lining digits, so columns align without a monospaced look. */
+/* Figures: tabular, lining digits, so columns align. */
 .num {
-  font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum", "cv11";
+  font-feature-settings: "tnum", "lnum";
   font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: -0.01em;
 }
 
 /* Card and section labels share one quiet style: small caps-height, secondary colour. The accent is
@@ -165,8 +158,9 @@ a {
   outline-offset: 2px;
 }
 
-/* One glass recipe. Cards, panels and sheets share the first list; floating chrome (tab bar,
-   desktop header, dialogs) shares the second, with the stronger fill and the larger shadow. */
+/* Content layer: HushScreen's frosted frame. A faint white fill over a thin blur, a hairline edge, one bright
+   line along the top where light catches it, and a soft drop shadow. Rows inside a panel never get a blur of
+   their own: long lists sit in one panel (.tx-group-rows) so only one surface is composited. */
 .card,
 .accounts-section,
 .plan-section,
@@ -178,32 +172,39 @@ a {
   gap: var(--space-3);
   min-width: 0;
   padding: var(--card-pad);
-  /* Clear glass: a soft sheen falling from the top edge over a near-transparent fill, a hairline
-     border, and a single bright line along the top where light catches the edge. */
-  background: linear-gradient(to bottom, var(--glass-sheen), transparent 38%), var(--glass);
-  border: 1px solid var(--border);
+  background: var(--glass);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-card);
   box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-raised);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--card-filter);
+  backdrop-filter: var(--card-filter);
   color: var(--text);
   text-decoration: none;
 }
 
+/* Floating layer: the tab bar, the header pill and dialogs. Regular tier (62% fill, 28px blur, saturation 1.45),
+   a sheen falling from the top and a specular line on the top edge. Dialogs use the frosted tier. */
 .primary-nav,
 .app-header,
 .app-dialog {
-  background: linear-gradient(to bottom, var(--glass-sheen), transparent 50%), var(--glass-strong);
-  border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-float);
+  background: var(--glass-sheen), var(--glass-strong);
+  border: 1px solid var(--glass-floating-edge);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-float);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   color: var(--text);
 }
 
+.app-dialog {
+  background: var(--glass-sheen), var(--glass-frosted-fill);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-panel);
+  -webkit-backdrop-filter: var(--frosted-filter);
+  backdrop-filter: var(--frosted-filter);
+}
+
 /* Links that are cards press in on :active; they lift on hover only with a fine pointer. */
 a.card {
-  transition: transform var(--t-fast) var(--ease-out);
+  transition: transform var(--t-press) var(--ease-out);
 }
 
 a.card:active {
@@ -216,24 +217,13 @@ a.card:active {
   }
 }
 
-/* prefers-reduced-transparency and no backdrop-filter support: solid surfaces, no blur. */
+/* prefers-reduced-transparency and no backdrop-filter support: solid surfaces, no blur. The fills are
+   already solid through the tokens under reduced transparency; without backdrop-filter they are set here. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --glass: var(--surface);
-    --glass-strong: var(--surface);
+    --card-filter: none;
     --glass-filter: none;
-  }
-
-  .card,
-  .accounts-section,
-  .plan-section,
-  .tx-group-rows,
-  .auth-card,
-  .tx-filters,
-  .primary-nav,
-  .app-header,
-  .app-dialog {
-    background: var(--surface);
+    --frosted-filter: none;
   }
 }
 
@@ -241,19 +231,10 @@ a.card:active {
   :root {
     --glass: var(--surface);
     --glass-strong: var(--surface);
-    --glass-filter: none;
-  }
-
-  .card,
-  .accounts-section,
-  .plan-section,
-  .tx-group-rows,
-  .auth-card,
-  .tx-filters,
-  .primary-nav,
-  .app-header,
-  .app-dialog {
-    background: var(--surface);
+    --glass-frosted-fill: var(--surface);
+    --glass-sheen: none;
+    --hero-tint: transparent;
+    --hero-aura: transparent;
   }
 }
 
@@ -274,20 +255,12 @@ a.card:active {
   }
 }
 
-/* prefers-contrast: more: solid surfaces and 1px text-colored borders on every glass surface and control. */
+/* prefers-contrast: more: solid surfaces (tokens), no blur, visible borders on every glass surface and control. */
 @media (prefers-contrast: more) {
   :root {
-    --glass: var(--surface);
-    --glass-strong: var(--surface);
+    --card-filter: none;
     --glass-filter: none;
-    --border: var(--text);
-    --border-strong: var(--text);
-    --border-control: var(--text);
-    --glass-edge: transparent;
-  }
-
-  body::before {
-    display: none;
+    --frosted-filter: none;
   }
 
   .card,
@@ -301,18 +274,6 @@ a.card:active {
   .app-dialog,
   .btn,
   .field-input {
-    border: 1px solid var(--text);
-  }
-
-  .card,
-  .accounts-section,
-  .plan-section,
-  .tx-group-rows,
-  .auth-card,
-  .tx-filters,
-  .primary-nav,
-  .app-header,
-  .app-dialog {
-    background: var(--surface);
+    border: 1px solid var(--border-control);
   }
 }

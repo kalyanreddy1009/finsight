@@ -146,7 +146,7 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    transform var(--t-fast) var(--ease-out),
+    transform var(--t-press) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     border-color var(--t-fast) var(--ease-out);
 }
@@ -223,7 +223,7 @@
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform var(--t-fast) var(--ease-out);
+  transition: transform var(--t-press) var(--ease-out);
 }
 
 @media (hover: hover) {
@@ -358,7 +358,7 @@
   touch-action: manipulation;
   /* The label colour follows the sliding fill, so it waits a beat for the fill to arrive. */
   transition:
-    transform var(--t-fast) var(--ease-out),
+    transform var(--t-press) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     color var(--t-fast) var(--ease-out) 40ms;
 }
@@ -376,7 +376,7 @@
 /* Pressed state uses fill, weight and underline, not color alone. The fill is the sliding indicator below;
    until the hook has measured it (data-indicator), the segment paints its own fill. */
 .tx-segment[aria-pressed="true"] {
-  background: linear-gradient(to bottom, var(--accent-fill-top), var(--accent));
+  background: var(--accent-glass);
   color: var(--on-accent);
   font-weight: 700;
   text-decoration: underline;
@@ -389,7 +389,7 @@
 /* Same indicator as the header (motion.css): a clipped fill with its own radius. */
 .tx-segmented > .sliding-indicator {
   --ind-radius: var(--radius-sm);
-  --ind-fill: linear-gradient(to bottom, var(--accent-fill-top), var(--accent));
+  --ind-fill: var(--accent-glass);
 }
 
 .tx-split {
