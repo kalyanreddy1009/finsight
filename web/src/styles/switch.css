@@ -33,8 +33,8 @@
   height: var(--switch-height);
   margin: 0;
   border: var(--switch-border) solid var(--switch-edge);
-  border-radius: 999px;
-  background: var(--well);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   cursor: pointer;
   transition:
     background-color var(--t-fast) var(--ease-out),
@@ -59,8 +59,8 @@
 }
 
 .switch:checked {
-  border-color: var(--accent-glass-edge);
-  background: var(--accent-glass), var(--well);
+  border-color: rgba(92,200,255,.55);
+  background: linear-gradient(180deg, rgba(92,200,255,.26), rgba(92,200,255,.16));
 }
 
 .switch:checked::after {
@@ -80,13 +80,13 @@
 
 @media (hover: hover) {
   .switch-row:hover .switch:not(:checked, :disabled) {
-    border-color: var(--accent);
+    border-color: var(--rim-hover);
   }
 }
 
 /* Press feedback on pointer-down: a tint on an off track, a slight darkening on an on track. */
 .switch-row:active .switch:not(:checked, :disabled) {
-  background: var(--accent-border);
+  background: var(--glass-fill);
 }
 
 .switch-row:active .switch:checked:not(:disabled) {

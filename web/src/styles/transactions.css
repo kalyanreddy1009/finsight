@@ -92,14 +92,16 @@
     min-height: 2.5rem;
     padding: 0 var(--space-3);
     border: 1px solid var(--border-control);
-    border-radius: 999px;
-    background: var(--well);
+    border-radius: var(--r-pill);
+    background: var(--inset-fill);
     white-space: nowrap;
   }
 
+  /* Selected chip: neon-tinted inset with neon text. */
   .tx-filters .tx-toggle:has(input:checked) {
-    border-color: var(--accent-border);
-    background: var(--accent-soft);
+    border-color: rgba(92,200,255,.42);
+    background: rgba(92,200,255,.12);
+    color: var(--neon);
   }
 }
 
@@ -122,7 +124,7 @@
   display: block;
   width: 100%;
   padding-inline-start: calc(var(--space-3) + 1.25rem + var(--space-2));
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 
 .tx-search-icon {
@@ -146,7 +148,7 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    transform var(--t-press) var(--ease-out),
+    transform var(--dur-1) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     border-color var(--t-fast) var(--ease-out);
 }
@@ -159,7 +161,7 @@
 /* From 48rem the chip is a pill: hover brightens its edge, unless it is already checked (that tint wins). */
 @media (min-width: 48rem) and (hover: hover) {
   .tx-filters .tx-toggle:hover {
-    border-color: var(--accent);
+    border-color: var(--rim-hover);
   }
 }
 
@@ -181,9 +183,8 @@
   margin: 0;
   font-size: 0.75rem;
   line-height: 1rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 550;
+  letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
 
@@ -201,13 +202,13 @@
 
 /* Outer rows follow the card's corner radius so hover and focus rings stay on the card's shape. */
 .tx-group-rows > li:first-child > .tx-row {
-  border-top-left-radius: var(--radius-lg);
-  border-top-right-radius: var(--radius-lg);
+  border-top-left-radius: var(--r-panel);
+  border-top-right-radius: var(--r-panel);
 }
 
 .tx-group-rows > li:last-child > .tx-row {
-  border-bottom-left-radius: var(--radius-lg);
-  border-bottom-right-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--r-panel);
+  border-bottom-right-radius: var(--r-panel);
 }
 
 .tx-row {
@@ -223,12 +224,12 @@
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform var(--t-press) var(--ease-out);
+  transition: transform var(--dur-1) var(--ease-out);
 }
 
 @media (hover: hover) {
   .tx-row:hover {
-    background: var(--well);
+    background: var(--inset-fill);
   }
 }
 
@@ -246,8 +247,8 @@
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--inset-fill);
+  color: var(--text-secondary);
   font-size: 0.9375rem;
   line-height: 1;
   font-weight: 650;
@@ -288,13 +289,19 @@
 
 .tx-badge {
   padding: 0 var(--space-2);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
+  border: 1px solid var(--rim);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   color: var(--text);
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
+}
+
+/* Money is tabular and lining everywhere it appears. */
+.tx-amount--in,
+.row-amount {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 /* Money in is positive; money out keeps the row text color. Declared before the reversed rule, which wins. */
@@ -339,8 +346,8 @@
   gap: var(--space-1);
   padding: var(--space-1);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--well);
+  border-radius: var(--r-inset);
+  background: var(--inset-fill);
 }
 
 .tx-segment {
@@ -349,7 +356,7 @@
   min-height: 2.75rem;
   padding: var(--space-2);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-inset);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -358,7 +365,7 @@
   touch-action: manipulation;
   /* The label colour follows the sliding fill, so it waits a beat for the fill to arrive. */
   transition:
-    transform var(--t-press) var(--ease-out),
+    transform var(--dur-1) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     color var(--t-fast) var(--ease-out) 40ms;
 }
@@ -369,15 +376,15 @@
 
 @media (hover: hover) {
   .tx-segment[aria-pressed="false"]:hover {
-    background: var(--accent-soft);
+    background: var(--glass-fill);
   }
 }
 
 /* Pressed state uses fill, weight and underline, not color alone. The fill is the sliding indicator below;
    until the hook has measured it (data-indicator), the segment paints its own fill. */
 .tx-segment[aria-pressed="true"] {
-  background: var(--accent-glass);
-  color: var(--on-accent);
+  background: rgba(92,200,255,.12);
+  color: var(--neon);
   font-weight: 700;
   text-decoration: underline;
 }
@@ -388,8 +395,8 @@
 
 /* Same indicator as the header (motion.css): a clipped fill with its own radius. */
 .tx-segmented > .sliding-indicator {
-  --ind-radius: var(--radius-sm);
-  --ind-fill: var(--accent-glass);
+  --ind-radius: var(--r-inset);
+  --ind-fill: rgba(92,200,255,.12);
 }
 
 .tx-split {
