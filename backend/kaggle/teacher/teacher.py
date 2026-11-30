@@ -42,16 +42,25 @@ MODEL = "qwen3.5:35b-a3b"
 SAMPLE_PER_INTENT = 40
 SEED = 20261201
 TIME_BUDGET_S = 10.5 * 3600
+TIME_BUDGET_HARD_S = 11.5 * 3600
+DATA_KEEP = frozenset({TRAIN_FILE, MANIFEST_NAME, "ledgers"})
 OLLAMA_URL = "http://127.0.0.1:11434"
 OLLAMA_PORT = 11434
 OLLAMA_GPUS = "0,1"
-OLLAMA_PARALLEL = 2
+OLLAMA_PARALLEL = 1
+OLLAMA_FLASH_ATTENTION = "1"
 OLLAMA_KEEP_ALIVE = -1
 OLLAMA_WAIT_S = 120
 OLLAMA_POLL_S = 2
+WARM_PROMPT = "Reply with OK."
+WARM_TOKENS = 8
+WARM_TIMEOUT_S = 1800
 NOT_APPLICABLE = "NOT_APPLICABLE"
 SKIPPED_BUDGET = "skipped: time budget"
 NOT_RUN = "not run: setup failed"
+TIMEOUT_ERROR = "timeout"
+TIMED_OUT_STATUS = f"failed: {TIMEOUT_ERROR}"
+ALL_ERRORED_STATUS = "failed: all runs errored"
 TAIL_LINES = 20
 ENV = dict(os.environ)
 ENV["PATH"] = os.pathsep.join(
@@ -71,9 +80,17 @@ def tail(text: str) -> str:
     return "\n".join(text.splitlines()[-TAIL_LINES:])
 
 
-def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
+def run(
+    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, timeout: float | None = None
+) -> str:
     log("$ " + " ".join(cmd))
-    result = subprocess.run(cmd, cwd=cwd, env=env or ENV, capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(
+            cmd, cwd=cwd, env=env or ENV, capture_output=True, text=True, check=False, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        log(f"timed out after {timeout} s")
+        raise StepError(TIMEOUT_ERROR) from None
     output = (result.stdout or "") + (result.stderr or "")
     log(tail(output))
     if result.returncode != 0:
@@ -130,10 +147,13 @@ def find_variant_dirs(root: Path = INPUT_ROOT) -> dict[str, Path]:
     return found
 
 
-def materialize(src: Path, dest: Path) -> Path:
-    """Copies a dataset mount to dest. Folder uploads arrive as <name>.zip, so each is unpacked to <name>/."""
+def materialize(src: Path, dest: Path, keep: frozenset[str] | None = None) -> Path:
+    """Copies a dataset mount to dest. Folder uploads arrive as <name>.zip, so each is unpacked to <name>/.
+    With keep, only top-level entries named there are copied (a zip counts by its stem)."""
     dest.mkdir(parents=True, exist_ok=True)
     for entry in sorted(src.iterdir()):
+        if keep is not None and (entry.stem if entry.suffix == ".zip" else entry.name) not in keep:
+            continue
         if entry.is_dir():
             shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True)
         elif entry.suffix == ".zip":
@@ -153,7 +173,7 @@ def find_dataset_root(marker: str) -> Path:
 
 def prepare_data() -> dict[str, Path]:
     sources = find_variant_dirs(INPUT_ROOT)
-    return {variant: materialize(sources[variant], DATA / variant) for variant in VARIANTS}
+    return {variant: materialize(sources[variant], DATA / variant, DATA_KEEP) for variant in VARIANTS}
 
 
 def setup_python(bundle_src: Path) -> bool:
@@ -179,6 +199,7 @@ def server_env() -> dict[str, str]:
         "OLLAMA_MODELS": str(MODELS_DIR),
         "OLLAMA_NUM_PARALLEL": str(OLLAMA_PARALLEL),
         "OLLAMA_KEEP_ALIVE": str(OLLAMA_KEEP_ALIVE),
+        "OLLAMA_FLASH_ATTENTION": OLLAMA_FLASH_ATTENTION,
     }
 
 
@@ -201,6 +222,28 @@ def start_ollama() -> subprocess.Popen:
 def pull_model() -> bool:
     run(["ollama", "pull", MODEL], env=server_env())
     return True
+
+
+def warm_model() -> str:
+    """One short generate so the weights load before the evals. Logs `ollama ps` (shows CPU offload)."""
+    body = {
+        "model": MODEL,
+        "prompt": WARM_PROMPT,
+        "stream": False,
+        "think": False,
+        "options": {"num_predict": WARM_TOKENS, "temperature": 0},
+    }
+    request = urllib.request.Request(
+        f"{OLLAMA_URL}/api/generate",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=WARM_TIMEOUT_S) as response:
+        reply = json.loads(response.read().decode("utf-8"))
+    if reply.get("done") is not True:
+        raise StepError("warm-up request did not finish")
+    return run(["ollama", "ps"], env=server_env())
 
 
 def eval_command(variant: str, data_root: Path = DATA, out_root: Path = TEACHER) -> list[str]:
@@ -228,10 +271,20 @@ def trajectories_path(variant: str, out_root: Path = TEACHER) -> Path:
     return out_root / f"{variant}.traj.jsonl"
 
 
-def load_rows(path: Path) -> list[dict[str, Any]]:
+def load_rows(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """Rows of a results file and the count of lines that are not JSON (a truncated write, say)."""
     if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    corrupt = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            corrupt += 1
+    return rows, corrupt
 
 
 def count_lines(path: Path) -> int:
@@ -249,15 +302,23 @@ def pass_rate(rows: list[dict[str, Any]]) -> float | None:
     return round(passed / len(scored), 4)
 
 
-def evaluate(variant: str) -> None:
-    run(eval_command(variant), cwd=BUNDLE, env={**ENV, "UV_NO_SYNC": "1"})
+def evaluate(variant: str, timeout_s: float) -> None:
+    run(eval_command(variant), cwd=BUNDLE, env={**ENV, "UV_NO_SYNC": "1"}, timeout=timeout_s)
 
 
 def variant_summary(variant: str, status: str, seconds: float, out_root: Path = TEACHER) -> dict[str, Any]:
-    """What one variant produced, read from its files. Partial trajectories of a failed run still count."""
+    """What one variant produced, read from its files. Partial trajectories of a failed run still count.
+    A variant whose results exist but where every run errored is reported as failed."""
+    rows, corrupt = load_rows(results_path(variant, out_root))
+    scored = [row for row in rows if row["error"] != NOT_APPLICABLE]
+    if status == "ok" and rows and all(row["error"] is not None for row in rows):
+        status = ALL_ERRORED_STATUS
     return {
         "status": status,
-        "pass_rate": pass_rate(load_rows(results_path(variant, out_root))),
+        "pass_rate": pass_rate(rows),
+        "scored": len(scored),
+        "errored": sum(1 for row in scored if row["error"] is not None),
+        "corrupt_lines": corrupt,
         "trajectories": count_lines(trajectories_path(variant, out_root)),
         "seconds": round(seconds, 1),
     }
@@ -266,7 +327,8 @@ def variant_summary(variant: str, status: str, seconds: float, out_root: Path = 
 def run_variants(
     steps: dict[str, str], started: float, now: Callable[[], float] = time.perf_counter
 ) -> dict[str, dict[str, Any]]:
-    """Evaluates the variants in order. Once the time budget is spent, the rest are recorded as skipped."""
+    """Evaluates the variants in order. Once the time budget is spent, or one variant hits the hard
+    timeout, the rest are recorded as skipped."""
     summaries: dict[str, dict[str, Any]] = {}
     out_of_time = False
     for variant in VARIANTS:
@@ -276,8 +338,11 @@ def run_variants(
             continue
         began = now()
         name = f"eval_{variant}"
-        stage(steps, name, partial(evaluate, variant))
-        summaries[variant] = variant_summary(variant, steps.get(name, "failed: not run"), now() - began)
+        remaining = max(TIME_BUDGET_HARD_S - (began - started), 1)
+        stage(steps, name, partial(evaluate, variant, remaining))
+        status = steps.get(name, "failed: not run")
+        out_of_time = status == TIMED_OUT_STATUS
+        summaries[variant] = variant_summary(variant, status, now() - began)
     return summaries
 
 
@@ -327,6 +392,8 @@ def run_pipeline(steps: dict[str, str], started: float) -> tuple[dict[str, dict[
     if stage(steps, "ollama_serve", start_ollama) is None:
         return not_run_variants(), ollama_version
     if not stage(steps, "ollama_pull", pull_model):
+        return not_run_variants(), ollama_version
+    if stage(steps, "ollama_warm", warm_model) is None:
         return not_run_variants(), ollama_version
     return run_variants(steps, started), ollama_version
 

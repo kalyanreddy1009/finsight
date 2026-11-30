@@ -117,7 +117,7 @@ def test_time_budget_stops_launching_further_variants(
     clock = {"now": 0.0}
     launched: list[str] = []
 
-    def fake_evaluate(variant: str) -> None:
+    def fake_evaluate(variant: str, timeout_s: float) -> None:
         launched.append(variant)
         clock["now"] += kernel.TIME_BUDGET_S + 1
 
@@ -136,7 +136,7 @@ def test_time_budget_stops_launching_further_variants(
 def test_failed_variant_does_not_stop_the_loop(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     launched: list[str] = []
 
-    def fake_evaluate(variant: str) -> None:
+    def fake_evaluate(variant: str, timeout_s: float) -> None:
         launched.append(variant)
         if variant == "scale":
             raise kernel.StepError("exit 1: boom")
@@ -161,13 +161,82 @@ def test_variant_summary_counts_pass_rate_and_trajectories(tmp_path: Path) -> No
 
     summary = kernel.variant_summary("edge", "ok", 12.345, out_root=tmp_path)
 
-    assert summary == {"status": "ok", "pass_rate": 0.3333, "trajectories": 2, "seconds": 12.3}
+    assert summary == {
+        "status": "ok",
+        "pass_rate": 0.3333,
+        "scored": 3,
+        "errored": 1,
+        "corrupt_lines": 0,
+        "trajectories": 2,
+        "seconds": 12.3,
+    }
 
 
 def test_variant_summary_without_files_is_empty(tmp_path: Path) -> None:
     summary = kernel.variant_summary("base", kernel.SKIPPED_BUDGET, 0.0, out_root=tmp_path)
 
-    assert summary == {"status": kernel.SKIPPED_BUDGET, "pass_rate": None, "trajectories": 0, "seconds": 0.0}
+    assert summary == {
+        "status": kernel.SKIPPED_BUDGET,
+        "pass_rate": None,
+        "scored": 0,
+        "errored": 0,
+        "corrupt_lines": 0,
+        "trajectories": 0,
+        "seconds": 0.0,
+    }
+
+
+def test_variant_summary_fails_when_every_run_errored(tmp_path: Path) -> None:
+    write_jsonl(tmp_path / "edge.results.jsonl", [row(False, error="timeout"), row(False, error="boom")])
+
+    summary = kernel.variant_summary("edge", "ok", 1.0, out_root=tmp_path)
+
+    assert summary["status"] == "failed: all runs errored"
+    assert summary["errored"] == 2
+    assert summary["scored"] == 2
+
+
+def test_variant_summary_counts_truncated_result_line_as_corrupt(tmp_path: Path) -> None:
+    results = tmp_path / "edge.results.jsonl"
+    write_jsonl(results, [row(True), row(False)])
+    results.write_text(results.read_text(encoding="utf-8") + '{"mode": "tools", "pass', encoding="utf-8")
+
+    summary = kernel.variant_summary("edge", "ok", 1.0, out_root=tmp_path)
+
+    assert summary["status"] == "ok"
+    assert summary["pass_rate"] == 0.5
+    assert summary["corrupt_lines"] == 1
+
+
+def test_eval_run_is_bounded_by_hard_timeout_and_stops_the_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    timeouts: list[float] = []
+
+    def fake_subprocess_run(*args: object, **kwargs: object) -> None:
+        timeouts.append(kwargs["timeout"])
+        raise kernel.subprocess.TimeoutExpired(cmd="uv", timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(kernel.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(kernel, "TEACHER", tmp_path)
+    steps: dict[str, str] = {}
+
+    summaries = kernel.run_variants(steps, started=0.0, now=lambda: 0.0)
+
+    assert timeouts == [kernel.TIME_BUDGET_HARD_S]
+    assert steps["eval_base"] == "failed: timeout"
+    assert summaries["base"]["status"] == "failed: timeout"
+    assert all(summaries[variant]["status"] == kernel.SKIPPED_BUDGET for variant in VARIANTS[1:])
+
+
+def test_server_runs_one_slot_with_flash_attention_on_both_gpus() -> None:
+    env = kernel.server_env()
+
+    assert env["CUDA_VISIBLE_DEVICES"] == "0,1"
+    assert env["OLLAMA_NUM_PARALLEL"] == "1"
+    assert env["OLLAMA_FLASH_ATTENTION"] == "1"
+    assert env["OLLAMA_KEEP_ALIVE"] == "-1"
+    assert env["OLLAMA_HOST"] == "127.0.0.1:11434"
 
 
 def test_build_summary_totals_trajectories_across_variants() -> None:
