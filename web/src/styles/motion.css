@@ -4,15 +4,14 @@
    Under prefers-reduced-motion the global rule in base.css sets `animation: none !important` and limits
    transitions to a 150ms opacity fade, so every mark below is simply shown at its final value. */
 
-/* Page entrance: opt-in. A page puts data-enter on its real content root (never on a skeleton, error banner or
-   loading state); on mount the children of that element rise 8px and fade in, 40ms apart, first six only:
-   5 x 40ms + 200ms = 400ms in all. A skeleton or notice child is skipped. `backwards` fill: nothing is held
-   afterwards, so hover and press transforms keep working. It runs once per mount of a child, so a data refresh
-   (same elements, new values) does not replay it. */
-@keyframes page-rise {
+/* Entrance (UI v2): data-enter on a real content root makes its children rise 8px and fade in over --dur-3.
+   Each child is staggered 50ms per step through its inline --i (style="--i: n"; 0 when unset). Skeletons, notices
+   and dialogs are skipped. fill-mode both holds the start state through the stagger delay. It runs once per mount
+   of a child, so a data refresh (same elements, new values) does not replay it. */
+@keyframes enter-rise {
   from {
     opacity: 0;
-    transform: translateY(0.5rem);
+    transform: translateY(8px);
   }
 
   to {
@@ -22,31 +21,25 @@
 }
 
 [data-enter] > :not(dialog, .skeleton-stack, .notice) {
-  animation: page-rise var(--t) var(--ease-out) backwards;
+  animation: enter-rise var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
 }
 
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(2) {
-  animation-delay: 40ms;
+/* Reduced motion: no transform; a 150ms opacity fade at most. Overrides the global 'animation: none' for entrances only. */
+@keyframes enter-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(3) {
-  animation-delay: 80ms;
-}
-
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(4) {
-  animation-delay: 120ms;
-}
-
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(5) {
-  animation-delay: 160ms;
-}
-
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(6) {
-  animation-delay: 200ms;
-}
-
-[data-enter] > :not(dialog, .skeleton-stack, .notice):nth-child(n + 7) {
-  animation: none;
+@media (prefers-reduced-motion: reduce) {
+  [data-enter] > :not(dialog, .skeleton-stack, .notice) {
+    animation: enter-fade 150ms var(--ease-out) both !important;
+  }
 }
 
 /* Sliding indicator (hooks/useSlidingIndicator.ts). The span fills its container. Its drop-shadow filter gives the

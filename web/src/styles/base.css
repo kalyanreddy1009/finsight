@@ -8,11 +8,6 @@
 }
 
 :root {
-  /* Content layer: a thin blur, so the ambient colour reads through the card.
-     Floating layer: the Liquid Glass regular blur with saturation. Both go to none under reduced transparency. */
-  --card-filter: blur(var(--card-blur)) saturate(1.2);
-  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  --frosted-filter: blur(var(--glass-frosted-blur)) saturate(var(--glass-saturate));
   /* Press feedback is a 100ms scale on pointer-down. */
   --t-press: 100ms;
   /* One header height: page titles, card labels and header buttons all share it, so their centre lines match. */
@@ -31,14 +26,13 @@ body {
   line-height: 1.5;
   letter-spacing: var(--track-body);
   color: var(--text);
-  background: var(--surface-grouped);
+  background: var(--ink);
   -webkit-font-smoothing: antialiased;
   overflow-wrap: break-word;
 }
 
 @media (min-width: 48rem) {
   :root {
-    --card-pad: 1.5rem;
     --section-gap: 1.25rem;
   }
 }
@@ -117,8 +111,11 @@ a {
   color: var(--text-secondary);
 }
 
-/* Figures: tabular, lining digits, so columns align. */
-.num {
+/* Figures: tabular, lining digits, so columns align. Money classes that exist in the stylesheets share them. */
+.num,
+.tabular,
+.amount,
+.row-amount {
   font-feature-settings: "tnum", "lnum";
   font-variant-numeric: tabular-nums lining-nums;
 }
@@ -136,7 +133,7 @@ a {
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-secondary);
 }
@@ -153,41 +150,82 @@ a {
   border: 0;
 }
 
+/* Keyboard focus: a 2px neon ring with the neon glow. */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--neon);
   outline-offset: 2px;
+  box-shadow: var(--neon-glow);
 }
 
-/* Content layer: HushScreen's frosted frame. A faint white fill over a thin blur, a hairline edge, one bright
-   line along the top where light catches it, and a soft drop shadow. Rows inside a panel never get a blur of
-   their own: long lists sit in one panel (.tx-group-rows) so only one surface is composited. */
+/* Glass panel recipe (UI v2): one fill, a 1px hairline rim, and a rim-light overlay (::before) lit from the
+   top-left. Nested elements never blur: they use .inset. Rows inside a panel share the panel's one surface. */
 .card,
 .accounts-section,
 .plan-section,
 .tx-group-rows,
 .auth-card,
 .tx-filters {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
   padding: var(--card-pad);
-  background: var(--glass);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-card);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-raised);
-  -webkit-backdrop-filter: var(--card-filter);
-  backdrop-filter: var(--card-filter);
+  background: var(--glass-fill);
+  border: 1px solid var(--rim);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-raised);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   color: var(--text);
   text-decoration: none;
 }
 
-/* Floating layer: the tab bar, the header pill and dialogs. Regular tier (62% fill, 28px blur, saturation 1.45),
-   a sheen falling from the top and a specular line on the top edge. Dialogs use the frosted tier. */
+/* The rim light: a 1px gradient edge from --rim-lit (top-left) to transparent, drawn by masking out the inside. */
+.card::before,
+.accounts-section::before,
+.plan-section::before,
+.tx-group-rows::before,
+.auth-card::before,
+.tx-filters::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, var(--rim-lit), transparent 60%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+/* Interactive panels rest at 70% rim light and brighten to full on hover or while pressed. Rim only, no lift. */
+.card.is-interactive::before,
+a.card::before,
+button.card::before {
+  opacity: 0.7;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.card.is-interactive:hover::before,
+a.card:hover::before,
+button.card:hover::before {
+  opacity: 1;
+}
+
+/* Inset: a well inside a glass panel. A solid tint with no blur, so nothing blurs inside a blur. */
+.inset {
+  background: var(--inset-fill);
+  border-radius: var(--r-inset);
+}
+
+/* Floating layer: the tab bar, the header pill and dialogs. The strong glass tier (.10 fill) with a sheen falling
+   from the top and a specular line on the top edge. */
 .primary-nav,
 .app-header,
 .app-dialog {
-  background: var(--glass-sheen), var(--glass-strong);
+  background: var(--glass-sheen), var(--glass-fill-strong);
   border: 1px solid var(--glass-floating-edge);
   box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-float);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -196,13 +234,10 @@ a {
 }
 
 .app-dialog {
-  background: var(--glass-sheen), var(--glass-frosted-fill);
   box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-panel);
-  -webkit-backdrop-filter: var(--frosted-filter);
-  backdrop-filter: var(--frosted-filter);
 }
 
-/* Links that are cards press in on :active; they lift on hover only with a fine pointer. */
+/* Links that are cards press in on :active. Hover changes the rim only. */
 a.card {
   transition: transform var(--t-press) var(--ease-out);
 }
@@ -211,27 +246,13 @@ a.card:active {
   transform: scale(0.97);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  a.card:hover {
-    transform: translateY(-1px);
-  }
-}
-
 /* prefers-reduced-transparency and no backdrop-filter support: solid surfaces, no blur. The fills are
    already solid through the tokens under reduced transparency; without backdrop-filter they are set here. */
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --card-filter: none;
-    --glass-filter: none;
-    --frosted-filter: none;
-  }
-}
-
 @supports not (backdrop-filter: blur(1px)) {
   :root {
-    --glass: var(--surface);
-    --glass-strong: var(--surface);
-    --glass-frosted-fill: var(--surface);
+    --glass-fill: var(--ink-raised);
+    --glass-fill-subtle: var(--ink-raised);
+    --glass-fill-strong: var(--ink-raised);
     --glass-sheen: none;
     --hero-tint: transparent;
     --hero-aura: transparent;
@@ -257,12 +278,6 @@ a.card:active {
 
 /* prefers-contrast: more: solid surfaces (tokens), no blur, visible borders on every glass surface and control. */
 @media (prefers-contrast: more) {
-  :root {
-    --card-filter: none;
-    --glass-filter: none;
-    --frosted-filter: none;
-  }
-
   .card,
   .accounts-section,
   .plan-section,
