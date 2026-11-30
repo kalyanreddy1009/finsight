@@ -4,10 +4,15 @@ Run from the backend folder, e.g. --data eval.jsonl --models qwen3.5:2b --out re
 ledger (inside the JSONL's folder) is opened read-only. FACTS asks with the record's as_of facts for records
 marked facts_applicable; TOOLS runs the MCP tools against that ledger. Results and the report hold scores
 only, never answer text. Money is compared in Decimal rupees; the dataset lists are absolute paise.
+
+--think on turns on model thinking; --temperature and --repeats set sampling. Each repeat uses seed+N and a
+record passes only if every repeat passes. Records with history get those earlier turns first. With
+--save-trajectories, each passing run's full exchange is written too, but only for a synthetic dataset.
 """
 
 import argparse
 import json
+import math
 import os
 import random
 import sqlite3
@@ -16,7 +21,8 @@ import sys
 import time
 from collections import defaultdict
 from collections.abc import Sequence
-from contextlib import closing
+from contextlib import ExitStack, closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +42,10 @@ from scripts.eval_scoring import FACTS, TOOLS, EvalRecord, Turn, score_turn  # n
 Row = dict[str, Any]
 MODES = {"facts": (FACTS,), "tools": (TOOLS,), "both": (FACTS, TOOLS)}
 SAMPLE_SEED = 42
+DEFAULT_THINK = "off"
+THINK_CHOICES = ("off", "on")
+DEFAULT_TEMPERATURE = 0.0
+DEFAULT_REPEATS = 1
 PROGRESS_EVERY = 10
 WORST_COUNT = 10
 LOAD_FAILED = "LOAD_FAILED"
@@ -50,6 +60,30 @@ UNSCORED: Row = {**dict.fromkeys(SCORE_KEYS, None), "passed": False}
 
 class EvalDatasetError(Exception):
     """The dataset, the results file or the run cannot be used. The message says what to fix."""
+
+
+@dataclass(frozen=True)
+class Job:
+    """One record run in one mode. ``repeat`` counts from 1."""
+
+    mode: str
+    record: EvalRecord
+    repeat: int
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Run-wide choices from the command line. ``seed`` is the first repeat's Ollama seed."""
+
+    think: str
+    temperature: float
+    seed: int
+
+
+def sampling_for(settings: Settings, job: Job) -> me.Sampling:
+    return me.Sampling(
+        think=settings.think == "on", temperature=settings.temperature, seed=settings.seed + job.repeat - 1
+    )
 
 
 def load_records(path: Path) -> list[EvalRecord]:
@@ -98,79 +132,111 @@ def ledger_file(data: Path, record: EvalRecord) -> Path:
     return target
 
 
-def _ask(client: httpx.Client, model: str, mode: str, record: EvalRecord, conn: sqlite3.Connection) -> Turn:
-    if mode == FACTS:
+def _ask(client: httpx.Client, model: str, job: Job, settings: Settings, conn: sqlite3.Connection) -> Turn:
+    record = job.record
+    sampling = sampling_for(settings, job)
+    history = [turn.model_dump() for turn in record.history]
+    if job.mode == FACTS:
         facts = assistant.build_facts(conn, record.as_of)
-        data = me.chat(client, model, assistant.chat_messages(facts, record.question, []))
+        messages = assistant.chat_messages(facts, record.question, history)
+        data = me.chat(client, model, messages, sampling=sampling)
         rate = me.tokens_per_second(data)
-        return Turn(me.message_text(data["message"]), (), () if rate is None else (rate,))
+        exchange = (*messages, me.transcript_entry(data["message"], sampling))
+        return Turn(me.message_text(data["message"]), (), () if rate is None else (rate,), exchange)
     ctx = me.build_context(client, conn, record.as_of, runs=1)
     question = me.Question(
         record.id, record.question, bool(record.required_numbers_minor), record.expected_tool or ""
     )
-    dialogue = me.run_dialogue(ctx, model, question)
-    return Turn(dialogue.answer, dialogue.outcomes, dialogue.rates)
+    dialogue = me.run_dialogue(ctx, model, question, sampling, history)
+    return Turn(dialogue.answer, dialogue.outcomes, dialogue.rates, dialogue.messages, dialogue.tools)
 
 
 def _row(
     model: str,
-    mode: str,
-    record: EvalRecord,
+    job: Job,
+    settings: Settings,
     started: float,
     turn: Turn | None = None,
     error: str | None = None,
 ) -> Row:
     rates = turn.rates if turn is not None else ()
-    scored = score_turn(record, mode, turn) if turn is not None else UNSCORED
+    scored = score_turn(job.record, job.mode, turn) if turn is not None else UNSCORED
     return {
         "model": model,
-        "mode": mode,
-        "id": record.id,
-        "intent": record.intent,
-        "style": record.style,
-        "expected_behavior": record.expected_behavior,
+        "mode": job.mode,
+        "id": job.record.id,
+        "intent": job.record.intent,
+        "style": job.record.style,
+        "expected_behavior": job.record.expected_behavior,
         "error": error,
         "latency_s": round(time.perf_counter() - started, 3),
         "tok_per_s": round(statistics.fmean(rates), 1) if rates else None,
+        "think": settings.think,
+        "temperature": settings.temperature,
+        "repeat": job.repeat,
         **scored,
     }
 
 
-def _run_one(client: httpx.Client, model: str, mode: str, record: EvalRecord, path: Path) -> Row:
+def _run_one(
+    client: httpx.Client, model: str, job: Job, settings: Settings, path: Path
+) -> tuple[Row, Turn | None]:
     started = time.perf_counter()
     try:
         with closing(me.open_readonly(path)) as conn:
-            return _row(model, mode, record, started, turn=_ask(client, model, mode, record, conn))
+            turn = _ask(client, model, job, settings, conn)
+        return _row(model, job, settings, started, turn=turn), turn
     except me.EvalError as error:
-        return _row(model, mode, record, started, error=str(error))
+        return _row(model, job, settings, started, error=str(error)), None
     except (sqlite3.Error, DatabaseUnavailableError):
-        return _row(model, mode, record, started, error=LEDGER_UNREADABLE)
+        return _row(model, job, settings, started, error=LEDGER_UNREADABLE), None
+
+
+def _trajectory(model: str, job: Job, settings: Settings, turn: Turn) -> Row:
+    record = job.record
+    return {
+        "id": record.id,
+        "intent": record.intent,
+        "variant": record.variant,
+        "model": model,
+        "mode": job.mode,
+        "think": settings.think,
+        "messages": list(turn.messages),
+        "tools": list(turn.tools),
+    }
 
 
 def _run_model(
     client: httpx.Client,
     model: str,
-    pending: Sequence[tuple[str, EvalRecord]],
+    pending: Sequence[Job],
     paths: dict[str, Path],
     sink: Any,
     stamp: dict[str, Any],
+    settings: Settings,
+    trajectories: Any | None,
 ) -> None:
-    """One unscored warm-up, then each pending run. A model that does not load marks its runs failed."""
+    """One unscored warm-up, then each pending run. A model that does not load marks its runs failed.
+    A passing run also writes its trajectory when trajectories is given."""
     try:
         me.chat(client, model, [{"role": "user", "content": me.WARM_UP_PROMPT}])
         load_error = None
     except me.EvalError as error:
         print(f"{model}: load failed ({error})", flush=True)
         load_error = LOAD_FAILED
-    for number, (mode, record) in enumerate(pending, start=1):
-        if mode == FACTS and not record.facts_applicable:
-            row = _row(model, mode, record, time.perf_counter(), error=NOT_APPLICABLE)
+    for number, job in enumerate(pending, start=1):
+        turn: Turn | None = None
+        if job.mode == FACTS and not job.record.facts_applicable:
+            row = _row(model, job, settings, time.perf_counter(), error=NOT_APPLICABLE)
         elif load_error is not None:
-            row = _row(model, mode, record, time.perf_counter(), error=load_error)
+            row = _row(model, job, settings, time.perf_counter(), error=load_error)
         else:
-            row = _run_one(client, model, mode, record, paths[record.id])
+            row, turn = _run_one(client, model, job, settings, paths[job.record.id])
         sink.write(json.dumps({**row, **stamp}, ensure_ascii=False) + "\n")
         sink.flush()
+        if trajectories is not None and turn is not None and row["passed"]:
+            trajectories.write(json.dumps(_trajectory(model, job, settings, turn), ensure_ascii=False) + "\n")
+            trajectories.flush()
         if number % PROGRESS_EVERY == 0:
             print(f"{model}: {number} of {len(pending)} record runs", flush=True)
 
@@ -194,19 +260,33 @@ def read_results(path: Path) -> list[Row]:
 MANIFEST_NAME = "manifest.json"
 
 
-def load_manifest(data: Path) -> dict[str, Any]:
-    """Dataset hash and generator version from manifest.json beside the data file. Missing gives None."""
+def _read_manifest(data: Path) -> dict[str, Any]:
+    """manifest.json beside the data file, as a dict. A missing file gives an empty dict."""
     path = data.parent / MANIFEST_NAME
-    empty: dict[str, Any] = {"dataset_hash": None, "generator_version": None}
     if not path.is_file():
-        return empty
+        return {}
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except ValueError:
         raise EvalDatasetError("manifest.json is not valid JSON") from None
     if not isinstance(manifest, dict):
         raise EvalDatasetError("manifest.json must hold a JSON object")
-    return {key: manifest.get(key) for key in empty}
+    return manifest
+
+
+def load_manifest(data: Path) -> dict[str, Any]:
+    """Dataset hash and generator version from manifest.json beside the data file. Missing gives None."""
+    manifest = _read_manifest(data)
+    return {key: manifest.get(key) for key in ("dataset_hash", "generator_version")}
+
+
+def is_synthetic_dataset(data: Path) -> bool:
+    """Synthetic when manifest.json says "synthetic": true, or, without a "synthetic" key, when it has a
+    generator_version. An explicit "synthetic": false always means not synthetic."""
+    manifest = _read_manifest(data)
+    if "synthetic" in manifest:
+        return manifest["synthetic"] is True
+    return manifest.get("generator_version") is not None
 
 
 def _replace_file(path: Path, lines: Sequence[str]) -> None:
@@ -216,13 +296,26 @@ def _replace_file(path: Path, lines: Sequence[str]) -> None:
     os.replace(temp, path)
 
 
-def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any]) -> list[Row]:
-    """On --resume keep finished rows (failed rows are retried) and refuse rows from another dataset hash.
-    Otherwise refuse to overwrite a non-empty results file."""
+def _identity(model: str, mode: str, record_id: str, think: str, repeat: int) -> tuple[Any, ...]:
+    return (model, mode, record_id, think, repeat)
+
+
+def _row_identity(row: Row) -> tuple[Any, ...]:
+    """Rows from before think and repeat existed count as think off and repeat 1."""
+    return _identity(
+        row["model"], row["mode"], row["id"], row.get("think", DEFAULT_THINK), row.get("repeat", 1)
+    )
+
+
+def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any], settings: Settings) -> list[Row]:
+    """On --resume keep finished rows (failed rows are retried) and refuse rows from another dataset hash or
+    temperature. Otherwise refuse to overwrite a non-empty results file."""
     if args.resume:
         prior = read_results(args.results)
         if any(row.get("dataset_hash") != stamp["dataset_hash"] for row in prior):
             raise EvalDatasetError("results were made from a different dataset; use another --results file")
+        if any(float(row.get("temperature", DEFAULT_TEMPERATURE)) != settings.temperature for row in prior):
+            raise EvalDatasetError("results were made at another temperature; use another --results file")
         return [row for row in prior if row["error"] in (None, NOT_APPLICABLE)]
     if args.results.is_file() and args.results.stat().st_size > 0 and not args.force:
         raise EvalDatasetError("results file has rows; use --resume to continue or --force to overwrite")
@@ -230,22 +323,64 @@ def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any]) -> list[Row]:
 
 
 def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
-    """Rewrites the kept rows atomically, then appends one result line per (model, mode, record) to run."""
+    """Rewrites the kept rows atomically, then appends one result line per (model, mode, record, repeat).
+    With --save-trajectories, each passing run also appends a trajectory line."""
     records = select_records(load_records(args.data), args.limit, args.sample_per_intent, args.seed)
     paths = {item.id: ledger_file(args.data, item) for item in records}
     missing = [item.id for item in records if not paths[item.id].is_file()]
     if missing:
         raise EvalDatasetError(f"{len(missing)} record(s) have no ledger file; first id {missing[0]!r}")
+    if args.save_trajectories is not None and not is_synthetic_dataset(args.data):
+        raise EvalDatasetError(
+            "trajectories are saved only for synthetic datasets; manifest.json must mark the folder "
+            'synthetic ("synthetic": true, or a generator_version)'
+        )
     stamp = load_manifest(args.data)
-    kept = _kept_rows(args, stamp)
+    settings = Settings(think=args.think, temperature=args.temperature, seed=args.seed)
+    kept = _kept_rows(args, stamp, settings)
     _replace_file(args.results, [json.dumps(row, ensure_ascii=False) + "\n" for row in kept])
-    done = {(row["model"], row["mode"], row["id"]) for row in kept}
-    runs = [(mode, item) for mode in MODES[args.mode] for item in records]
-    with args.results.open("a", encoding="utf-8") as sink:
+    done = {_row_identity(row) for row in kept}
+    jobs = [
+        Job(mode, item, repeat)
+        for mode in MODES[args.mode]
+        for item in records
+        for repeat in range(1, args.repeats + 1)
+    ]
+    with ExitStack() as stack:
+        sink = stack.enter_context(args.results.open("a", encoding="utf-8"))
+        trajectories = None
+        if args.save_trajectories is not None:
+            mode = "a" if args.resume else "w"
+            trajectories = stack.enter_context(args.save_trajectories.open(mode, encoding="utf-8"))
         for model in args.models:
-            pending = [(mode, item) for mode, item in runs if (model, mode, item.id) not in done]
+            pending = [
+                job
+                for job in jobs
+                if _identity(model, job.mode, job.record.id, settings.think, job.repeat) not in done
+            ]
             if pending:
-                _run_model(client, model, pending, paths, sink, stamp)
+                _run_model(client, model, pending, paths, sink, stamp, settings, trajectories)
+
+
+def collapse_repeats(rows: Sequence[Row]) -> list[Row]:
+    """One row per record. With repeats a record passes only if every repeat passed (pass^k). Its error is
+    the first repeat's error, its latency the mean, and its scores come from the first repeat."""
+    grouped: dict[tuple[Any, ...], list[Row]] = {}
+    for row in rows:
+        key = (row["model"], row["mode"], row["id"], row.get("think", DEFAULT_THINK))
+        grouped.setdefault(key, []).append(row)
+    collapsed: list[Row] = []
+    for members in grouped.values():
+        errors = [row["error"] for row in members if row["error"] is not None]
+        collapsed.append(
+            {
+                **members[0],
+                "passed": all(row["passed"] for row in members),
+                "error": errors[0] if errors else None,
+                "latency_s": round(statistics.fmean(row["latency_s"] for row in members), 3),
+            }
+        )
+    return collapsed
 
 
 SUMMARY_HEADER = (
@@ -256,10 +391,14 @@ SUMMARY_HEADER = (
 SUMMARY_RULE = "|" + "---|" * 17
 
 
-def _groups(rows: Sequence[Row]) -> dict[tuple[str, str], list[Row]]:
-    grouped: dict[tuple[str, str], list[Row]] = defaultdict(list)
+def _mode_label(mode: str, think: str) -> str:
+    return mode if think == DEFAULT_THINK else f"{mode} (think {think})"
+
+
+def _groups(rows: Sequence[Row]) -> dict[tuple[str, str, str], list[Row]]:
+    grouped: dict[tuple[str, str, str], list[Row]] = defaultdict(list)
     for row in rows:
-        grouped[(row["model"], row["mode"])].append(row)
+        grouped[(row["model"], row["mode"], row.get("think", DEFAULT_THINK))].append(row)
     return dict(grouped)
 
 
@@ -275,7 +414,7 @@ def _median(values: Sequence[float], fmt: str) -> str:
     return format(statistics.median(values), fmt) if values else "n/a"
 
 
-def _summary_row(model: str, mode: str, rows: Sequence[Row]) -> str:
+def _summary_row(model: str, mode: str, think: str, rows: Sequence[Row]) -> str:
     skipped = [row for row in rows if row["error"] == NOT_APPLICABLE]
     ran = [row for row in rows if row["error"] != NOT_APPLICABLE]
     answered = [row for row in ran if row["error"] is None]
@@ -297,13 +436,14 @@ def _summary_row(model: str, mode: str, rows: Sequence[Row]) -> str:
         _median(_values(ran, "tok_per_s"), ".1f"),
         str(sum(not row["passed"] for row in ran)),
     ]
-    return f"| {model} | {mode} | " + " | ".join(cells) + " |"
+    return f"| {model} | {_mode_label(mode, think)} | " + " | ".join(cells) + " |"
 
 
 def _breakdown(rows: Sequence[Row], key: str, title: str) -> list[str]:
     groups = _groups(rows)
     labels = sorted({row[key] for row in rows})
-    header = f"| {title} | " + " | ".join(f"{model} {mode}" for model, mode in groups) + " |"
+    names = [f"{model} {_mode_label(mode, think)}" for model, mode, think in groups]
+    header = f"| {title} | " + " | ".join(names) + " |"
     lines = [header, "|" + "---|" * (len(groups) + 1)]
     for label in labels:
         cells = []
@@ -319,7 +459,7 @@ def _breakdown(rows: Sequence[Row], key: str, title: str) -> list[str]:
 
 def _worst_lines(rows: Sequence[Row]) -> list[str]:
     lines = ["| Model | Mode | Intent | Pass rate | Records |", "|---|---|---|---|---|"]
-    for (model, mode), group in _groups(rows).items():
+    for (model, mode, think), group in _groups(rows).items():
         by_intent: dict[str, list[Row]] = defaultdict(list)
         for row in group:
             if row["error"] != NOT_APPLICABLE:
@@ -329,16 +469,18 @@ def _worst_lines(rows: Sequence[Row]) -> list[str]:
         )
         for intent, members in ranked[:WORST_COUNT]:
             rate = _pct(_values(members, "passed"))
-            lines.append(f"| {model} | {mode} | {intent} | {rate} | {len(members)} |")
+            lines.append(f"| {model} | {_mode_label(mode, think)} | {intent} | {rate} | {len(members)} |")
     return lines
 
 
 def render_report(rows: Sequence[Row]) -> str:
+    rows = collapse_repeats(rows)
     skipped = sum(row["error"] == NOT_APPLICABLE for row in rows)
     lines = [
         "# FinSight dataset evaluation",
         "",
-        f"Record runs {len(rows)}. Skipped (facts not applicable): {skipped}. Scores only: no answer text "
+        f"Records {len(rows)}. Skipped (facts not applicable): {skipped}. A record run several times "
+        "(repeats) passes only if every run passes. Scores only: no answer text "
         "or ledger figures are written here.",
         "Number recall: share of required amounts stated, rounded to the stated precision. Number precision: "
         "share of stated money figures that match an allowed amount (exact up to 10 figures, 90% above). "
@@ -350,7 +492,7 @@ def render_report(rows: Sequence[Row]) -> str:
         "",
         SUMMARY_HEADER,
         SUMMARY_RULE,
-        *[_summary_row(model, mode, group) for (model, mode), group in _groups(rows).items()],
+        *[_summary_row(model, mode, think, group) for (model, mode, think), group in _groups(rows).items()],
         "",
         "## By intent",
         "",
@@ -382,6 +524,16 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _temperature(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a number") from None
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("must be a finite number, 0 or more")
+    return number
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Score local Ollama models on a JSONL question dataset.")
     parser.add_argument("--data", required=True, type=Path, help="JSONL dataset (ledgers inside its folder)")
@@ -389,12 +541,29 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=sorted(MODES), default="both", help="facts, tools or both")
     parser.add_argument("--limit", type=_positive_int, help="run only the first N records, after sampling")
     parser.add_argument("--sample-per-intent", type=_positive_int, help="K seeded records per intent")
-    parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed for --sample-per-intent")
+    parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed for sampling and repeats")
+    parser.add_argument(
+        "--think", choices=THINK_CHOICES, default=DEFAULT_THINK, help="model thinking on or off (default off)"
+    )
+    parser.add_argument(
+        "--temperature",
+        type=_temperature,
+        default=DEFAULT_TEMPERATURE,
+        help="sampling temperature (default 0)",
+    )
+    parser.add_argument(
+        "--repeats", type=_positive_int, default=DEFAULT_REPEATS, help="runs per record; all must pass"
+    )
     parser.add_argument("--ollama-url", default=me.DEFAULT_OLLAMA_URL, help="loopback Ollama URL only")
     parser.add_argument("--out", required=True, type=Path, help="markdown report to write")
     parser.add_argument("--results", type=Path, help="results JSONL (default: next to --out)")
     parser.add_argument("--resume", action="store_true", help="skip finished runs; retry failed ones")
     parser.add_argument("--force", action="store_true", help="overwrite a non-empty results file")
+    parser.add_argument(
+        "--save-trajectories",
+        type=Path,
+        help="JSONL of passing runs' full exchanges; synthetic datasets only",
+    )
     args = parser.parse_args(argv)
     if args.results is None:
         args.results = args.out.with_suffix(".results.jsonl")
@@ -423,7 +592,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError:
         print("eval_dataset: a file could not be read or written.", file=sys.stderr)
         return 1
-    print(f"eval_dataset: report written for {len(rows)} record runs.")
+    print(f"eval_dataset: report written for {len(rows)} result rows.")
     return 0
 
 

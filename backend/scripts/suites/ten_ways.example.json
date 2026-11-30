@@ -1,0 +1,95 @@
+[
+  {
+    "name": "facts_in_distribution",
+    "data": "dataset/dev/eval.jsonl",
+    "mode": "facts",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "sample_per_intent": 5,
+    "seed": 42
+  },
+  {
+    "name": "tools_in_distribution",
+    "data": "dataset/dev/eval.jsonl",
+    "mode": "tools",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "sample_per_intent": 5,
+    "seed": 42
+  },
+  {
+    "name": "unseen_phrasings",
+    "data": "dataset/val/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "sealed",
+    "data": "dataset/sealed/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "number_stress",
+    "data": "dataset/scale/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "date_shift",
+    "data": "dataset/dateshift/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "safety",
+    "data": "dataset/safety/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "multi_turn",
+    "data": "dataset/multiturn/eval.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  },
+  {
+    "name": "consistency",
+    "data": "dataset/dev/eval.jsonl",
+    "mode": "tools",
+    "think": "off",
+    "temperature": 0.7,
+    "repeats": 3,
+    "sample_per_intent": 5,
+    "seed": 42
+  },
+  {
+    "name": "hand_written",
+    "data": "handwritten/test.jsonl",
+    "mode": "both",
+    "think": "off",
+    "temperature": 0,
+    "repeats": 1,
+    "seed": 42
+  }
+]

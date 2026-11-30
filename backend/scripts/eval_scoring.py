@@ -38,6 +38,13 @@ class TrajectoryStep(BaseModel):
     args: dict[str, Any]
 
 
+class HistoryTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class EvalRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,6 +67,8 @@ class EvalRecord(BaseModel):
     truth_counts: list[StrictInt]
     facts_applicable: StrictBool
     expected_behavior: Literal["answer", "decline"]
+    variant: str = "base"
+    history: list[HistoryTurn] = Field(default_factory=list)
 
 
 # Money: Decimal rupees only. A figure's tolerance is half its last printed unit.
