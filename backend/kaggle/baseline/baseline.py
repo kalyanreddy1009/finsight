@@ -65,7 +65,13 @@ class Server(NamedTuple):
         return f"http://127.0.0.1:{self.port}"
 
 
-THINK_SERVERS = {"off": Server(gpu="0", port=11434), "on": Server(gpu="1", port=11435)}
+def _second_gpu() -> str:
+    """GPU for the thinking-on server: GPU1 on a T4 x2 box, else share GPU0 (a 2B model fits twice)."""
+    result = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, check=False)
+    return "1" if result.returncode == 0 and len(result.stdout.strip().splitlines()) > 1 else "0"
+
+
+THINK_SERVERS = {"off": Server(gpu="0", port=11434), "on": Server(gpu=_second_gpu(), port=11435)}
 
 
 def log(message: str) -> None:
@@ -311,9 +317,7 @@ def main() -> int:
     steps: dict[str, str] = {}
     summary: dict[str, Any] = {"ollama_version": None}
     runs = run_pipeline(steps, summary)
-    summary = build_summary(
-        steps, runs, gpu_name(), summary["ollama_version"], time.perf_counter() - started
-    )
+    summary = build_summary(steps, runs, gpu_name(), summary["ollama_version"], time.perf_counter() - started)
     (BASELINE / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     log(json.dumps(summary, indent=2))
     complete = all(result is not None for variant_runs in runs.values() for result in variant_runs.values())

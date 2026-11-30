@@ -101,9 +101,24 @@ def test_eval_command_argv_for_each_worker(tmp_path: Path, think: str) -> None:
     ]  # fmt: skip
 
 
-def test_workers_use_one_gpu_and_port_each() -> None:
+def test_workers_use_separate_ports() -> None:
     assert kernel.THINK_SERVERS["off"] == kernel.Server(gpu="0", port=11434)
-    assert kernel.THINK_SERVERS["on"] == kernel.Server(gpu="1", port=11435)
+    assert kernel.THINK_SERVERS["on"].port == 11435
+
+
+TWO_GPUS = "GPU 0: T4" + chr(10) + "GPU 1: T4"
+
+
+@pytest.mark.parametrize(("listing", "expected"), [(TWO_GPUS, "1"), ("GPU 0: P100", "0")])
+def test_thinking_server_takes_second_gpu_only_when_present(
+    monkeypatch: pytest.MonkeyPatch, listing: str, expected: str
+) -> None:
+    class Done:
+        returncode = 0
+        stdout = listing
+
+    monkeypatch.setattr(kernel.subprocess, "run", lambda *a, **k: Done())
+    assert kernel._second_gpu() == expected
 
 
 def test_score_rows_counts_errored_row_as_failure() -> None:
