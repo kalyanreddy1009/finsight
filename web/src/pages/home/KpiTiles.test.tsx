@@ -13,7 +13,8 @@ describe("KPI tile helpers", () => {
 
   it("has no percent when no income is recorded", () => {
     expect(spendPercentOfIncome(250050, 0)).toBeNull();
-    expect(spendingContext(250050, 0)).toBe("No income recorded this month yet");
+    expect(spendingContext(250050, 0)).toBe("No income recorded this month to compare");
+    expect(spendingContext(0, 0)).toBe("No spending recorded this month yet");
   });
 
   it("says saved or overspent by the difference between income and spending", () => {

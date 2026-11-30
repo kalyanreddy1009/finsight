@@ -322,7 +322,10 @@
   .primary-nav > .sliding-indicator {
     display: block;
     --ind-radius: 999px;
-    --ind-fill: var(--nav-active-bg);
+    /* Top-edge specular: a 1px line pinned to the active tab (positioned by the hook's insets, so it rides the clip). */
+    --ind-fill:
+      linear-gradient(to right, transparent, var(--accent-glass-highlight) 18%, var(--accent-glass-highlight) 82%, transparent) var(--ind-l, 0) var(--ind-t, 0) / calc(100% - var(--ind-l, 0px) - var(--ind-r, 0px)) 1px no-repeat,
+      var(--nav-active-bg);
     --ind-filter: var(--nav-active-filter);
   }
 

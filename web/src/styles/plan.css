@@ -120,6 +120,11 @@
   background: linear-gradient(to right, var(--accent), var(--glint));
 }
 
+/* Over budget: the fill takes the negative signal; "over budget" / "Over limit" text carries the meaning too. */
+.plan-progress.is-over .plan-progress-fill {
+  background: var(--negative);
+}
+
 /* Budget, tax, goal and bill rows: line 1 is the name and figures; the bar (where there is one) is full width;
    then a joined meta line and the actions. */
 .plan-budget-row .row-main {
