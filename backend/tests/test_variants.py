@@ -14,7 +14,8 @@ from finetune.intents import INTENTS
 from finetune.ledger_factory import build_ledger
 from finetune.ledger_history import LedgerKnobs
 from finetune.months import month_bounds
-from finetune.splits import assert_no_cross_variant_leakage
+from finetune.splits import assert_no_cross_variant_leakage, load_dataset
+from finetune.splits import main as check_main
 from finetune.tool_calls import call_tool
 from finetune.variants import (
     AS_OF_BOUNDARY_DATES,
@@ -205,8 +206,11 @@ def test_edge_empty_category_has_zero_spend_in_one_month(tmp_path):
     assert sum(spent) == 0
 
 
-def test_cross_variant_check_passes_for_base_against_sealed(built):
-    assert_no_cross_variant_leakage(built["base"], built["sealed"])
+def test_base_against_sealed_reports_the_shared_question_text(built):
+    # Sealed households are new, but they reuse the same phrasing templates as base training, so their
+    # normalised question text overlaps. The check reports this; it is not silently allowed.
+    with pytest.raises(ValueError, match="question"):
+        assert_no_cross_variant_leakage(built["base"], built["sealed"])
 
 
 def test_cross_variant_check_fails_when_a_ledger_seed_overlaps(built, scale_same_seed):
@@ -214,13 +218,97 @@ def test_cross_variant_check_fails_when_a_ledger_seed_overlaps(built, scale_same
         assert_no_cross_variant_leakage(built["base"], scale_same_seed)
 
 
+def _folder(root: Path, name: str, manifest: dict, records: dict[str, list[dict]] | None = None) -> Path:
+    folder = root / name
+    folder.mkdir()
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for split in ("train", "val", "test"):
+        rows = (records or {}).get(split, [])
+        lines = "".join(json.dumps(row) + "\n" for row in rows)
+        (folder / f"{split}.jsonl").write_text(lines, encoding="utf-8")
+    return folder
+
+
+def _question(text: str) -> dict:
+    return {"question": text}
+
+
+def _one_ledger(variant: str | None, seed: int, profile: str) -> dict:
+    manifest = {"ledger_details": [{"seed": seed, "profile": profile}]}
+    return manifest if variant is None else {"variant": variant, **manifest}
+
+
 def test_cross_variant_check_fails_when_a_sealed_profile_is_shared(tmp_path):
-    for folder, variant, seed in (("base_side", "base", 1), ("sealed_side", "sealed", 2)):
-        (tmp_path / folder).mkdir()
-        manifest = {"variant": variant, "ledger_details": [{"seed": seed, "profile": "salaried"}]}
-        (tmp_path / folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    base = _folder(tmp_path, "base_side", _one_ledger("base", 1, "salaried"))
+    sealed = _folder(tmp_path, "sealed_side", _one_ledger("sealed", 2, "salaried"))
     with pytest.raises(ValueError, match="sealed holdout"):
-        assert_no_cross_variant_leakage(tmp_path / "base_side", tmp_path / "sealed_side")
+        assert_no_cross_variant_leakage(base, sealed)
+
+
+def test_train_question_repeated_in_other_val_or_test_is_reported(tmp_path):
+    base = _folder(tmp_path, "base_train", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("What is my net worth?")]})
+    other = _folder(tmp_path, "resample_test", _one_ledger("resample", 2, "family"),
+                    {"test": [_question("  what is my   NET worth? ")]})
+    with pytest.raises(ValueError, match="question"):
+        assert_no_cross_variant_leakage(base, other)
+
+
+def test_train_question_repeated_in_sealed_holdout_is_reported(tmp_path):
+    base = _folder(tmp_path, "base_train", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Show my budget")]})
+    sealed = _folder(tmp_path, "sealed_any", _one_ledger("sealed", 2, "retired"),
+                     {"train": [_question("show my budget")]})
+    with pytest.raises(ValueError, match="question"):
+        assert_no_cross_variant_leakage(base, sealed)
+
+
+def test_manifest_without_variant_key_is_treated_as_base(tmp_path):
+    legacy = _folder(tmp_path, "legacy", _one_ledger(None, 1, "salaried"))
+    sealed = _folder(tmp_path, "sealed_clean", _one_ledger("sealed", 2, "retired"))
+    assert_no_cross_variant_leakage(legacy, sealed)
+    assert load_dataset(legacy).variant == "base"
+
+
+def test_manifest_without_variant_key_sharing_sealed_profiles_is_reported(tmp_path):
+    legacy = _folder(tmp_path, "legacy_shared", _one_ledger(None, 1, "dual_income"))
+    sealed = _folder(tmp_path, "sealed_shared", _one_ledger("sealed", 2, "dual_income"))
+    with pytest.raises(ValueError, match="sealed holdout"):
+        assert_no_cross_variant_leakage(legacy, sealed)
+
+
+def test_sealed_manifest_is_marked_holdout_and_writes_the_note(built):
+    assert _manifest(built["sealed"])["holdout"] is True
+    assert (built["sealed"] / "HOLDOUT_DO_NOT_TRAIN").read_text(encoding="utf-8").startswith("Sealed holdout")
+
+
+@pytest.mark.parametrize("name", [n for n in VARIANTS if n != "sealed"])
+def test_other_variants_are_not_holdouts(built, name):
+    assert _manifest(built[name])["holdout"] is False
+    assert not (built[name] / "HOLDOUT_DO_NOT_TRAIN").exists()
+
+
+def test_check_cli_exits_zero_without_leakage(tmp_path, capsys):
+    base = _folder(tmp_path, "cli_clean_base", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Unique train question one?")]})
+    sealed = _folder(tmp_path, "cli_clean_sealed", _one_ledger("sealed", 2, "retired"),
+                     {"test": [_question("Unique held-out question two?")]})
+    assert check_main(["check", str(base), str(sealed)]) == 0
+    assert "No leakage" in capsys.readouterr().out
+
+
+def test_check_cli_reports_the_real_base_and_sealed_overlap(built, capsys):
+    assert check_main(["check", str(built["base"]), str(built["sealed"])]) == 1
+    assert "LEAKAGE" in capsys.readouterr().err
+
+
+def test_check_cli_exits_nonzero_on_a_crafted_overlap(tmp_path, capsys):
+    base = _folder(tmp_path, "cli_base", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Budget status?")]})
+    other = _folder(tmp_path, "cli_other", _one_ledger("resample", 2, "family"),
+                    {"val": [_question("budget STATUS?")]})
+    assert check_main(["check", str(base), str(other)]) == 1
+    assert "LEAKAGE" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", list(VARIANTS))

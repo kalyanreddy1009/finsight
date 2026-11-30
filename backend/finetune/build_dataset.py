@@ -53,6 +53,8 @@ MAX_ATTEMPTS = 20
 JSON_NEWLINE = "\n"
 HASHED_FILES = (TRAIN, VAL, TEST)
 DECLINE = "decline"
+HOLDOUT_NOTE_FILE = "HOLDOUT_DO_NOT_TRAIN"
+HOLDOUT_NOTE = "Sealed holdout: evaluation only. Do not use these records or ledgers for training.\n"
 BASE_VARIANT = VARIANTS["base"]
 Pools = dict[str, dict[str, tuple[Template, ...]]]
 Key = tuple[str, str, str]
@@ -290,6 +292,9 @@ def build_dataset(
     _write_jsonl(out_dir / "test_quick.jsonl", quick)
     manifest = _manifest(seed, ledgers, per_intent, splits, details, records, dropped, quick, pools, variant)
     manifest["dataset_hash"] = _dataset_hash(out_dir)
+    manifest["holdout"] = variant.holdout
+    if variant.holdout:
+        (out_dir / HOLDOUT_NOTE_FILE).write_text(HOLDOUT_NOTE, encoding="utf-8", newline=JSON_NEWLINE)
     (out_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + JSON_NEWLINE, encoding="utf-8", newline=JSON_NEWLINE
     )

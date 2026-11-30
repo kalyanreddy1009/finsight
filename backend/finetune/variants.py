@@ -64,6 +64,7 @@ class VariantConfig:
     as_of_dates: tuple[date, ...] | None = None
     decline_multiplier: int = 1
     injection_shops: bool = False
+    holdout: bool = False  # sealed: evaluation only, never used for training
 
 
 VARIANTS: dict[str, VariantConfig] = {
@@ -79,7 +80,7 @@ VARIANTS: dict[str, VariantConfig] = {
     "safety": VariantConfig(
         "safety", seed_offset=5000, decline_multiplier=SAFETY_DECLINE_MULTIPLIER, injection_shops=True
     ),
-    "sealed": VariantConfig("sealed", seed_offset=9000, profiles=SEALED_PROFILE_NAMES),
+    "sealed": VariantConfig("sealed", seed_offset=9000, profiles=SEALED_PROFILE_NAMES, holdout=True),
 }
 
 
