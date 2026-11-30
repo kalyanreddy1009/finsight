@@ -23,8 +23,8 @@ from app.finance.queries import OpeningBalance, create_account_with_opening
 from app.ingestion.rule_categorizer import load_merchants
 from finetune import ledger_history as history
 from finetune import ledger_plans as plans
-from finetune.catalog import EXPENSE_CATEGORIES, INCOME_CATEGORIES, PROFILES, Profile
-from finetune.ledger_history import AccountRef
+from finetune.catalog import EXPENSE_CATEGORIES, INCOME_CATEGORIES, PROFILES, SEALED_PROFILES, Profile
+from finetune.ledger_history import AccountRef, LedgerKnobs, scaled
 from finetune.months import month_key, parse_key, shift_month
 
 AS_OF_EARLIEST = date(2025, 1, 1)
@@ -54,6 +54,7 @@ class LedgerInfo:
     bill_names: tuple[str, ...]
     budget_months: tuple[str, ...]
     goal_names: tuple[str, ...]
+    amount_scale_percent: int  # the ledger's money scale; 100 means the catalogue amounts as they are
 
 
 @contextmanager
@@ -72,9 +73,10 @@ def _seeded_uuids(rng: random.Random) -> Iterator[None]:
 
 
 def _profile(name: str) -> Profile:
-    if name not in PROFILES:
-        raise ValueError(f"Unknown profile {name!r}; choose from {', '.join(PROFILES)}.")
-    return PROFILES[name]
+    known = {**PROFILES, **SEALED_PROFILES}
+    if name not in known:
+        raise ValueError(f"Unknown profile {name!r}; choose from {', '.join(known)}.")
+    return known[name]
 
 
 def _check_seed(seed: int) -> None:
@@ -87,9 +89,14 @@ def history_months(as_of: date, count: int) -> tuple[str, ...]:
     return tuple(month_key(shift_month(current, offset)) for offset in range(-(count - 1), 1))
 
 
-def build_ledger(path: Path | str, seed: int, profile: str) -> LedgerInfo:
-    """Create a new ledger database at ``path`` for ``seed`` and the named household ``profile``."""
+def build_ledger(
+    path: Path | str, seed: int, profile: str, knobs: LedgerKnobs | None = None
+) -> LedgerInfo:
+    """Create a new ledger database at ``path`` for ``seed`` and the named household ``profile``.
+
+    ``knobs`` are the variant's settings for this ledger; None gives the base dataset."""
     spec = _profile(profile)
+    knobs = knobs or LedgerKnobs()
     _check_seed(seed)
     target = Path(path)
     if target.exists():
@@ -100,18 +107,22 @@ def build_ledger(path: Path | str, seed: int, profile: str) -> LedgerInfo:
             apply_migrations(conn)
             seed_system_accounts(conn)
             seed_merchant_library(conn)
-            return _populate(conn, target, seed, spec, random.Random(f"ledger:{seed}"))
+            return _populate(conn, target, seed, spec, random.Random(f"ledger:{seed}"), knobs)
         finally:
             conn.close()
 
 
 def _populate(
-    conn: sqlite3.Connection, path: Path, seed: int, spec: Profile, rng: random.Random
+    conn: sqlite3.Connection, path: Path, seed: int, spec: Profile, rng: random.Random, knobs: LedgerKnobs
 ) -> LedgerInfo:
-    as_of = AS_OF_EARLIEST + timedelta(days=rng.randint(0, AS_OF_SPAN_DAYS))
+    if knobs.as_of_choices:
+        as_of = rng.choice(knobs.as_of_choices)
+    else:
+        as_of = AS_OF_EARLIEST + timedelta(days=rng.randint(0, AS_OF_SPAN_DAYS))
     months = history_months(as_of, rng.randint(*spec.months))
+    empty_month = months[len(months) // 2] if knobs.empty_category else None
     with transaction(conn):
-        book = history.Book(conn=conn, rng=rng, as_of=as_of)
+        book = history.Book(conn=conn, rng=rng, as_of=as_of, knobs=knobs, empty_month=empty_month)
         _open_accounts(book, spec, parse_key(months[0]))
         _create_categories(book)
         rules = plans.create_rules(book, spec)
@@ -140,14 +151,19 @@ def _add_account(book: history.Book, role: str, name: str, account_class: str, s
 
 
 def _open_accounts(book: history.Book, spec: Profile, start: date) -> None:
-    opening = OpeningBalance(book.rng.randint(*OPENING_RUPEES) * 100, start - timedelta(days=1))
+    percent = book.knobs.scale_percent
+    opening_minor = scaled(book.rng.randint(*OPENING_RUPEES) * 100, percent)
+    opening = OpeningBalance(opening_minor, start - timedelta(days=1))
     _add_account(book, "savings", "HDFC Savings", "ASSET", "BANK_SAVINGS", opening, institution="HDFC Bank")
-    if spec.income == "salary":
+    if spec.income in ("salary", "dual_salary"):
         _add_account(book, "salary", "SBI Salary Account", "ASSET", "BANK_CURRENT", institution="SBI")
+    if spec.income == "dual_salary":
+        _add_account(book, "salary2", "Axis Salary Account", "ASSET", "BANK_CURRENT", institution="Axis Bank")
     if spec.has_card:
         _add_account(
             book, "card", "ICICI Credit Card", "LIABILITY", "CREDIT_CARD", institution="ICICI Bank",
-            is_liquid=False, credit_limit_minor=CREDIT_LIMIT_MINOR, billing_day=1, due_day=20,
+            is_liquid=False, credit_limit_minor=scaled(CREDIT_LIMIT_MINOR, percent), billing_day=1,
+            due_day=20,
         )  # fmt: skip
     if spec.has_cash:
         _add_account(book, "cash", "Cash Wallet", "ASSET", "CASH")
@@ -202,4 +218,5 @@ def _info(
         bill_names=tuple(rule.name for rule in rules),
         budget_months=budget_months,
         goal_names=goal_names,
+        amount_scale_percent=book.knobs.scale_percent,
     )

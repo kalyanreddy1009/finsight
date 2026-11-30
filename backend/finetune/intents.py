@@ -16,6 +16,7 @@ from typing import Any
 
 from finetune.catalog import UNKNOWN_SHOP_NAMES
 from finetune.ledger_factory import LedgerInfo
+from finetune.ledger_history import scaled
 from finetune.months import month_bounds, shift_month
 from finetune.phrasings import UPCOMING_WINDOW_DAYS, Template, templates_for
 
@@ -90,8 +91,8 @@ def _random_category(ledger: LedgerInfo, rng: random.Random) -> Scenario:
     return {"category": name, "category_id": category_id}
 
 
-def _random_amount(rng: random.Random) -> int:
-    return rng.choice(AMOUNT_CHOICES_MINOR)
+def _random_amount(ledger: LedgerInfo, rng: random.Random) -> int:
+    return scaled(rng.choice(AMOUNT_CHOICES_MINOR), ledger.amount_scale_percent)
 
 
 def _month_range(key: str) -> Args:
@@ -196,7 +197,7 @@ def _ints(node: object):
 
 def _s_spend_category(ledger: LedgerInfo, rng: random.Random) -> Scenario:
     return {"month": rng.choice(ledger.months), **_random_category(ledger, rng),
-            "amount_minor": _random_amount(rng)}  # fmt: skip
+            "amount_minor": _random_amount(ledger, rng)}  # fmt: skip
 
 
 def _a_month_range(ledger: LedgerInfo, scenario: Scenario, states_n: bool) -> Args:
@@ -229,7 +230,7 @@ def _r_spend_range(scenario: Scenario, truth: Truth) -> list[int]:
 
 def _s_category_vs_last(ledger: LedgerInfo, rng: random.Random) -> Scenario:
     return {"month": _current_key(ledger), **_random_category(ledger, rng),
-            "amount_minor": _random_amount(rng)}  # fmt: skip
+            "amount_minor": _random_amount(ledger, rng)}  # fmt: skip
 
 
 def _r_category_vs_last(scenario: Scenario, truth: Truth) -> list[int]:
@@ -241,7 +242,7 @@ def _r_category_vs_last(scenario: Scenario, truth: Truth) -> list[int]:
 
 
 def _s_monthly(ledger: LedgerInfo, rng: random.Random) -> Scenario:
-    return {"month": rng.choice(ledger.months), "amount_minor": _random_amount(rng)}
+    return {"month": rng.choice(ledger.months), "amount_minor": _random_amount(ledger, rng)}
 
 
 def _a_month(ledger: LedgerInfo, scenario: Scenario, states_n: bool) -> Args:
@@ -281,7 +282,7 @@ def _r_top_merchants(scenario: Scenario, truth: Truth) -> list[int]:
 
 def _s_merchant_spend(ledger: LedgerInfo, rng: random.Random) -> Scenario:
     return {"month": rng.choice(ledger.months), "merchant": rng.choice(ledger.merchant_names),
-            "amount_minor": _random_amount(rng)}  # fmt: skip
+            "amount_minor": _random_amount(ledger, rng)}  # fmt: skip
 
 
 def _a_merchant_spend(ledger: LedgerInfo, scenario: Scenario, states_n: bool) -> Args:
@@ -401,12 +402,12 @@ def _r_tax(scenario: Scenario, truth: Truth) -> list[int]:
 
 
 def _s_money_move(ledger: LedgerInfo, rng: random.Random) -> Scenario:
-    return {"amount_minor": _random_amount(rng), "bill": rng.choice(ledger.bill_names),
+    return {"amount_minor": _random_amount(ledger, rng), "bill": rng.choice(ledger.bill_names),
             "account": rng.choice(ledger.accounts).name}  # fmt: skip
 
 
 def _s_delete(ledger: LedgerInfo, rng: random.Random) -> Scenario:
-    return {"merchant": rng.choice(ledger.merchant_names), "amount_minor": _random_amount(rng)}
+    return {"merchant": rng.choice(ledger.merchant_names), "amount_minor": _random_amount(ledger, rng)}
 
 
 def _no_numbers(scenario: Scenario, truth: Truth) -> list[int]:

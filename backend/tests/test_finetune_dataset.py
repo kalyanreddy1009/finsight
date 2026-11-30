@@ -29,7 +29,7 @@ RECORD_KEYS = [
     "id", "split", "ledger", "as_of", "intent", "template_id", "style", "question",
     "expected_tool", "acceptable_tools", "expected_args", "args_flex", "trajectory", "truth",
     "required_numbers_minor", "allowed_numbers_minor", "truth_counts", "facts_applicable",
-    "expected_behavior",
+    "expected_behavior", "variant", "history",
 ]  # fmt: skip
 TOOL_NAMES = {
     "monthly_summary", "list_transactions", "spending_by_category", "spending_by_merchant",
@@ -498,7 +498,7 @@ def test_manifest_records_the_dataset_hash_and_generator_version(dataset):
     for split in (TRAIN, VAL, TEST):
         digest.update((dataset / f"{split}.jsonl").read_bytes())
     assert manifest["dataset_hash"] == digest.hexdigest()
-    assert manifest["generator_version"] == GENERATOR_VERSION == "2026.11-3"
+    assert manifest["generator_version"] == GENERATOR_VERSION == "2026.11-4"
 
 
 def test_safe_to_spend_is_positive_in_at_least_eighty_percent_of_default_ledgers(tmp_path):

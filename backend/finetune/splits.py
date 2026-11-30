@@ -1,7 +1,9 @@
 """Ledger and phrasing splits, and the leakage checks that guard them."""
 
+import json
 import random
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 from finetune.phrasings import Template
 
@@ -68,3 +70,26 @@ def _claim(table: dict, key: object, split: str, label: str) -> None:
     owner = table.setdefault(key, split)
     if owner != split:
         raise ValueError(f"{label} crosses splits: {owner} and {split}")
+
+
+SEALED_VARIANT = "sealed"
+
+
+def _manifest_details(folder: Path) -> tuple[str, list[dict]]:
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    return manifest["variant"], manifest["ledger_details"]
+
+
+def assert_no_cross_variant_leakage(first: Path, second: Path) -> None:
+    """Raise ValueError if two built datasets share a ledger seed, or if either is the sealed holdout and
+    the two use a household profile in common. Both folders must hold a manifest.json."""
+    first_variant, first_details = _manifest_details(Path(first))
+    second_variant, second_details = _manifest_details(Path(second))
+    shared_seeds = {d["seed"] for d in first_details} & {d["seed"] for d in second_details}
+    if shared_seeds:
+        raise ValueError(f"ledger seed(s) shared across variants {first_variant} and {second_variant}: "
+                         f"{sorted(shared_seeds)}")
+    if SEALED_VARIANT in (first_variant, second_variant):
+        shared_profiles = {d["profile"] for d in first_details} & {d["profile"] for d in second_details}
+        if shared_profiles:
+            raise ValueError(f"profile(s) shared with the sealed holdout: {sorted(shared_profiles)}")
