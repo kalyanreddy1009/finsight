@@ -205,3 +205,10 @@
     animation: none;
   }
 }
+
+/* Below 30rem the bars are too narrow for printed values; the readout line under the chart carries them. */
+@media (max-width: 29.99rem) {
+  .chart-card .trend-values {
+    display: none;
+  }
+}
