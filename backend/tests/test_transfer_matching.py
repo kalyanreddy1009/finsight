@@ -717,7 +717,7 @@ def test_an_older_statement_after_a_newer_one_is_rejected(conn, store, bank):
     feb = month_statement(conn, store, bank, 2, [(date(2026, 2, 10), "TEA", 50_000, 0)], OPENING - 100_000)
     commit(conn, feb.statement_id)
     before = journal_count(conn)
-    with pytest.raises(StatementOutOfOrderError, match="STATEMENT_OUT_OF_ORDER"):
+    with pytest.raises(StatementOutOfOrderError, match="oldest first"):
         commit(conn, jan.statement_id)
     assert journal_count(conn) == before
     assert_clean(conn)
@@ -784,3 +784,55 @@ def test_commit_never_promotes_an_unpaired_keyword_row(conn, store, bank):
     (row,) = rows_of(conn, s.statement_id)
     assert row["transfer_status"] == "NONE"
     assert totals(conn) == (400_000, 0) and entry_count(conn, "CARD_SETTLEMENT") == 0
+
+
+def test_transfer_from_another_accounts_statement_does_not_suppress_the_card_opening(conn, store, bank):
+    card_x = make_acct(conn, "Card X", "CREDIT_CARD", "XXXX1111")
+    january = make_statement([(date(2026, 1, 5), "NEFT OUT", 3_000_000, 0)], opening=OPENING)
+    s_bank = stage(conn, store, bank, [], parsed=january)
+    (row,) = rows_of(conn, s_bank.statement_id)
+    update_row(conn, row["id"], transfer_account_id=card_x)  # a payment booked onto the card on Jan 5
+    commit(conn, s_bank.statement_id)
+    assert balance(conn, card_x) == 3_000_000  # the card has history before its own first statement
+    rows = [(date(2026, 1, 12), "AMAZON", 500_000, 0)]
+    parsed = make_statement(rows, opening=-2_000_000, start=date(2026, 1, 10), end=date(2026, 1, 31))
+    s_card = stage(
+        conn, store, card_x, [], parsed=parsed,
+        opening_outstanding_minor=2_000_000, closing_outstanding_minor=2_500_000,
+    )  # fmt: skip
+    assert s_card.reconciliation_diff_minor == 0
+    commit(conn, s_card.statement_id)
+    assert balance(conn, card_x) == -2_500_000  # equals the statement closing balance
+    snap = conn.execute("SELECT balance_minor FROM account_balance_snapshots WHERE account_id = ?", (card_x,))
+    assert snap.fetchone()[0] == -2_500_000
+    assert totals(conn) == (500_000, 0) and balance(conn, bank) == OPENING - 3_000_000
+    assert_clean(conn)
+
+
+def test_api_commit_of_an_older_statement_returns_409_out_of_order(tmp_path):
+    from tests.api_helpers import API, build_env
+
+    env = build_env(tmp_path, master_key="ab" * 32, docs_dir=str(tmp_path / "docs"))
+    account = env.account("Bank")
+    header = "date,description,debit,credit,balance"
+    feb = (header + "\n10/02/2026,TEA,500.00,,9500.00\n").encode()
+    jan = (header + "\n10/01/2026,COFFEE,100.00,,10000.00\n").encode()
+    ids = {}
+    for name, content in (("feb", feb), ("jan", jan)):
+        up = env.client.post(
+            f"{API}/statements/upload",
+            data={"account_id": account, "statement_kind": "CSV"},
+            files={"file": (name + ".csv", content, "text/csv")},
+        )
+        assert up.status_code == 201, up.text
+        ids[name] = up.json()["data"]["statement_id"]
+        review = env.client.get(f"{API}/statements/{ids[name]}/review").json()["data"]
+        for row in review["rows"]:
+            env.client.patch(f"{API}/statements/rows/{row['id']}", json={"row_status": "USER_APPROVED"})
+    headers = {"Idempotency-Key": "k-feb"}
+    assert env.client.post(f"{API}/statements/{ids['feb']}/commit", headers=headers).status_code == 201
+    late = env.client.post(f"{API}/statements/{ids['jan']}/commit", headers={"Idempotency-Key": "k-jan"})
+    assert late.status_code == 409, late.text
+    assert late.json()["error"]["code"] == "STATEMENT_OUT_OF_ORDER"
+    assert late.json()["error"]["message"] == "Import statements for this account oldest first."
+    env.assert_ledger_clean()

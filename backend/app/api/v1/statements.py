@@ -195,7 +195,7 @@ async def commit_statement_endpoint(
     except statement_commit.StatementNotReconciledError as exc:
         raise ApiError(409, "STATEMENT_NOT_RECONCILED", str(exc)) from None
     except statement_commit.StatementOutOfOrderError as exc:
-        raise ApiError(409, "STATEMENT_OUT_OF_ORDER", str(exc).partition(": ")[2]) from None
+        raise ApiError(409, "STATEMENT_OUT_OF_ORDER", str(exc)) from None
     except ValueError as exc:
         raise ApiError(422, "VALIDATION_ERROR", str(exc)) from None
     if result.already_committed:

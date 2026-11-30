@@ -25,7 +25,10 @@ class StatementNotReconciledError(Exception):
 
 
 class StatementOutOfOrderError(Exception):
-    """An older statement is being committed after newer ledger history of the same account."""
+    """An older statement is being committed after newer ledger history of the same account.
+
+    The message is plain text meant to be shown to the user as is.
+    """
 
 
 @dataclass(frozen=True)
@@ -140,9 +143,7 @@ def _require_in_order(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
         ),
     ).fetchone()  # fmt: skip
     if newer is not None:
-        raise StatementOutOfOrderError(
-            "STATEMENT_OUT_OF_ORDER: Import statements for this account oldest first."
-        )
+        raise StatementOutOfOrderError("Import statements for this account oldest first.")
 
 
 def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
@@ -158,19 +159,37 @@ def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
         raise StatementNotReconciledError("Statement still has rows pending review.")
 
 
+def _ledger_balance_before(conn: sqlite3.Connection, account_id: str, start: str) -> int:
+    """Sum of posted, non-provisional journal lines on the account dated before ``start``."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(l.signed_amount_minor), 0) AS bal FROM journal_lines l "
+        "JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "WHERE e.status = 'POSTED' AND e.is_provisional = 0 AND l.account_id = ? AND e.entry_date < ?",
+        (account_id, start),
+    ).fetchone()
+    return int(row["bal"])
+
+
 def _post_opening_balance(conn: sqlite3.Connection, ledger: LedgerService, stmt: sqlite3.Row) -> None:
     opening = stmt["opening_balance_minor"]
     if opening == 0:
         return
-    # An entry dated on/after the statement start (e.g. a transfer booked from the OTHER account's
-    # statement) does not mean the opening balance is already in the ledger.
-    has_entries = conn.execute(
+    # Only an opening-balance entry, or an earlier entry from a statement OF THIS ACCOUNT, means the
+    # opening is already in the ledger. Entries booked from another account's statement (a transfer)
+    # are not part of this account's statement history: they are netted out so the posted opening
+    # makes the ledger balance at the statement start equal the statement's opening balance.
+    start = stmt["statement_start_date"]
+    already_opened = conn.execute(
         "SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
-        "WHERE l.account_id = ? AND e.is_provisional = 0 "
-        "AND (e.entry_type = 'OPENING_BALANCE' OR e.entry_date < ?) LIMIT 1",
-        (stmt["account_id"], stmt["statement_start_date"]),
+        "LEFT JOIN statements s ON s.id = e.source_statement_id "
+        "WHERE l.account_id = ? AND e.is_provisional = 0 AND e.status = 'POSTED' "
+        "AND (e.entry_type = 'OPENING_BALANCE' OR (e.entry_date < ? AND s.account_id = ?)) LIMIT 1",
+        (stmt["account_id"], start, stmt["account_id"]),
     ).fetchone()
-    if has_entries:
+    if already_opened:
+        return
+    opening -= _ledger_balance_before(conn, stmt["account_id"], start)
+    if opening == 0:
         return
     ledger.record_opening_balance(
         account_id=stmt["account_id"],
