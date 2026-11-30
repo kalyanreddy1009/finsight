@@ -30,7 +30,8 @@ WORK = Path("/kaggle/working")
 TEACHER = WORK / "teacher"
 DATA = WORK / "data"
 BUNDLE = WORK / "bundle"
-MODELS_DIR = WORK / "ollama-models"
+# The 21 GB teacher model must not live in /kaggle/working (20 GB output cap); /tmp is scratch disk.
+MODELS_DIR = Path("/tmp/ollama-models")
 INPUT_ROOT = Path("/kaggle/input")
 VARIANTS = ("base", "resample", "scale", "edge", "dateshift", "safety")
 MANIFEST_NAME = "manifest.json"
