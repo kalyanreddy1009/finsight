@@ -12,9 +12,10 @@ from app.database.session import transaction
 from app.finance.ledger_service import LedgerService
 from app.ingestion.pipeline import (
     StatementNotFoundError,
-    find_duplicate_transaction,
+    find_any_duplicate,
     find_provisional_match,
 )
+from app.ingestion.transfer_commit import is_special_row, post_special_row, refresh_matches
 
 _APPROVED_ROW_STATUSES = ("AUTO_APPROVED", "USER_APPROVED")
 
@@ -46,12 +47,14 @@ def commit_statement(conn: sqlite3.Connection, statement_id: str, *, idempotency
         _require_committable(conn, stmt)
         ledger = LedgerService(conn)
         _post_opening_balance(conn, ledger, stmt)
+        refresh_matches(conn, stmt)
         rows = conn.execute(
             "SELECT * FROM statement_rows WHERE statement_id = ? ORDER BY row_index", (statement_id,)
         ).fetchall()
         committed = 0
         claimed: set[str] = set()
-        for row in rows:
+        # Reversal credits go last so the debit they cancel is already in the ledger.
+        for row in sorted(rows, key=lambda r: (r["reversal_role"] == "REVERSAL", r["row_index"])):
             if row["row_status"] not in _APPROVED_ROW_STATUSES:
                 continue
             provisional_id = _recheck_row(conn, stmt, row, claimed)
@@ -75,7 +78,7 @@ def _recheck_row(
     transaction, otherwise the provisional transaction id to upgrade, or None.
     """
     if not row["duplicate_override"]:
-        duplicate_of = find_duplicate_transaction(
+        duplicate_of = find_any_duplicate(
             conn,
             stmt["account_id"],
             direction=row["direction"],
@@ -91,6 +94,8 @@ def _recheck_row(
                 (duplicate_of, row["id"]),
             )
             return _DUPLICATE
+    if is_special_row(row):
+        return None  # transfers, reversals and EMI rows never upgrade a provisional expense
     provisional_id = find_provisional_match(
         conn,
         stmt["account_id"],
@@ -126,10 +131,13 @@ def _post_opening_balance(conn: sqlite3.Connection, ledger: LedgerService, stmt:
     opening = stmt["opening_balance_minor"]
     if opening == 0:
         return
+    # An entry dated on/after the statement start (e.g. a transfer booked from the OTHER account's
+    # statement) does not mean the opening balance is already in the ledger.
     has_entries = conn.execute(
         "SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
-        "WHERE l.account_id = ? AND e.is_provisional = 0 LIMIT 1",
-        (stmt["account_id"],),
+        "WHERE l.account_id = ? AND e.is_provisional = 0 "
+        "AND (e.entry_type = 'OPENING_BALANCE' OR e.entry_date < ?) LIMIT 1",
+        (stmt["account_id"], stmt["statement_start_date"]),
     ).fetchone()
     if has_entries:
         return
@@ -149,11 +157,12 @@ def _commit_row(
     row: sqlite3.Row,
     provisional_id: str | None,
 ) -> None:
-    tx_id = None
-    if provisional_id:
-        tx_id = _upgrade_provisional(conn, stmt, row, provisional_id)
+    tx_id = _upgrade_provisional(conn, stmt, row, provisional_id) if provisional_id else None
+    created = False
     if tx_id is None:
-        tx_id = _post_new(ledger, stmt, row)
+        special = post_special_row(conn, ledger, stmt, row)
+        tx_id, created = special if special is not None else (_post_new(ledger, stmt, row), True)
+    if created:
         conn.execute(
             "UPDATE transactions SET review_status = ?, extracted_vpa = ?, confidence_score = ?, "
             "is_verified = ? WHERE id = ?",

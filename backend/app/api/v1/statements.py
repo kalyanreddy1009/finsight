@@ -25,6 +25,7 @@ router = APIRouter(prefix="/statements", tags=["statements"])
 MAX_UPLOAD_BYTES = pipeline.MAX_FILE_BYTES
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+MAX_OUTSTANDING_MINOR = pipeline.MAX_OUTSTANDING_MINOR
 MAX_NAME_CHARS = 200
 MAX_SUFFIX_CHARS = 10
 UploadKind = Literal["BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF"]
@@ -44,6 +45,12 @@ _LIST_SQL = (
 class RowUpdateIn(Body):
     row_status: RowStatus | None = None
     suggested_category_id: Id | None = None
+    # "ACCEPT" confirms the suggested transfer, "NOT_TRANSFER" books the row as expense/income.
+    transfer_decision: Literal["ACCEPT", "NOT_TRANSFER"] | None = None
+    # Pick the own account the money went to (debit rows) or came from (credit rows).
+    transfer_account_id: Id | None = None
+    # Credit-card EMI structure of the row; "NONE" clears it.
+    emi_kind: Literal["CONVERSION", "PRINCIPAL", "INTEREST", "FEE", "NONE"] | None = None
 
 
 def _list_statements(
@@ -90,6 +97,7 @@ def _ingest(
     filename: str,
     content: bytes,
     kind: str,
+    outstanding: tuple[int | None, int | None] = (None, None),
 ) -> pipeline.IngestResult:
     try:
         return pipeline.ingest_statement(
@@ -101,6 +109,8 @@ def _ingest(
             parsers=[GenericCsvParser()],
             document_store=store,
             verify_layout=verify_layout,
+            opening_outstanding_minor=outstanding[0],
+            closing_outstanding_minor=outstanding[1],
         )
     except pipeline.DuplicateStatementError as duplicate:
         raise ApiError(
@@ -132,12 +142,18 @@ async def upload_statement(
     conn: Conn,
     settings: SettingsDep,
     _: DeviceId,
+    # Credit cards only: what was owed at the start/end of the statement, in paise.
+    opening_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
+    closing_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
 ) -> dict:
     store = _document_store(settings)
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise ApiError(413, "FILE_TOO_LARGE", "Statement files are limited to 25 MB.")
-    result = _ingest(conn, store, account_id, _safe_file_name(file.filename), content, statement_kind)
+    outstanding = (opening_outstanding_minor, closing_outstanding_minor)
+    result = _ingest(
+        conn, store, account_id, _safe_file_name(file.filename), content, statement_kind, outstanding
+    )
     return ok(asdict(result))
 
 
