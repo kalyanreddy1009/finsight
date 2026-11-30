@@ -88,7 +88,7 @@ def test_eval_command_argv_for_each_worker(tmp_path: Path, think: str) -> None:
     argv = kernel.eval_command("edge", think, data_root=data_root, out_root=out_root)
 
     assert argv == [
-        "uv", "run", "python", "scripts/eval_dataset.py",
+        "uv", "run", "--no-sync", "python", "scripts/eval_dataset.py",
         "--data", str(data_root / "edge" / "test_quick.jsonl"),
         "--models", "qwen3.5:2b",
         "--mode", "both",

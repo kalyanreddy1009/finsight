@@ -200,7 +200,7 @@ def pull_stock_model() -> bool:
 def eval_command(variant: str, think: str, data_root: Path = DATA, out_root: Path = BASELINE) -> list[str]:
     label = f"{variant}.{think}"
     return [
-        "uv", "run", "python", "scripts/eval_dataset.py",
+        "uv", "run", "--no-sync", "python", "scripts/eval_dataset.py",
         "--data", str(data_root / variant / QUICK_FILE),
         "--models", STOCK_MODEL,
         "--mode", "both",
@@ -244,7 +244,7 @@ def score_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def evaluate(variant: str, think: str) -> dict[str, Any]:
     results = BASELINE / f"{variant}.{think}.results.jsonl"
-    run(eval_command(variant, think), cwd=BUNDLE)
+    run(eval_command(variant, think), cwd=BUNDLE, env={**ENV, "UV_NO_SYNC": "1"})
     return score_rows(load_rows(results))
 
 
