@@ -114,21 +114,20 @@ def _questions(dataset: BuiltDataset, splits: tuple[str, ...]) -> set[str]:
 
 
 def _question_overlaps(first: BuiltDataset, second: BuiltDataset) -> set[str]:
-    """Normalised questions a train split shares with the other variant's val or test, or with the
-    sealed holdout in any split."""
+    """Normalised questions a train split shares with the other variant's val or test. The sealed holdout's
+    train split is never trained on, so it is not compared; only its val and test are."""
     found: set[str] = set()
     for train_side, other in ((first, second), (second, first)):
-        if train_side.variant == other.variant:
+        if train_side.variant == other.variant or train_side.variant == SEALED_VARIANT:
             continue
-        other_splits = SPLITS if other.variant == SEALED_VARIANT else VALUE_SPLITS
-        found |= _questions(train_side, (TRAIN,)) & _questions(other, other_splits)
+        found |= _questions(train_side, (TRAIN,)) & _questions(other, VALUE_SPLITS)
     return found
 
 
 def assert_no_cross_variant_leakage(first: Path, second: Path) -> None:
     """Raise ValueError if two built datasets share a ledger seed, if either is the sealed holdout and the
     two use a household profile in common, or if a train question's text (case and spacing ignored)
-    appears in the other variant's val or test, or anywhere in the sealed holdout."""
+    appears in the other variant's val or test, or in the sealed holdout's val or test."""
     left, right = load_dataset(first), load_dataset(second)
     shared_seeds = {d["seed"] for d in left.details} & {d["seed"] for d in right.details}
     if shared_seeds:

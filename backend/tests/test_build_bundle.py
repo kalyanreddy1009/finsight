@@ -1,8 +1,11 @@
-"""Tests for the Kaggle upload builder: data folders are refused unless synthetic and not a holdout, and
-symlinks and secret-bearing or data-like files never reach the bundle."""
+"""Tests for the Kaggle upload builder: data folders are refused unless synthetic and not a holdout, links
+and escaping paths fail closed, and only an allow-listed set of files reaches either upload."""
 
 import importlib.util
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,6 +36,16 @@ def dataset(tmp_path, monkeypatch):
 
 def _write_manifest(src: Path, manifest: dict) -> None:
     (src / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _make_junction(link: Path, target: Path) -> None:
+    """Create a Windows junction (no admin needed). Skips the test if it cannot be created."""
+    if sys.platform != "win32":
+        pytest.skip("junctions are a Windows feature")
+    try:
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("junction creation is not permitted on this machine")
 
 
 def test_clean_synthetic_dataset_is_copied_with_its_ledgers(dataset):
@@ -92,6 +105,13 @@ def test_holdout_manifest_is_uploaded_with_the_allow_flag(dataset):
     assert (out / "manifest.json").exists()
 
 
+def test_allow_holdout_is_refused_for_a_non_holdout_dataset(dataset):
+    _, out = dataset
+    with pytest.raises(bb.BundleError, match="only for holdout datasets"):
+        bb.build_data(allow_holdout=True)
+    assert not out.exists()
+
+
 def test_holdout_do_not_train_note_is_refused_without_the_allow_flag(dataset):
     src, out = dataset
     (src / bb.HOLDOUT_NOTE_FILE).write_text("Sealed holdout.\n", encoding="utf-8")
@@ -102,6 +122,7 @@ def test_holdout_do_not_train_note_is_refused_without_the_allow_flag(dataset):
 
 def test_holdout_do_not_train_note_is_uploaded_with_the_allow_flag(dataset):
     src, out = dataset
+    _write_manifest(src, {"synthetic": True, "holdout": True})
     (src / bb.HOLDOUT_NOTE_FILE).write_text("Sealed holdout.\n", encoding="utf-8")
     bb.build_data(allow_holdout=True)
     assert (out / bb.HOLDOUT_NOTE_FILE).exists()
@@ -115,6 +136,15 @@ def test_database_outside_ledgers_is_refused_and_nothing_is_copied(dataset, rela
     stray.write_bytes(b"real data")
     with pytest.raises(bb.BundleError, match="outside ledgers"):
         bb.build_data()
+    assert not out.exists()
+
+
+def test_database_outside_ledgers_is_refused_even_with_the_allow_flag(dataset):
+    src, out = dataset
+    _write_manifest(src, {"synthetic": True, "holdout": True})
+    (src / "stray.db").write_bytes(b"real data")
+    with pytest.raises(bb.BundleError, match="outside ledgers"):
+        bb.build_data(allow_holdout=True)
     assert not out.exists()
 
 
@@ -169,28 +199,35 @@ def test_built_layout_with_every_split_and_ledgers_is_accepted(dataset):
     ]
 
 
-def test_database_outside_ledgers_is_refused_even_with_the_allow_flag(dataset):
+def test_manifest_changed_during_the_copy_is_caught_and_the_output_removed(dataset, monkeypatch):
     src, out = dataset
-    (src / "stray.db").write_bytes(b"real data")
-    with pytest.raises(bb.BundleError, match="outside ledgers"):
-        bb.build_data(allow_holdout=True)
+    real_copy2 = shutil.copy2
+
+    def tamper_with_manifest(source, target, **kwargs):
+        real_copy2(source, target, **kwargs)
+        if Path(target).name == bb.MANIFEST_NAME:
+            _write_manifest(Path(target).parent, {"synthetic": True, "holdout": True})
+
+    monkeypatch.setattr(bb.shutil, "copy2", tamper_with_manifest)
+    with pytest.raises(bb.BundleError, match="sealed holdout"):
+        bb.build_data()
     assert not out.exists()
 
 
-def test_symlinked_file_is_not_copied(dataset, tmp_path):
+def test_symlinked_file_fails_closed_and_nothing_is_copied(dataset, tmp_path):
     src, out = dataset
-    outside = tmp_path / "outside.txt"
-    outside.write_text("not part of the dataset", encoding="utf-8")
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("{}\n", encoding="utf-8")
     try:
         (src / "link.jsonl").symlink_to(outside)
     except OSError:
         pytest.skip("symlink creation is not permitted on this machine")
-    bb.build_data()
-    assert not (out / "link.jsonl").exists()
-    assert (out / "train.jsonl").exists()
+    with pytest.raises(bb.BundleError, match="link or path outside"):
+        bb.build_data()
+    assert not out.exists()
 
 
-def test_symlinked_folder_is_not_copied(dataset, tmp_path):
+def test_symlinked_folder_fails_closed_and_nothing_is_copied(dataset, tmp_path):
     src, out = dataset
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -199,20 +236,20 @@ def test_symlinked_folder_is_not_copied(dataset, tmp_path):
         (src / "linked").symlink_to(elsewhere, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation is not permitted on this machine")
-    bb.build_data()
-    assert not (out / "linked").exists()
+    with pytest.raises(bb.BundleError, match="linked"):
+        bb.build_data()
+    assert not out.exists()
 
 
-def test_symlinked_database_outside_ledgers_does_not_block_the_build(dataset, tmp_path):
+def test_junction_in_the_dataset_fails_closed_and_nothing_is_copied(dataset, tmp_path):
     src, out = dataset
-    real = tmp_path / "real.db"
-    real.write_bytes(b"real data")
-    try:
-        (src / "link.db").symlink_to(real)
-    except OSError:
-        pytest.skip("symlink creation is not permitted on this machine")
-    bb.build_data()
-    assert not (out / "link.db").exists()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "secret.txt").write_text("not part of the dataset", encoding="utf-8")
+    _make_junction(src / "linked", elsewhere)
+    with pytest.raises(bb.BundleError, match="linked"):
+        bb.build_data()
+    assert not out.exists()
 
 
 def test_main_prints_the_refusal_and_returns_one(dataset, capsys):
@@ -223,7 +260,7 @@ def test_main_prints_the_refusal_and_returns_one(dataset, capsys):
     assert not out.exists()
 
 
-def test_main_uploads_a_holdout_with_the_allow_flag(dataset, capsys):
+def test_main_uploads_a_holdout_with_the_allow_flag(dataset):
     src, out = dataset
     _write_manifest(src, {"synthetic": True, "holdout": True})
     assert bb.main(["data", "--allow-holdout"]) == 0
@@ -250,15 +287,37 @@ def test_ordinary_source_files_are_not_excluded_from_the_bundle():
 
 
 def _backend_with_bundle_files(root: Path) -> Path:
+    """A fake backend with one .py and one .json file in each source folder, plus the top-level files."""
     for source in bb.BUNDLE_SOURCES:
         (root / source).mkdir(parents=True)
         (root / source / "keep.py").write_text("print('ok')\n", encoding="utf-8")
+        (root / source / "data.json").write_text("{}\n", encoding="utf-8")
+    (root / "app" / "database" / "migrations").mkdir(parents=True)
+    migration = root / "app" / "database" / "migrations" / "0001_initial.sql"
+    migration.write_text("select 1;\n", encoding="utf-8")
+    (root / "app" / "tests").mkdir()
+    (root / "app" / "tests" / "test_x.py").write_text("print('t')\n", encoding="utf-8")
     for name in ("pyproject.toml", "uv.lock", ".python-version"):
         (root / name).write_text("x\n", encoding="utf-8")
     return root
 
 
-def test_bundle_files_skip_symlinks_and_keep_ordinary_files(tmp_path, monkeypatch):
+def test_bundle_allow_list_takes_python_and_sql_only(tmp_path, monkeypatch):
+    backend = _backend_with_bundle_files(tmp_path / "backend")
+    monkeypatch.setattr(bb, "BACKEND", backend)
+    names = {relative.as_posix() for _, relative in bb._bundle_pairs()}
+    assert names == {
+        "app/keep.py",
+        "app/database/migrations/0001_initial.sql",
+        "finetune/keep.py",
+        "scripts/keep.py",
+        "pyproject.toml",
+        "uv.lock",
+        ".python-version",
+    }
+
+
+def test_bundle_symlink_fails_closed(tmp_path, monkeypatch):
     backend = _backend_with_bundle_files(tmp_path / "backend")
     outside = tmp_path / "outside.py"
     outside.write_text("print('outside')\n", encoding="utf-8")
@@ -267,6 +326,16 @@ def test_bundle_files_skip_symlinks_and_keep_ordinary_files(tmp_path, monkeypatc
     except OSError:
         pytest.skip("symlink creation is not permitted on this machine")
     monkeypatch.setattr(bb, "BACKEND", backend)
-    names = {path.relative_to(backend).as_posix() for path in bb._bundle_files()}
-    assert "app/keep.py" in names
-    assert "app/linked.py" not in names
+    with pytest.raises(bb.BundleError, match="linked.py"):
+        bb._bundle_pairs()
+
+
+def test_bundle_junction_fails_closed(tmp_path, monkeypatch):
+    backend = _backend_with_bundle_files(tmp_path / "backend")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "outside.py").write_text("print('outside')\n", encoding="utf-8")
+    _make_junction(backend / "app" / "linked_dir", elsewhere)
+    monkeypatch.setattr(bb, "BACKEND", backend)
+    with pytest.raises(bb.BundleError, match="linked_dir"):
+        bb._bundle_pairs()
