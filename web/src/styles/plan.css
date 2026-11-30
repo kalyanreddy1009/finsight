@@ -52,7 +52,7 @@
   height: 2.75rem;
   min-width: 2.75rem;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 
 .plan-month-icon {
@@ -62,7 +62,7 @@
 
 @media (hover: hover) {
   .btn.plan-month-step:hover:not(:disabled) {
-    background: var(--well);
+    background: var(--glass-fill);
   }
 }
 
@@ -107,17 +107,27 @@
 
 .plan-progress {
   width: 100%;
-  height: 0.5rem;
+  height: 6px;
   overflow: hidden;
-  border-radius: 999px;
-  background: var(--track);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
 }
 
-/* Same accent run as the Home category bars. */
-.plan-progress-fill {
+/* The fill is scaled from its leading edge; its inline transform is the final state. The reveal runs once on mount.
+   The fill scales with transform only (never width). */
+.plan-progress .plan-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(to right, var(--accent), var(--glint));
+  background: linear-gradient(to right, var(--neon), rgba(92,200,255,.55));
+  transform-origin: left center;
+  animation: plan-progress-reveal var(--dur-3) var(--ease-out);
+}
+
+@keyframes plan-progress-reveal {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 /* Over budget: the fill takes the negative signal; "over budget" / "Over limit" text carries the meaning too. */
@@ -150,6 +160,7 @@
   line-height: 1.25rem;
   color: var(--text-secondary);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .plan-status {
@@ -166,8 +177,8 @@
   align-self: flex-start;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--well);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
@@ -181,8 +192,8 @@
   margin-inline-start: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--well);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 600;
@@ -241,8 +252,8 @@
   margin: 0;
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--well);
+  border-radius: var(--r-inset);
+  background: var(--inset-fill);
 }
 
 .plan-fieldset legend {
@@ -338,6 +349,7 @@
   margin-inline-start: auto;
   font-weight: 600;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 @media (min-width: 48rem) {
@@ -354,5 +366,10 @@
   .btn.plan-month-step:active:not(:disabled) {
     transform: none;
     opacity: 0.7;
+  }
+
+  /* Progress bars render their final state at once. */
+  .plan-progress .plan-progress-fill {
+    animation: none;
   }
 }

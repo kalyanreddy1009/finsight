@@ -100,3 +100,12 @@ export function WarningIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function SignOutIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4" />
+      <path d="M16 8l4 4-4 4M20 12H10" />
+    </Svg>
+  );
+}

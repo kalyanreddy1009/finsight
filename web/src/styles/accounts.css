@@ -53,15 +53,15 @@
 .util-track {
   height: 0.5rem;
   margin-top: var(--space-1);
-  border-radius: 999px;
-  background: var(--track);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   overflow: hidden;
 }
 
 .util-fill {
   height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
+  border-radius: var(--r-pill);
+  background: linear-gradient(to right, var(--neon), rgba(92,200,255,.55));
 }
 
 .split-end,

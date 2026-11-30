@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { InsightsSummary } from "../../api/types";
@@ -141,4 +141,70 @@ describe("TrendChart interaction", () => {
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
+
+  it("shows a glass tooltip with the month name when a month is focused", () => {
+    render(<TrendChart summary={summary} />);
+
+    act(() => target(OCT).focus());
+
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip.textContent).toContain("October 2026");
+    expect(target(OCT).getAttribute("aria-describedby")).toBe(tooltip.id);
+  });
+
+  it("shows the tooltip on hover and hides it when the pointer leaves", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+
+    await user.hover(target(SEPT));
+    expect(screen.getByRole("tooltip").textContent).toContain("September 2026");
+    await user.unhover(target(SEPT));
+
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("hides the tooltip on Escape", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    act(() => target(NOV).focus());
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("moves the tooltip to the new month when the keyboard moves focus", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    placeAt(target(SEPT), 100);
+    placeAt(target(OCT), 300);
+    act(() => target(SEPT).focus());
+    const before = screen.getByRole("tooltip").style.left;
+
+    await user.keyboard("{ArrowRight}");
+
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip.textContent).toContain("October 2026");
+    expect(tooltip.style.left).not.toBe(before);
+    expect(tooltip.style.left).toBe("325px");
+  });
+
+  it("keeps the focused month's tooltip when the pointer leaves another month", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    act(() => target(NOV).focus());
+
+    await user.hover(target(SEPT));
+    await user.unhover(target(SEPT));
+
+    expect(screen.getByRole("tooltip").textContent).toContain("November 2026");
+  });
 });
+
+// Gives a target a fixed viewport rectangle so the tooltip has a real anchor to measure in jsdom.
+function placeAt(element: HTMLElement, left: number): void {
+  const width = 50;
+  const rect = { left, right: left + width, top: 300, bottom: 340, width, height: 40, x: left, y: 300, toJSON: () => ({}) };
+  Object.defineProperty(element, "getBoundingClientRect", { value: () => rect, configurable: true });
+}

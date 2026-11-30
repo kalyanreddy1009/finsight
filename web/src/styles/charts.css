@@ -1,0 +1,214 @@
+/* Chart styling and animation (UI v2 spec section 4). Single home for chart motion: the chart rules that used to
+   sit in motion.css and home.css are superseded here. Chart rules are scoped under .chart-card (or .breakdown-bar)
+   so they win over legacy rules. Animate transform and opacity only. Reduced motion shows the final state. */
+
+/* Six-month trend */
+.chart-card .trend-plot {
+  position: relative;
+}
+
+.chart-card .trend-grid {
+  stroke: var(--hairline);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-card .trend-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: bar-grow var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--i) * 30ms);
+}
+
+.chart-card .trend-bar.trend-income {
+  fill: url(#grad-income);
+}
+
+.chart-card .trend-bar.trend-spending {
+  fill: url(#grad-spend);
+}
+
+.chart-card .trend-month {
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+.chart-card .trend-month.is-dim {
+  opacity: 0.45;
+}
+
+/* Latest month values: two stacked lines (spending, then income) above the taller bar, right-aligned to the spending
+   bar's right edge. Positioned by percentage of the plot; never intercept the pointer. */
+.chart-card .trend-values {
+  position: absolute;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  transform: translateY(-100%);
+  pointer-events: none;
+}
+
+.chart-card .trend-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.chart-card .trend-value-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.chart-card .trend-value-dot.is-spending {
+  background: var(--neon);
+}
+
+.chart-card .trend-value-dot.is-income {
+  background: var(--positive);
+}
+
+.chart-card .chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+}
+
+/* Spending by category */
+.chart-card .cat-track {
+  display: block;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
+  overflow: hidden;
+}
+
+.chart-card .cat-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left;
+  background: linear-gradient(90deg, rgba(92, 200, 255, 0.62), rgba(92, 200, 255, 0.5));
+  animation: cat-grow var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--i) * 40ms);
+}
+
+.chart-card .cat-row:first-child .cat-fill {
+  background: linear-gradient(90deg, var(--neon), var(--neon-strong));
+}
+
+/* Hero breakdown: segments reveal left to right in sequence. */
+.breakdown-bar .breakdown-segment {
+  transform-origin: left;
+  animation: segment-grow var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(var(--i) * 60ms);
+}
+
+/* Glass tooltip (ChartTooltip). Rendered in a portal on body, so it is not glass on glass. */
+.chart-tooltip {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--rim);
+  border-radius: var(--r-inset);
+  background-color: var(--ink-raised);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1));
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums lining-nums;
+  animation: tooltip-in var(--dur-1) var(--ease-out) both;
+}
+
+.chart-tooltip-title,
+.chart-tooltip-row {
+  display: block;
+}
+
+.chart-tooltip-title {
+  font-weight: 550;
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes cat-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes segment-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .chart-tooltip {
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .chart-tooltip {
+    background-color: var(--ink-raised);
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* Forced colours: bars and value dots lose their gradients, so each series gets its own system colour. */
+@media (forced-colors: active) {
+  .chart-card .trend-bar.trend-income,
+  .chart-card .trend-value-dot.is-income {
+    fill: CanvasText;
+    background: CanvasText;
+  }
+
+  .chart-card .trend-bar.trend-spending,
+  .chart-card .trend-value-dot.is-spending {
+    fill: Highlight;
+    background: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-card .trend-bar,
+  .chart-card .cat-fill,
+  .breakdown-bar .breakdown-segment,
+  .chart-tooltip {
+    animation: none;
+  }
+}
+
+/* Below 30rem the bars are too narrow for printed values; the readout line under the chart carries them. */
+@media (max-width: 29.99rem) {
+  .chart-card .trend-values {
+    display: none;
+  }
+}

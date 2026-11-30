@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import ambientCss from "./ambient.css?raw";
 import tokensCss from "./tokens.css?raw";
 
-// Every ratio below is computed from the values in tokens.css (WCAG 2.x relative luminance). Translucent
-// tokens are composited over the surface they sit on, so a change to any token re-runs the arithmetic.
+// Every ratio below is computed from the values in tokens.css and ambient.css (WCAG 2.x relative luminance).
+// Translucent tokens are composited over the surface they sit on, so a change to any token re-runs the arithmetic.
 
 const MIN_TEXT_RATIO = 4.5;
 const MIN_GRAPHIC_RATIO = 3;
 const DEFAULT_ALPHA = 1;
+const RIM_ALPHA_WHEN_ACCESSIBLE = 0.35;
 
 type Rgb = readonly [number, number, number];
 
@@ -27,12 +28,16 @@ const BASE_BLOCK = tokensCss.slice(0, supportsStart);
 const REDUCED_BLOCK = tokensCss.slice(reducedStart, contrastStart);
 const CONTRAST_BLOCK = tokensCss.slice(contrastStart);
 
+const HEX = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/;
+// Accepts rgb(r g b / a), rgba(r,g,b,a) and rgb(r, g, b).
+const FUNCTIONAL = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/;
+
 function parseColor(value: string): Rgba {
-  const hex = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/.exec(value);
+  const hex = HEX.exec(value);
   if (hex !== null) {
     return { rgb: [parseInt(hex[1] ?? "", 16), parseInt(hex[2] ?? "", 16), parseInt(hex[3] ?? "", 16)], alpha: DEFAULT_ALPHA };
   }
-  const fn = /^rgb\((\d+) (\d+) (\d+)(?: \/ ([\d.]+))?\)$/.exec(value);
+  const fn = FUNCTIONAL.exec(value);
   if (fn !== null) {
     return {
       rgb: [Number(fn[1]), Number(fn[2]), Number(fn[3])],
@@ -43,7 +48,7 @@ function parseColor(value: string): Rgba {
 }
 
 function token(block: string, name: string): Rgba {
-  const match = new RegExp(`--${name}:\\s*([^;]+);`).exec(block);
+  const match = new RegExp(`(?<![\\w-])--${name}:\\s*([^;]+);`).exec(block);
   if (match === null) {
     throw new Error(`Missing token --${name}`);
   }
@@ -76,39 +81,34 @@ function ratio(first: Rgb, second: Rgb): number {
 
 const t = (name: string): Rgba => token(BASE_BLOCK, name);
 
-// Backdrops. The page is the base, then one ambient field (body::before), then the frost layer (body::after),
-// then the card. The ambient fields are placed apart, so a card sits over at most ONE field at its peak alpha;
-// each field is tested. The frost layer's white alphas (sheen, diagonal, grain) are read from ambient.css and
-// stacked at full strength, which is more than any single pixel receives.
+// Backdrops. The page is ink. Each ambient radial field in ambient.css is tested at its peak: the stop colour at
+// its stop alpha, composited over ink. A card is the glass fill over a backdrop; the hero is the neon tint over a
+// card. Fields are tested one at a time, so each backdrop holds at most one field at its peak.
 const ambientRules = ambientCss.replace(/\/\*[\s\S]*?\*\//g, "");
-const grainMatch = /0 0 0 ([\d.]+) 0'/.exec(ambientRules);
-const FROST_ALPHAS = [
-  ...Array.from(ambientRules.matchAll(/rgb\(255 255 255 \/ ([\d.]+)\)/g), (match) => Number(match[1])),
-  Number(grainMatch?.[1]),
-];
-const frost = (page: Rgb): Rgb => FROST_ALPHAS.reduce((acc, alpha) => over({ rgb: [255, 255, 255], alpha }, acc), page);
-const base = t("surface-grouped").rgb;
-const solidSurface = t("surface").rgb;
-const AMBIENT_FIELDS = ["ambient-a", "ambient-b", "ambient-c"] as const;
-const pages: ReadonlyArray<readonly [string, Rgb]> = [
-  ["the frosted base", frost(base)],
-  ...AMBIENT_FIELDS.map((name) => [`the peak of --${name} with frost`, frost(over(t(name), base))] as const),
-];
-const card = over(t("glass"), frost(base));
-const glowBackdrops = pages.slice(1);
-const heroOf = (backdrop: Rgb): Rgb => over(t("hero-aura"), over(t("hero-tint"), over(t("glass"), backdrop)));
+const AMBIENT_STOPS: readonly Rgba[] = Array.from(
+  ambientRules.matchAll(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/g),
+  (match) => ({ rgb: [Number(match[1]), Number(match[2]), Number(match[3])] as const, alpha: Number(match[4]) }),
+);
 
-const BACKDROPS: ReadonlyArray<readonly [string, Rgb]> = [
-  ["the base", base],
-  ["the card", card],
-  ["the hero card", heroOf(frost(base))],
-  ...glowBackdrops.map(([name, backdrop]) => [`a card at ${name}`, over(t("glass"), backdrop)] as const),
-  ...glowBackdrops.map(([name, backdrop]) => [`the hero at ${name}`, heroOf(backdrop)] as const),
+const INK = t("ink").rgb;
+const INK_RAISED = t("ink-raised").rgb;
+const glassOver = (backdrop: Rgb): Rgb => over(t("glass-fill"), backdrop);
+const heroOver = (backdrop: Rgb): Rgb => over(t("hero-aura"), over(t("hero-tint"), glassOver(backdrop)));
+
+const pages: Array<readonly [string, Rgb]> = [
+  ["the ink base", INK],
+  ...AMBIENT_STOPS.map((stop, index): readonly [string, Rgb] => [`ambient field ${index + 1} at its peak`, over(stop, INK)]),
 ];
-const glowCards = BACKDROPS.filter(([place]) => place.startsWith("a card at"));
+
+const BACKDROPS: Array<readonly [string, Rgb]> = [];
+for (const [place, backdrop] of pages) {
+  BACKDROPS.push([place, backdrop], [`a card on ${place}`, glassOver(backdrop)], [`the hero on ${place}`, heroOver(backdrop)]);
+}
+// Controls, borders and the buttons sit on the page or on a card, never on the hero.
+const PLAIN_BACKDROPS = BACKDROPS.filter(([place]) => !place.includes("hero"));
 
 const TEXT_ROLES = ["text", "text-secondary", "text-tertiary"] as const;
-const COLOUR_TEXT_ROLES = ["accent", "positive", "negative-text", "warning"] as const;
+const NEON_TEXT_ROLES = ["neon", "neon-strong", "negative-text", "warning"] as const;
 
 describe("dark-only tokens", () => {
   it("declares color-scheme: dark and no light or prefers-color-scheme branch", () => {
@@ -117,15 +117,15 @@ describe("dark-only tokens", () => {
     expect(tokensCss).not.toMatch(/color-scheme:[^;]*light/);
   });
 
-  it("ambient layer is static: no animation, no transition", () => {
-    const withoutComments = ambientCss.replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(withoutComments).not.toMatch(/animation|transition|@keyframes/);
+  it("ambient layer is static: three radial fields, no animation, no transition", () => {
+    expect(ambientRules).not.toMatch(/animation|transition|@keyframes/);
+    expect(AMBIENT_STOPS).toHaveLength(3);
   });
 });
 
 describe("design token contrast (WCAG 2.x, computed from token values)", () => {
   for (const [place, backdrop] of BACKDROPS) {
-    for (const role of [...TEXT_ROLES, ...COLOUR_TEXT_ROLES]) {
+    for (const role of [...TEXT_ROLES, ...NEON_TEXT_ROLES]) {
       // Tertiary text only labels chart axes on plain cards; the hero never carries it.
       if (role === "text-tertiary" && place.includes("hero")) {
         continue;
@@ -135,18 +135,18 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
       });
     }
 
-    it(`the focus ring (--accent) on ${place} is at least ${MIN_GRAPHIC_RATIO}:1`, () => {
-      expect(ratio(t("accent").rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+    it(`the focus ring (--neon) on ${place} is at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+      expect(ratio(t("neon").rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
     });
 
-    it(`chart bars and status marks (--accent, --positive, --negative) on ${place} are at least ${MIN_GRAPHIC_RATIO}:1`, () => {
-      for (const role of ["accent", "positive", "negative"] as const) {
+    it(`status marks (--positive, --negative) on ${place} are at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+      for (const role of ["positive", "negative"] as const) {
         expect(ratio(t(role).rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
       }
     });
   }
 
-  for (const [place, backdrop] of [["the base", base], ["the card", card], ...glowCards] as const) {
+  for (const [place, backdrop] of PLAIN_BACKDROPS) {
     it(`--warning on the --well fill over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
       const well = over(t("well"), backdrop);
       expect(ratio(over(t("warning"), well), well)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
@@ -163,10 +163,7 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
       const edge = scaleAlpha(t("text-secondary"), 0.7);
       expect(ratio(over(edge, backdrop), backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
     });
-  }
 
-  // Buttons and the selected tab sit on the page or on a card, never on the hero.
-  for (const [place, backdrop] of [["the base", base], ["the card", card], ...glowCards] as const) {
     for (const stop of ["accent-glass-top", "accent-glass-bottom"] as const) {
       it(`--on-accent on --${stop} over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
         const fill = over(t(stop), backdrop);
@@ -175,22 +172,20 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
     }
   }
 
-  for (const [tier, fillName] of [["regular", "glass-strong"], ["frosted", "glass-frosted-fill"]] as const) {
-    for (const [place, page] of pages) {
-      for (const role of ["text", "text-secondary"] as const) {
-        it(`--${role} on the ${tier} glass over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
-          const fill = over(t(fillName), page);
-          expect(ratio(over(t(role), fill), fill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-        });
-      }
+  for (const [place, page] of pages) {
+    for (const role of ["text", "text-secondary"] as const) {
+      it(`--${role} on the strong glass over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+        const fill = over(t("glass-fill-strong"), page);
+        expect(ratio(over(t(role), fill), fill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+      });
     }
   }
 });
 
 describe("accessibility fallbacks", () => {
-  for (const role of [...TEXT_ROLES, ...COLOUR_TEXT_ROLES]) {
-    it(`reduced transparency: --${role} on the solid --surface is at least ${MIN_TEXT_RATIO}:1`, () => {
-      expect(ratio(over(t(role), solidSurface), solidSurface)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+  for (const role of [...TEXT_ROLES, ...NEON_TEXT_ROLES]) {
+    it(`reduced transparency: --${role} on the solid --ink-raised is at least ${MIN_TEXT_RATIO}:1`, () => {
+      expect(ratio(over(t(role), INK_RAISED), INK_RAISED)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
     });
   }
 
@@ -205,9 +200,9 @@ describe("accessibility fallbacks", () => {
   }
 
   for (const role of ["text", "text-secondary", "text-tertiary"] as const) {
-    it(`increased contrast: --${role} on the solid --surface is at least 7:1`, () => {
+    it(`increased contrast: --${role} on the solid --ink-raised is at least 7:1`, () => {
       const color = token(CONTRAST_BLOCK, role);
-      expect(ratio(over(color, solidSurface), solidSurface)).toBeGreaterThanOrEqual(7);
+      expect(ratio(over(color, INK_RAISED), INK_RAISED)).toBeGreaterThanOrEqual(7);
     });
   }
 
@@ -217,10 +212,18 @@ describe("accessibility fallbacks", () => {
     expect(token(CONTRAST_BLOCK, "text-secondary").alpha).toBeGreaterThanOrEqual(0.85);
   });
 
-  it("reduced transparency and increased contrast make every glass fill the solid surface", () => {
+  it("reduced transparency and increased contrast make every glass fill the solid ink-raised surface", () => {
     for (const block of [REDUCED_BLOCK, CONTRAST_BLOCK]) {
-      for (const name of ["glass", "glass-strong", "glass-frosted-fill", "glass-clear-fill"]) {
-        expect(new RegExp(`--${name}:\\s*var\\(--surface\\)`).test(block)).toBe(true);
+      for (const name of ["glass-fill", "glass-fill-subtle", "glass-fill-strong"]) {
+        expect(new RegExp(`--${name}:\\s*var\\(--ink-raised\\)`).test(block)).toBe(true);
+      }
+    }
+  });
+
+  it("reduced transparency and increased contrast use rims at .35", () => {
+    for (const block of [REDUCED_BLOCK, CONTRAST_BLOCK]) {
+      for (const name of ["rim", "rim-lit", "rim-hover"]) {
+        expect(token(block, name).alpha).toBe(RIM_ALPHA_WHEN_ACCESSIBLE);
       }
     }
   });

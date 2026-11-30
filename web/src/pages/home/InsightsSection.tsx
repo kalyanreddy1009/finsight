@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { InsightsSummary } from "../../api/types";
 import { LoadError } from "../../components/LoadError";
 import { CategorySpend } from "./CategorySpend";
@@ -22,16 +23,17 @@ export function InsightsSection() {
 function InsightCards({ summary }: { summary: InsightsSummary }) {
   return (
     <>
-      <CategorySpend categories={summary.categories} />
       <TrendChart summary={summary} />
-      <HighlightsCard highlights={summary.highlights} />
+      <CategorySpend categories={summary.categories} />
+      <HighlightsPlane highlights={summary.highlights} />
     </>
   );
 }
 
-function HighlightsCard({ highlights }: { highlights: InsightsSummary["highlights"] }) {
+// Highlights sit directly on the ambient plane: no glass panel, just the heading and the list.
+function HighlightsPlane({ highlights }: { highlights: InsightsSummary["highlights"] }) {
   return (
-    <section className="card" aria-labelledby="highlights-heading">
+    <section className="highlights-plane" aria-labelledby="highlights-heading" style={{ "--i": 5 } as CSSProperties}>
       <h2 id="highlights-heading" className="eyebrow">
         Highlights
       </h2>

@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { SafeToSpend as SafeToSpendData } from "../../api/types";
@@ -23,6 +23,14 @@ function segment(key: string): Element {
 function legend(key: string): HTMLElement {
   return document.querySelector(`.legend-row[data-key="${key}"]`) as HTMLElement;
 }
+
+describe("SafeToSpend figure", () => {
+  it("names the figure by its final amount, whatever digits are counting up", () => {
+    render(<SafeToSpend safe={safe} />);
+
+    expect(screen.getByRole("img", { name: "₹65,000.00" }).classList.contains("amount")).toBe(true);
+  });
+});
 
 describe("SafeToSpend breakdown interaction", () => {
   it("highlights the matching legend item when a segment is hovered, and clears on leave", async () => {

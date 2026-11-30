@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDashboardSummary } from "../api/dashboard";
 import { ApiError } from "../api/client";
 import type { DashboardSummary } from "../api/types";
@@ -75,6 +75,16 @@ describe("HomePage", () => {
   beforeEach(() => {
     getSummaryMock.mockReset();
     clearLoaderCache();
+    // The hero count-up runs in real time and is covered by its own tests; these tests check settled figures.
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  afterEach(() => {
+    delete (window as Partial<Window>).matchMedia;
   });
 
   it("shows the safe-to-spend amounts, breakdown legend and stat rows from the summary", async () => {
@@ -124,6 +134,25 @@ describe("HomePage", () => {
     expect(await screen.findByText("Short by ₹5,000.00")).toBeTruthy();
     expect(screen.queryByText(/Safe to spend today:/)).toBeNull();
     expect(screen.getByRole("img", { name: /Short by ₹5,000\.00/ })).toBeTruthy();
+  });
+
+  it("marks only bills due within three days as due soon", async () => {
+    const inDays = (days: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + days);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    };
+    const bill = (id: string, days: number) => ({ ...summaryFixture().upcoming_bills[0]!, id, next_expected_date: inDays(days) });
+    getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: [bill("soon", 1), bill("later", 10)] }));
+
+    const { container } = renderHome();
+
+    await screen.findByRole("heading", { name: "Upcoming Bills" });
+    const rows = container.querySelectorAll(".bill-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.classList.contains("is-due-soon")).toBe(true);
+    expect(within(rows[0] as HTMLElement).getByText("Due soon")).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).queryByText("Due soon")).toBeNull();
   });
 
   it("shows an empty bills state with a next step when no bills are due", async () => {

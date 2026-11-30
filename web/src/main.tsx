@@ -11,6 +11,7 @@ import "./styles/switch.css";
 import "./styles/content.css";
 import "./styles/home.css";
 import "./styles/motion.css";
+import "./styles/charts.css";
 
 const container = document.getElementById("root");
 if (container === null) {

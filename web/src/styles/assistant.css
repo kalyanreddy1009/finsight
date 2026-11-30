@@ -31,15 +31,14 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
+  border: 1px solid var(--rim);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   color: var(--text);
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .ai-pill .dot {
@@ -78,8 +77,8 @@
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--well);
+  border-radius: var(--r-inset);
+  background: var(--inset-fill);
   font-family: var(--font-ui);
   font-feature-settings: "tnum", "lnum";
   font-size: 0.875rem;
@@ -147,26 +146,25 @@
   max-width: 88%;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-inset);
 }
 
 .chat-msg-user {
   align-self: flex-end;
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  background: var(--glass-fill);
+  border-color: var(--rim);
 }
 
 .chat-msg-assistant {
   align-self: flex-start;
-  background: var(--well);
+  background: var(--inset-fill);
 }
 
 .chat-who {
   font-size: 0.75rem;
   line-height: 1rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
 
@@ -191,8 +189,8 @@
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-control);
-  border-radius: 999px;
-  background: var(--glass-strong);
+  border-radius: var(--r-pill);
+  background: var(--inset-fill);
   color: var(--text);
   font: inherit;
   font-size: 0.9375rem;
@@ -200,7 +198,7 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    transform var(--t-press) var(--ease-out),
+    transform var(--dur-1) var(--ease-out),
     opacity var(--t-fast) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
     border-color var(--t-fast) var(--ease-out);
@@ -219,8 +217,8 @@
 
 @media (hover: hover) {
   .chat-chip:hover:not(:disabled) {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    border-color: var(--rim-hover);
+    background: var(--glass-fill);
   }
 }
 
