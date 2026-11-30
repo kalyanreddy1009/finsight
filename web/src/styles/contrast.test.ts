@@ -76,21 +76,34 @@ function ratio(first: Rgb, second: Rgb): number {
 
 const t = (name: string): Rgba => token(BASE_BLOCK, name);
 
-// Backdrops. "card" is the content-layer fill over the base. The ambient fields are placed apart, so the
-// brightest backdrop a card can sit on is the base under ONE field at its peak alpha; each field is tested.
+// Backdrops. The page is the base, then one ambient field (body::before), then the frost layer (body::after),
+// then the card. The ambient fields are placed apart, so a card sits over at most ONE field at its peak alpha;
+// each field is tested. The frost layer's white alphas (sheen, diagonal, grain) are read from ambient.css and
+// stacked at full strength, which is more than any single pixel receives.
+const ambientRules = ambientCss.replace(/\/\*[\s\S]*?\*\//g, "");
+const grainMatch = /0 0 0 ([\d.]+) 0'/.exec(ambientRules);
+const FROST_ALPHAS = [
+  ...Array.from(ambientRules.matchAll(/rgb\(255 255 255 \/ ([\d.]+)\)/g), (match) => Number(match[1])),
+  Number(grainMatch?.[1]),
+];
+const frost = (page: Rgb): Rgb => FROST_ALPHAS.reduce((acc, alpha) => over({ rgb: [255, 255, 255], alpha }, acc), page);
 const base = t("surface-grouped").rgb;
 const solidSurface = t("surface").rgb;
-const card = over(t("glass"), base);
 const AMBIENT_FIELDS = ["ambient-a", "ambient-b", "ambient-c"] as const;
-const glowBackdrops: ReadonlyArray<readonly [string, Rgb]> = AMBIENT_FIELDS.map((name) => [name, over(t(name), base)]);
+const pages: ReadonlyArray<readonly [string, Rgb]> = [
+  ["the frosted base", frost(base)],
+  ...AMBIENT_FIELDS.map((name) => [`the peak of --${name} with frost`, frost(over(t(name), base))] as const),
+];
+const card = over(t("glass"), frost(base));
+const glowBackdrops = pages.slice(1);
 const heroOf = (backdrop: Rgb): Rgb => over(t("hero-aura"), over(t("hero-tint"), over(t("glass"), backdrop)));
 
 const BACKDROPS: ReadonlyArray<readonly [string, Rgb]> = [
   ["the base", base],
   ["the card", card],
-  ["the hero card", heroOf(base)],
-  ...glowBackdrops.map(([name, backdrop]) => [`a card at the peak of --${name}`, over(t("glass"), backdrop)] as const),
-  ...glowBackdrops.map(([name, backdrop]) => [`the hero at the peak of --${name}`, heroOf(backdrop)] as const),
+  ["the hero card", heroOf(frost(base))],
+  ...glowBackdrops.map(([name, backdrop]) => [`a card at ${name}`, over(t("glass"), backdrop)] as const),
+  ...glowBackdrops.map(([name, backdrop]) => [`the hero at ${name}`, heroOf(backdrop)] as const),
 ];
 const glowCards = BACKDROPS.filter(([place]) => place.startsWith("a card at"));
 
@@ -162,10 +175,16 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
     }
   }
 
-  it("the frosted dialog tier keeps --text-secondary at least 4.5:1 over the base", () => {
-    const frosted = over(t("glass-frosted-fill"), base);
-    expect(ratio(over(t("text-secondary"), frosted), frosted)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-  });
+  for (const [tier, fillName] of [["regular", "glass-strong"], ["frosted", "glass-frosted-fill"]] as const) {
+    for (const [place, page] of pages) {
+      for (const role of ["text", "text-secondary"] as const) {
+        it(`--${role} on the ${tier} glass over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+          const fill = over(t(fillName), page);
+          expect(ratio(over(t(role), fill), fill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+        });
+      }
+    }
+  }
 });
 
 describe("accessibility fallbacks", () => {

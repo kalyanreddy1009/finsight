@@ -16,14 +16,14 @@
   /* Text: white at stepped opacity. Tested on the base and on the card blend. */
   --text: rgb(255 255 255 / 0.92);
   --text-secondary: rgb(255 255 255 / 0.64);
-  --text-tertiary: rgb(255 255 255 / 0.56);
+  --text-tertiary: rgb(255 255 255 / 0.62);
   --on-accent: #FFFFFF;
 
   /* Signals. Colour carries meaning only (income, over budget, caution); text or an icon always repeats it. */
   --accent: #5CC8FF;
-  --positive: #30D158;
-  --negative: #FF6961;
-  --negative-text: #FFA39C;
+  --positive: #4FDC6C;
+  --negative: #FF7169;
+  --negative-text: #FFAFA9;
   --warning: #FFB340;
 
   /* Lines and tracks. */
@@ -41,7 +41,7 @@
   --accent-border: rgb(92 200 255 / 0.42);
   --glint: #C4ECFF;
   --glow: rgb(92 200 255 / 0.34);
-  --accent-glass-top: rgb(143 219 255 / 0.36);
+  --accent-glass-top: rgb(143 219 255 / 0.32);
   --accent-glass-bottom: rgb(92 200 255 / 0.24);
   --accent-glass-edge: rgb(190 235 255 / 0.55);
   --accent-glass-highlight: rgb(255 255 255 / 0.4);
@@ -52,8 +52,8 @@
   --glass-edge: rgb(255 255 255 / 0.22);
   --card-border: rgb(255 255 255 / 0.18);
   --card-blur: 16px;
-  --hero-tint: rgb(92 200 255 / 0.05);
-  --hero-aura: rgb(92 200 255 / 0.04);
+  --hero-tint: rgb(92 200 255 / 0.03);
+  --hero-aura: rgb(92 200 255 / 0.015);
 
   /* Floating layer: HushScreen glass tiers. Regular for the tab bar and header, frosted for dialogs. */
   --glass-clear-fill: rgb(30 30 30 / 0.28);
@@ -74,9 +74,9 @@
   --nav-active-filter: drop-shadow(0 4px 8px rgb(0 0 0 / 0.35));
 
   /* Ambient colour fields (ambient.css). Peak alphas are tested: text stays readable where they stack. */
-  --ambient-a: rgb(92 200 255 / 0.08);
-  --ambient-b: rgb(94 92 230 / 0.10);
-  --ambient-c: rgb(48 170 220 / 0.08);
+  --ambient-a: rgb(92 200 255 / 0.05);
+  --ambient-b: rgb(94 92 230 / 0.07);
+  --ambient-c: rgb(48 170 220 / 0.055);
 
   --shadow-raised: 0 10px 30px rgb(0 0 0 / 0.16);
   --shadow-float: 0 8px 32px rgb(0 0 0 / 0.35);
