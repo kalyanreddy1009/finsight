@@ -104,7 +104,9 @@ def load_dataset(folder: Path) -> BuiltDataset:
 
 
 def _normal_question(text: str) -> str:
-    return " ".join(text.lower().split())
+    """Lower case, punctuation removed, single spaces: letters, digits and spaces only."""
+    kept = "".join(char for char in text.lower() if char.isalnum() or char.isspace())
+    return " ".join(kept.split())
 
 
 def _questions(dataset: BuiltDataset, splits: tuple[str, ...]) -> set[str]:
@@ -143,6 +145,22 @@ def assert_no_cross_variant_leakage(first: Path, second: Path) -> None:
                          f"({left.variant} vs {right.variant}), e.g. {sample}")
 
 
+def _failure_reason(error: Exception) -> str:
+    if isinstance(error, KeyError):
+        return f"manifest or record is missing key {error.args[0]!r}"
+    if isinstance(error, json.JSONDecodeError):
+        return f"invalid JSON ({error.msg})"
+    return error.strerror or str(error)
+
+
+def _validated(folder: Path) -> BuiltDataset:
+    """Load a dataset folder and read every field the checks use, so unreadable input fails here."""
+    dataset = load_dataset(folder)
+    {(detail["seed"], detail["profile"]) for detail in dataset.details}
+    _questions(dataset, SPLITS)
+    return dataset
+
+
 def main(argv: list[str] | None = None) -> int:
     """`check <dir> <dir>...`: run the cross-variant checks on every pair of built datasets."""
     parser = argparse.ArgumentParser(description="Leakage checks across built dataset folders.")
@@ -152,6 +170,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if len(args.folders) < 2:
         parser.error("check needs at least two dataset folders.")
+    for folder in args.folders:
+        try:
+            _validated(folder)
+        except (OSError, KeyError, json.JSONDecodeError) as error:
+            print(f"{folder}: {_failure_reason(error)}", file=sys.stderr)
+            return 1
     failures = []
     for first, second in itertools.combinations(args.folders, 2):
         try:

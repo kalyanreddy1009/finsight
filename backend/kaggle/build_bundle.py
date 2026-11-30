@@ -1,8 +1,12 @@
 """Builds the Kaggle upload folders for the pilot: the code bundle and the synthetic dataset.
 
 Usage (from backend/):
-    python kaggle/build_bundle.py bundle   # code bundle -> kaggle_out/bundle
-    python kaggle/build_bundle.py data     # finetune_data/d1 -> kaggle_out/d1
+    python kaggle/build_bundle.py bundle                  # code bundle -> kaggle_out/bundle
+    python kaggle/build_bundle.py data                    # finetune_data/d1 -> kaggle_out/d1
+    python kaggle/build_bundle.py data --allow-holdout    # sealed holdout, eval-only uploads
+
+The data mode refuses any folder whose manifest.json is missing, not marked synthetic, or marked as a
+holdout (unless --allow-holdout), and any database file outside ledgers/. Symlinks are never copied.
 
 Uses only the standard library. The Kaggle username is read from the username line of
 `kaggle config view`; the output is never printed.
@@ -27,7 +31,23 @@ DATA_DIR = OUT_ROOT / "d1"
 BUNDLE_SOURCES = ("app", "finetune", "scripts")
 BUNDLE_FILES = ("pyproject.toml", "uv.lock", ".python-version")
 EXCLUDED_NAMES = {"__pycache__", "docs_store", "tests", ".env"}
-EXCLUDED_PATTERNS = ("*.pyc", "*.db", "*.db-wal", "*.db-shm")
+EXCLUDED_PATTERNS = (
+    "*.pyc",
+    "*.db",
+    "*.db-wal",
+    "*.db-shm",
+    ".env.*",
+    "*.sqlite",
+    "*.sqlite3",
+    "*.pem",
+    "*.key",
+    "*.csv",
+    "*.pdf",
+    "*.xlsx",
+)
+DATABASE_SUFFIXES = (".db", ".sqlite")
+LEDGERS_DIR = "ledgers"
+HOLDOUT_NOTE_FILE = "HOLDOUT_DO_NOT_TRAIN"
 SECRET_PATTERNS = (
     re.compile(r"""(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*['"][^'"]{12,}"""),
     re.compile(r"sk-[A-Za-z0-9]{20,}"),
@@ -64,18 +84,37 @@ def _is_excluded_path(relative: Path) -> bool:
     return any(fnmatch.fnmatch(relative.name, pattern) for pattern in EXCLUDED_PATTERNS)
 
 
+def _under_symlink(path: Path, root: Path) -> bool:
+    """True when the path, or any folder between root and the path, is a symlink."""
+    current = root
+    for part in path.relative_to(root).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _walk_files(root: Path) -> list[Path]:
+    """Every regular file under root, sorted. Symlinks and anything reached through one are skipped."""
+    return [
+        path
+        for path in sorted(root.rglob("*"))
+        if not _under_symlink(path, root) and path.is_file()
+    ]
+
+
 def _bundle_files() -> list[Path]:
     files: list[Path] = []
     for source in BUNDLE_SOURCES:
         root = BACKEND / source
         if not root.is_dir():
             raise BundleError(f"missing folder backend/{source}")
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and not _is_excluded_path(path.relative_to(BACKEND)):
+        for path in _walk_files(root):
+            if not _is_excluded_path(path.relative_to(BACKEND)):
                 files.append(path)
     for name in BUNDLE_FILES:
         path = BACKEND / name
-        if path.is_file():
+        if path.is_file() and not path.is_symlink():
             files.append(path)
         elif name != ".python-version":
             raise BundleError(f"missing backend/{name}")
@@ -107,6 +146,33 @@ def _write_metadata(folder: Path, title: str, dataset_id: str) -> None:
     (folder / "dataset-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 
+def _check_dataset(folder: Path, allow_holdout: bool) -> None:
+    """Raise BundleError unless the folder is synthetic data that may go to Kaggle. Copies nothing."""
+    manifest_path = folder / "manifest.json"
+    if not manifest_path.is_file():
+        raise BundleError("missing manifest.json in finetune_data/d1; run finetune.build_dataset first")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise BundleError(f"manifest.json cannot be read: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("synthetic") is not True:
+        raise BundleError("manifest.json does not mark the data as synthetic; refusing to upload")
+    if manifest.get("holdout") is not False and not allow_holdout:
+        raise BundleError(
+            "manifest.json marks the data as a sealed holdout; refusing to upload "
+            "(use --allow-holdout only for eval-only uploads)"
+        )
+    if (folder / HOLDOUT_NOTE_FILE).exists() and not allow_holdout:
+        raise BundleError(f"{HOLDOUT_NOTE_FILE} is present; refusing to upload a sealed holdout")
+    stray = [
+        path.relative_to(folder).as_posix()
+        for path in _walk_files(folder)
+        if path.suffix.lower() in DATABASE_SUFFIXES and path.relative_to(folder).parts[0] != LEDGERS_DIR
+    ]
+    if stray:
+        raise BundleError("database files outside ledgers/; refusing to upload: " + ", ".join(stray))
+
+
 def build_bundle() -> Path:
     files = _bundle_files()
     hits = _scan(files)
@@ -122,16 +188,16 @@ def build_bundle() -> Path:
     return BUNDLE_DIR
 
 
-def build_data() -> Path:
+def build_data(allow_holdout: bool = False) -> Path:
     if not DATA_SRC.is_dir():
         raise BundleError("missing backend/finetune_data/d1; run finetune.build_dataset first")
+    _check_dataset(DATA_SRC, allow_holdout)
     username = kaggle_username()
     _fresh_dir(DATA_DIR)
-    for path in sorted(DATA_SRC.iterdir()):
-        if path.is_dir():
-            shutil.copytree(path, DATA_DIR / path.name)
-        else:
-            shutil.copy2(path, DATA_DIR / path.name)
+    for path in _walk_files(DATA_SRC):
+        target = DATA_DIR / path.relative_to(DATA_SRC)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
     _write_metadata(DATA_DIR, "finsight-synth-d1", f"{username}/finsight-synth-d1")
     return DATA_DIR
 
@@ -139,9 +205,16 @@ def build_data() -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build Kaggle upload folders for the FinSight pilot.")
     parser.add_argument("mode", choices=("bundle", "data"))
+    parser.add_argument(
+        "--allow-holdout",
+        action="store_true",
+        help="data mode only: allow a sealed holdout, for eval-only uploads",
+    )
     args = parser.parse_args(argv)
+    if args.allow_holdout and args.mode != "data":
+        parser.error("--allow-holdout applies to the data mode only.")
     try:
-        folder = build_bundle() if args.mode == "bundle" else build_data()
+        folder = build_bundle() if args.mode == "bundle" else build_data(allow_holdout=args.allow_holdout)
     except BundleError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

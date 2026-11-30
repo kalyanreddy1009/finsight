@@ -27,7 +27,6 @@ NO_THINK_COPY = "on (no-think copy)"
 SEALED_VARIANT = "sealed"
 EVAL_ID_PREFIXES = ("val-", "test-")
 THINK_TAG = "<think>"
-THINK_TAG_SKIP = "think_tag_in_content"
 ROLES = frozenset({"system", "user", "assistant", "tool"})
 DEFAULT_SEED = 42
 
@@ -44,6 +43,7 @@ class ExportReport:
     think_counts: Counter[str] = field(default_factory=Counter)
     intent_counts: Counter[str] = field(default_factory=Counter)
     skipped: Counter[str] = field(default_factory=Counter)
+    no_think_copy_dropped: int = 0
 
 
 def _call_problem(call: Any) -> str | None:
@@ -184,7 +184,7 @@ def export(
                 report.skipped[reason or "invalid"] += 1
                 continue
             if think_copies and item["think"] == THINK_ON and _has_think_tag(item["messages"]):
-                report.skipped[THINK_TAG_SKIP] += 1
+                report.no_think_copy_dropped += 1
             for label, example in examples_for(item, think_copies):
                 key = json.dumps(example, sort_keys=True, ensure_ascii=False)
                 if key in seen:
@@ -255,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"  by intent: {_counts(report.intent_counts)}")
     print(f"  skipped trajectories: {sum(report.skipped.values())} ({_counts(report.skipped)})")
     print(f"  duplicates dropped: {report.duplicates}")
+    print(f"  no_think_copy_dropped: {report.no_think_copy_dropped}")
     return 0
 
 

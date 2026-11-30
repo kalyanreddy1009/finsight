@@ -14,7 +14,7 @@ from finetune.intents import INTENTS
 from finetune.ledger_factory import build_ledger
 from finetune.ledger_history import LedgerKnobs
 from finetune.months import month_bounds
-from finetune.splits import assert_no_cross_variant_leakage, load_dataset
+from finetune.splits import _normal_question, assert_no_cross_variant_leakage, load_dataset
 from finetune.splits import main as check_main
 from finetune.tool_calls import call_tool
 from finetune.variants import (
@@ -317,3 +317,42 @@ def test_every_record_carries_the_variant_and_an_empty_history(built, name):
         assert list(record)[-2:] == list(VARIANT_KEYS)
         assert record["variant"] == name
         assert record["history"] == []
+
+
+def test_normal_question_drops_case_punctuation_and_extra_spacing():
+    assert _normal_question("Budget,   STATUS?!") == "budget status"
+    assert _normal_question("Don't (really) stop...") == "dont really stop"
+    assert _normal_question("Spend 2024 vs 2025?") == "spend 2024 vs 2025"
+
+
+def test_cross_variant_check_ignores_punctuation_differences(tmp_path, capsys):
+    base = _folder(tmp_path, "punct_base", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Budget status?")]})
+    other = _folder(tmp_path, "punct_other", _one_ledger("resample", 2, "family"),
+                    {"test": [_question("Budget, status!!!")]})
+    assert check_main(["check", str(base), str(other)]) == 1
+    assert "LEAKAGE" in capsys.readouterr().err
+
+
+def test_check_cli_reports_a_missing_folder_and_returns_one(tmp_path, capsys):
+    present = _folder(tmp_path, "present", _one_ledger("base", 1, "salaried"))
+    missing = tmp_path / "does_not_exist"
+    assert check_main(["check", str(missing), str(present)]) == 1
+    assert f"{missing}: " in capsys.readouterr().err
+
+
+def test_check_cli_reports_an_invalid_manifest_and_returns_one(tmp_path, capsys):
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{not json", encoding="utf-8")
+    present = _folder(tmp_path, "present_for_json", _one_ledger("base", 1, "salaried"))
+    assert check_main(["check", str(broken), str(present)]) == 1
+    err = capsys.readouterr().err
+    assert f"{broken}: invalid JSON" in err
+
+
+def test_check_cli_reports_a_manifest_missing_its_ledger_list_and_returns_one(tmp_path, capsys):
+    bare = _folder(tmp_path, "bare", {"variant": "base"})
+    present = _folder(tmp_path, "present_for_key", _one_ledger("base", 1, "salaried"))
+    assert check_main(["check", str(bare), str(present)]) == 1
+    assert f"{bare}: manifest or record is missing key 'ledger_details'" in capsys.readouterr().err
