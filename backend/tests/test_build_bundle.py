@@ -118,6 +118,57 @@ def test_database_outside_ledgers_is_refused_and_nothing_is_copied(dataset, rela
     assert not out.exists()
 
 
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".env",
+        "server.pem",
+        "table.csv",
+        "notes.txt",
+        "ledgers/notes.txt",
+        "ledgers/sub/x.db",
+        "reports/a.jsonl",
+    ],
+)
+def test_file_outside_the_allow_list_is_refused_and_nothing_is_copied(dataset, relative):
+    src, out = dataset
+    extra = src / relative
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_text("not for upload", encoding="utf-8")
+    with pytest.raises(bb.BundleError, match="not allowed") as error:
+        bb.build_data()
+    assert relative in str(error.value)
+    assert not out.exists()
+
+
+def test_nested_folder_other_than_ledgers_is_refused(dataset):
+    src, out = dataset
+    (src / "scratch" / "deeper").mkdir(parents=True)
+    (src / "scratch" / "deeper" / "part.jsonl").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(bb.BundleError, match="scratch/deeper/part.jsonl"):
+        bb.build_data()
+    assert not out.exists()
+
+
+def test_built_layout_with_every_split_and_ledgers_is_accepted(dataset):
+    src, out = dataset
+    for name in ("val.jsonl", "test.jsonl", "test_quick.jsonl"):
+        (src / name).write_text("{}\n", encoding="utf-8")
+    (src / "ledgers" / "ledger_1.db").write_bytes(b"sqlite-ish")
+    bb.build_data()
+    copied = sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file())
+    assert copied == [
+        "dataset-metadata.json",
+        "ledgers/ledger_0.db",
+        "ledgers/ledger_1.db",
+        "manifest.json",
+        "test.jsonl",
+        "test_quick.jsonl",
+        "train.jsonl",
+        "val.jsonl",
+    ]
+
+
 def test_database_outside_ledgers_is_refused_even_with_the_allow_flag(dataset):
     src, out = dataset
     (src / "stray.db").write_bytes(b"real data")

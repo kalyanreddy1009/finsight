@@ -47,6 +47,7 @@ EXCLUDED_PATTERNS = (
 )
 DATABASE_SUFFIXES = (".db", ".sqlite")
 LEDGERS_DIR = "ledgers"
+MANIFEST_NAME = "manifest.json"
 HOLDOUT_NOTE_FILE = "HOLDOUT_DO_NOT_TRAIN"
 SECRET_PATTERNS = (
     re.compile(r"""(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*['"][^'"]{12,}"""),
@@ -146,9 +147,24 @@ def _write_metadata(folder: Path, title: str, dataset_id: str) -> None:
     (folder / "dataset-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 
+def _is_allowed_data_file(relative: Path, allow_holdout: bool) -> bool:
+    """Allow-list for the dataset upload: manifest.json, root *.jsonl, ledgers/*.db, and the holdout note
+    only when allow_holdout. Nothing else, and no folder other than ledgers/."""
+    if len(relative.parts) == 1:
+        name = relative.name
+        if name == MANIFEST_NAME:
+            return True
+        if name == HOLDOUT_NOTE_FILE:
+            return allow_holdout
+        return relative.suffix == ".jsonl"
+    if len(relative.parts) == 2 and relative.parts[0] == LEDGERS_DIR:
+        return relative.suffix == ".db"
+    return False
+
+
 def _check_dataset(folder: Path, allow_holdout: bool) -> None:
     """Raise BundleError unless the folder is synthetic data that may go to Kaggle. Copies nothing."""
-    manifest_path = folder / "manifest.json"
+    manifest_path = folder / MANIFEST_NAME
     if not manifest_path.is_file():
         raise BundleError("missing manifest.json in finetune_data/d1; run finetune.build_dataset first")
     try:
@@ -171,6 +187,15 @@ def _check_dataset(folder: Path, allow_holdout: bool) -> None:
     ]
     if stray:
         raise BundleError("database files outside ledgers/; refusing to upload: " + ", ".join(stray))
+    disallowed = [
+        path.relative_to(folder).as_posix()
+        for path in _walk_files(folder)
+        if not _is_allowed_data_file(path.relative_to(folder), allow_holdout)
+    ]
+    if disallowed:
+        raise BundleError(
+            "files not allowed in the dataset upload; refusing to upload: " + ", ".join(disallowed)
+        )
 
 
 def build_bundle() -> Path:
