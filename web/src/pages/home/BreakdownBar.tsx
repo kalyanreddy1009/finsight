@@ -1,4 +1,4 @@
-import type { PointerEvent } from "react";
+import type { CSSProperties, PointerEvent } from "react";
 import type { SafeToSpend } from "../../api/types";
 import { formatMinor } from "../../lib/money";
 import { buildBreakdown, describeBreakdown, type BreakdownKey } from "./breakdown";
@@ -28,11 +28,11 @@ export function BreakdownBar({ safe, activeKey, onActiveChange }: BreakdownBarPr
   return (
     <div className="breakdown">
       <div className="breakdown-bar" role="img" aria-label={describeBreakdown(safe)}>
-        {segments.map((segment) => (
+        {segments.map((segment, index) => (
           <span
             key={segment.key}
             className={`breakdown-segment seg-${segment.key}${stateClass(segment.key, activeKey)}`}
-            style={{ width: `${segment.widthPercent}%` }}
+            style={{ width: `${segment.widthPercent}%`, "--i": index } as unknown as CSSProperties}
             aria-hidden="true"
             onPointerEnter={(event) => enter(event, segment.key)}
             onPointerLeave={leave}

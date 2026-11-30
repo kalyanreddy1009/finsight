@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { InsightsSummary } from "../../api/types";
@@ -140,5 +140,37 @@ describe("TrendChart interaction", () => {
     render(<TrendChart summary={{ ...summary, trend: [] }} />);
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("shows a glass tooltip with the month name when a month is focused", () => {
+    render(<TrendChart summary={summary} />);
+
+    act(() => target(OCT).focus());
+
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip.textContent).toContain("October 2026");
+    expect(target(OCT).getAttribute("aria-describedby")).toBe(tooltip.id);
+  });
+
+  it("shows the tooltip on hover and hides it when the pointer leaves", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+
+    await user.hover(target(SEPT));
+    expect(screen.getByRole("tooltip").textContent).toContain("September 2026");
+    await user.unhover(target(SEPT));
+
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("hides the tooltip on Escape", async () => {
+    const user = userEvent.setup();
+    render(<TrendChart summary={summary} />);
+    act(() => target(NOV).focus());
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { InsightsSummary, TrendPoint } from "../../api/types";
 import { formatMinor } from "../../lib/money";
+import { ChartTooltip } from "../../components/ChartTooltip";
 import { describeTrend, shortMonth, trendTakeaway } from "./insightFormat";
 
 const CHART_WIDTH = 600;
@@ -8,17 +9,20 @@ const CHART_HEIGHT = 140;
 const BAR_GAP_RATIO = 0.2;
 const MIN_BAR_HEIGHT = 2;
 const BAR_TOP_RADIUS = 3;
-// Bars rise from the baseline one after another on mount (motion.css, reveal-up, 320ms each). The stagger is
-// 30ms, shrunk when there are many bars so the last delay stays at 280ms and the whole reveal ends within 600ms.
-const BAR_STAGGER_MS = 30;
-const MAX_LAST_DELAY_MS = 280;
+const GRID_LINE_FRACTIONS = [0.25, 0.5, 0.75];
+const VALUE_LABEL_GAP = "4px";
+const TOOLTIP_ID = "trend-tooltip";
 const MONTH_LONG_FORMAT = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+
+// "November 2026"; falls back to the raw key when it is not "YYYY-MM".
+function monthLabel(point: TrendPoint): string {
+  const [year, month] = point.year_month.split("-").map(Number);
+  return year === undefined || month === undefined ? point.year_month : MONTH_LONG_FORMAT.format(new Date(Date.UTC(year, month - 1, 1)));
+}
 
 // "<Month YYYY>: Income ₹x · Spending ₹y"; the readout and each target's accessible name.
 function monthSummary(point: TrendPoint): string {
-  const [year, month] = point.year_month.split("-").map(Number);
-  const label = year === undefined || month === undefined ? point.year_month : MONTH_LONG_FORMAT.format(new Date(Date.UTC(year, month - 1, 1)));
-  return `${label}: Income ${formatMinor(point.income_minor)} · Spending ${formatMinor(point.expense_minor)}`;
+  return `${monthLabel(point)}: Income ${formatMinor(point.income_minor)} · Spending ${formatMinor(point.expense_minor)}`;
 }
 
 // Index a key moves to, or null when the key is not a navigation key.
@@ -35,10 +39,6 @@ function nextIndex(key: string, index: number, count: number): number | null {
     default:
       return null;
   }
-}
-
-function barStagger(barCount: number): number {
-  return Math.min(BAR_STAGGER_MS, MAX_LAST_DELAY_MS / Math.max(1, barCount - 1));
 }
 
 interface Bar {
@@ -87,17 +87,26 @@ function monthBars(bars: readonly Bar[], index: number): Bar[] {
 // Grouped bars: income (left) and spending (right) per month. Month labels are HTML so they stay readable.
 // Each month is also one transparent button over its full column: hover, focus or tap marks it active. The
 // active state dims the other months' groups (a wrapper, so the bars' own reveal animation is left alone).
+// Hover or focus also shows a glass tooltip with the month's values.
 export function TrendChart({ summary }: { summary: InsightsSummary }) {
   const { trend } = summary;
   const bars = buildBars(trend);
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
+  const [tip, setTip] = useState<number | null>(null);
   const active = hovered ?? focused;
   const [tabStop, setTabStop] = useState<number | null>(null);
   const targets = useRef<(HTMLButtonElement | null)[]>([]);
+  const tipAnchor = useRef<HTMLElement | null>(null);
+  const showTip = (month: number, element: HTMLElement) => {
+    tipAnchor.current = element;
+    setTip(month);
+  };
   const lastIndex = trend.length - 1;
   const current = Math.min(active ?? lastIndex, lastIndex);
   const rovingIndex = Math.min(tabStop ?? lastIndex, lastIndex);
+  const tipPoint = tip === null ? undefined : trend[tip];
+  const latest = trend[lastIndex];
   const activate = (index: number) => {
     setFocused(index);
     setTabStop(index);
@@ -106,6 +115,7 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
     if (event.key === "Escape") {
       setHovered(null);
       setFocused(null);
+      setTip(null);
       return;
     }
     const next = nextIndex(event.key, index, trend.length);
@@ -115,10 +125,22 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
     targets.current[next]?.focus();
   };
   return (
-    <section className="card" aria-labelledby="trend-heading">
-      <h2 id="trend-heading" className="eyebrow">
-        Six-Month Trend
-      </h2>
+    <section className="card chart-card trend-card" aria-labelledby="trend-heading">
+      <div className="chart-head">
+        <h2 id="trend-heading" className="eyebrow">
+          Six-Month Trend
+        </h2>
+        {trend.length > 0 ? (
+          <ul className="trend-legend">
+            <li>
+              <span className="trend-swatch trend-income" aria-hidden="true" /> Income
+            </li>
+            <li>
+              <span className="trend-swatch trend-spending" aria-hidden="true" /> Spending
+            </li>
+          </ul>
+        ) : null}
+      </div>
       <p className="headline">{trendTakeaway(summary)}</p>
       {trend.length > 0 ? (
         <>
@@ -129,6 +151,26 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              <defs>
+                <linearGradient id="grad-income" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#4FDC6C" stopOpacity={1} />
+                  <stop offset="1" stopColor="#4FDC6C" stopOpacity={0.15} />
+                </linearGradient>
+                <linearGradient id="grad-spend" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#5CC8FF" stopOpacity={1} />
+                  <stop offset="1" stopColor="#5CC8FF" stopOpacity={0.15} />
+                </linearGradient>
+              </defs>
+              {GRID_LINE_FRACTIONS.map((fraction) => (
+                <line
+                  key={fraction}
+                  className="trend-grid"
+                  x1="0"
+                  y1={CHART_HEIGHT * fraction}
+                  x2={CHART_WIDTH}
+                  y2={CHART_HEIGHT * fraction}
+                />
+              ))}
               <line className="trend-base" x1="0" y1={CHART_HEIGHT} x2={CHART_WIDTH} y2={CHART_HEIGHT} />
               {trend.map((point, month) => (
                 <g
@@ -138,14 +180,27 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
                   {monthBars(bars, month).map((bar, offset) => (
                     <path
                       key={bar.key}
-                      className={`trend-bar trend-${bar.series}`}
+                      className={`bar trend-bar trend-${bar.series}`}
                       d={barPath(bar)}
-                      style={{ animationDelay: `${Math.round((month * 2 + offset) * barStagger(bars.length))}ms` }}
+                      style={{ "--i": month * 2 + offset } as unknown as CSSProperties}
                     />
                   ))}
                 </g>
               ))}
             </svg>
+            {monthBars(bars, lastIndex).map((bar) => (
+              <span
+                key={bar.key}
+                className="trend-value"
+                aria-hidden="true"
+                style={{
+                  left: `${((bar.x + bar.width / 2) / CHART_WIDTH) * 100}%`,
+                  top: `calc(${(bar.y / CHART_HEIGHT) * 100}% - ${VALUE_LABEL_GAP})`,
+                }}
+              >
+                {formatMinor(bar.series === "income" ? (latest?.income_minor ?? 0) : (latest?.expense_minor ?? 0))}
+              </span>
+            ))}
             <div
               className="trend-targets"
               role="group"
@@ -162,12 +217,27 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
                   className={`trend-target${active === month ? " is-active" : ""}`}
                   tabIndex={month === rovingIndex ? 0 : -1}
                   aria-label={monthSummary(point)}
-                  onFocus={() => activate(month)}
+                  aria-describedby={tip === month ? TOOLTIP_ID : undefined}
+                  onFocus={(event) => {
+                    activate(month);
+                    showTip(month, event.currentTarget);
+                  }}
                   onClick={() => activate(month)}
-                  onBlur={() => setFocused(null)}
+                  onBlur={() => {
+                    setFocused(null);
+                    setTip(null);
+                  }}
                   onKeyDown={(event) => onKeyDown(event, month)}
-                  onPointerEnter={(event) => event.pointerType !== "touch" && setHovered(month)}
-                  onPointerLeave={(event) => event.pointerType !== "touch" && setHovered(null)}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "touch") return;
+                    setHovered(month);
+                    showTip(month, event.currentTarget);
+                  }}
+                  onPointerLeave={(event) => {
+                    if (event.pointerType === "touch") return;
+                    setHovered(null);
+                    setTip(null);
+                  }}
                 />
               ))}
             </div>
@@ -180,14 +250,13 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
           <p className="trend-readout footnote">
             {monthSummary(trend[current] as TrendPoint)}
           </p>
-          <ul className="trend-legend">
-            <li>
-              <span className="trend-swatch trend-income" aria-hidden="true" /> Income
-            </li>
-            <li>
-              <span className="trend-swatch trend-spending" aria-hidden="true" /> Spending
-            </li>
-          </ul>
+          {tip !== null && tipPoint !== undefined ? (
+            <ChartTooltip id={TOOLTIP_ID} anchor={tipAnchor}>
+              <span className="chart-tooltip-title">{monthLabel(tipPoint)}</span>
+              <span className="chart-tooltip-row">Income {formatMinor(tipPoint.income_minor)}</span>
+              <span className="chart-tooltip-row">Spending {formatMinor(tipPoint.expense_minor)}</span>
+            </ChartTooltip>
+          ) : null}
           <table className="visually-hidden">
             <caption>Income and spending by month</caption>
             <thead>

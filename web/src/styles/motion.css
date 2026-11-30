@@ -105,48 +105,8 @@
   }
 }
 
-.plan-progress-fill,
-.cat-fill,
-.breakdown-segment {
+.plan-progress-fill {
   animation: reveal-x var(--t-slow) var(--ease-out) both;
 }
 
-/* Hero breakdown: segments wipe in left to right, 50ms apart. */
-.breakdown-segment:nth-child(2) {
-  animation-delay: 50ms;
-}
-
-.breakdown-segment:nth-child(3) {
-  animation-delay: 100ms;
-}
-
-.breakdown-segment:nth-child(n + 4) {
-  animation-delay: 150ms;
-}
-
-/* Category bars: 30ms apart, capped at the sixth row. */
-.cat-row:nth-child(2) .cat-fill {
-  animation-delay: 30ms;
-}
-
-.cat-row:nth-child(3) .cat-fill {
-  animation-delay: 60ms;
-}
-
-.cat-row:nth-child(4) .cat-fill {
-  animation-delay: 90ms;
-}
-
-.cat-row:nth-child(5) .cat-fill {
-  animation-delay: 120ms;
-}
-
-.cat-row:nth-child(n + 6) .cat-fill {
-  animation-delay: 150ms;
-}
-
-/* Trend bars rise from the baseline. Their stagger is set per bar in TrendChart.tsx (capped so the whole reveal
-   ends within 600ms). */
-.trend-bar {
-  animation: reveal-up var(--t-slow) var(--ease-out) both;
-}
+/* Chart reveals (breakdown, category bars, trend bars) live in charts.css. */
