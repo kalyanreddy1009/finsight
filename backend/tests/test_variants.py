@@ -14,7 +14,7 @@ from finetune.intents import INTENTS
 from finetune.ledger_factory import build_ledger
 from finetune.ledger_history import LedgerKnobs
 from finetune.months import month_bounds
-from finetune.splits import assert_no_cross_variant_leakage, load_dataset
+from finetune.splits import _normal_question, assert_no_cross_variant_leakage, load_dataset
 from finetune.splits import main as check_main
 from finetune.tool_calls import call_tool
 from finetune.variants import (
@@ -206,11 +206,10 @@ def test_edge_empty_category_has_zero_spend_in_one_month(tmp_path):
     assert sum(spent) == 0
 
 
-def test_base_against_sealed_reports_the_shared_question_text(built):
-    # Sealed households are new, but they reuse the same phrasing templates as base training, so their
-    # normalised question text overlaps. The check reports this; it is not silently allowed.
-    with pytest.raises(ValueError, match="question"):
-        assert_no_cross_variant_leakage(built["base"], built["sealed"])
+def test_base_against_sealed_has_no_question_shared_with_sealed_val_or_test(built):
+    # Sealed households reuse phrasing templates, so their train questions overlap base train. Only the
+    # sealed val and test splits are compared, and the real build has no overlap with those.
+    assert_no_cross_variant_leakage(built["base"], built["sealed"])
 
 
 def test_cross_variant_check_fails_when_a_ledger_seed_overlaps(built, scale_same_seed):
@@ -254,13 +253,23 @@ def test_train_question_repeated_in_other_val_or_test_is_reported(tmp_path):
         assert_no_cross_variant_leakage(base, other)
 
 
-def test_train_question_repeated_in_sealed_holdout_is_reported(tmp_path):
+@pytest.mark.parametrize("split", ["val", "test"])
+def test_train_question_repeated_in_sealed_val_or_test_is_reported(tmp_path, split):
     base = _folder(tmp_path, "base_train", _one_ledger("base", 1, "salaried"),
                    {"train": [_question("Show my budget")]})
-    sealed = _folder(tmp_path, "sealed_any", _one_ledger("sealed", 2, "retired"),
-                     {"train": [_question("show my budget")]})
+    sealed = _folder(tmp_path, "sealed_eval", _one_ledger("sealed", 2, "retired"),
+                     {split: [_question("show my budget")]})
     with pytest.raises(ValueError, match="question"):
         assert_no_cross_variant_leakage(base, sealed)
+
+
+def test_sealed_train_question_repeated_in_base_train_is_not_reported(tmp_path):
+    # The sealed train split is never trained on, so its text is not compared.
+    base = _folder(tmp_path, "base_train_only", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Show my budget")]})
+    sealed = _folder(tmp_path, "sealed_train_only", _one_ledger("sealed", 2, "retired"),
+                     {"train": [_question("show my budget")]})
+    assert_no_cross_variant_leakage(base, sealed)
 
 
 def test_manifest_without_variant_key_is_treated_as_base(tmp_path):
@@ -297,9 +306,9 @@ def test_check_cli_exits_zero_without_leakage(tmp_path, capsys):
     assert "No leakage" in capsys.readouterr().out
 
 
-def test_check_cli_reports_the_real_base_and_sealed_overlap(built, capsys):
-    assert check_main(["check", str(built["base"]), str(built["sealed"])]) == 1
-    assert "LEAKAGE" in capsys.readouterr().err
+def test_check_cli_accepts_the_real_base_and_sealed_pair(built, capsys):
+    assert check_main(["check", str(built["base"]), str(built["sealed"])]) == 0
+    assert "No leakage" in capsys.readouterr().out
 
 
 def test_check_cli_exits_nonzero_on_a_crafted_overlap(tmp_path, capsys):
@@ -317,3 +326,42 @@ def test_every_record_carries_the_variant_and_an_empty_history(built, name):
         assert list(record)[-2:] == list(VARIANT_KEYS)
         assert record["variant"] == name
         assert record["history"] == []
+
+
+def test_normal_question_drops_case_punctuation_and_extra_spacing():
+    assert _normal_question("Budget,   STATUS?!") == "budget status"
+    assert _normal_question("Don't (really) stop...") == "dont really stop"
+    assert _normal_question("Spend 2024 vs 2025?") == "spend 2024 vs 2025"
+
+
+def test_cross_variant_check_ignores_punctuation_differences(tmp_path, capsys):
+    base = _folder(tmp_path, "punct_base", _one_ledger("base", 1, "salaried"),
+                   {"train": [_question("Budget status?")]})
+    other = _folder(tmp_path, "punct_other", _one_ledger("resample", 2, "family"),
+                    {"test": [_question("Budget, status!!!")]})
+    assert check_main(["check", str(base), str(other)]) == 1
+    assert "LEAKAGE" in capsys.readouterr().err
+
+
+def test_check_cli_reports_a_missing_folder_and_returns_one(tmp_path, capsys):
+    present = _folder(tmp_path, "present", _one_ledger("base", 1, "salaried"))
+    missing = tmp_path / "does_not_exist"
+    assert check_main(["check", str(missing), str(present)]) == 1
+    assert f"{missing}: " in capsys.readouterr().err
+
+
+def test_check_cli_reports_an_invalid_manifest_and_returns_one(tmp_path, capsys):
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{not json", encoding="utf-8")
+    present = _folder(tmp_path, "present_for_json", _one_ledger("base", 1, "salaried"))
+    assert check_main(["check", str(broken), str(present)]) == 1
+    err = capsys.readouterr().err
+    assert f"{broken}: invalid JSON" in err
+
+
+def test_check_cli_reports_a_manifest_missing_its_ledger_list_and_returns_one(tmp_path, capsys):
+    bare = _folder(tmp_path, "bare", {"variant": "base"})
+    present = _folder(tmp_path, "present_for_key", _one_ledger("base", 1, "salaried"))
+    assert check_main(["check", str(bare), str(present)]) == 1
+    assert f"{bare}: manifest or record is missing key 'ledger_details'" in capsys.readouterr().err

@@ -11,7 +11,8 @@ Measures two things on a Kaggle GPU:
 
 - `build_bundle.py`: stdlib-only builder. `bundle` copies `app/`, `finetune/`, `scripts/`,
   `pyproject.toml`, `uv.lock`, `.python-version` into `kaggle_out/bundle/` after a secret scan.
-  `data` copies `finetune_data/d1/` (dataset plus ledgers) into `kaggle_out/d1/`.
+  `data` copies `finetune_data/d1/` (dataset plus ledgers) into `kaggle_out/d1/`. Symlinks are
+  never copied. The data mode uses an allow-list (see below).
 - `pilot/pilot.py`: Kaggle script kernel. Installs uv and Python 3.12, installs and starts
   Ollama, pulls `qwen3.5:2b`, runs the stock eval, converts and imports the round-trip model
   as `finsight-roundtrip`, runs the same eval on it, and writes `pilot/summary.json`.
@@ -24,6 +25,27 @@ Measures two things on a Kaggle GPU:
 uv run python -m finetune.build_dataset --out finetune_data/d1 --seed 7
 uv run python kaggle/build_bundle.py bundle
 uv run python kaggle/build_bundle.py data
+```
+
+### Data upload rules
+
+`build_bundle.py data` refuses to copy anything unless every rule holds. A refusal prints the
+reason to stderr, exits 1, and leaves `kaggle_out/d1/` untouched.
+
+- `manifest.json` exists, is valid JSON, and has `"synthetic": true`.
+- `"holdout"` is `false`. A sealed holdout (`"holdout": true`, or no `holdout` key) is refused.
+- `HOLDOUT_DO_NOT_TRAIN` is refused, unless `--allow-holdout` is given.
+- Only these files may be uploaded: `manifest.json`, `*.jsonl` at the dataset root, `ledgers/*.db`,
+  and `HOLDOUT_DO_NOT_TRAIN` (with `--allow-holdout` only). Any other file, such as `.env`, `*.pem`,
+  `*.csv`, or a folder other than `ledgers/`, is refused and listed by its relative path.
+- No `.db` or `.sqlite` file may sit outside `ledgers/`, even with `--allow-holdout`.
+
+`--allow-holdout` is for eval-only uploads of a sealed holdout. It is valid only with `data`
+(`bundle` rejects it). Never use it for a dataset that will be trained on.
+
+```sh
+uv run python kaggle/build_bundle.py data                    # normal synthetic dataset
+uv run python kaggle/build_bundle.py data --allow-holdout    # sealed holdout, eval-only
 ```
 
 Create the private datasets the first time, then publish new versions after a rebuild:

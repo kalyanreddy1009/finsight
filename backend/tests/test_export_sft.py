@@ -276,7 +276,23 @@ def test_a_think_tag_in_content_drops_the_no_think_copy_and_is_counted(tmp_path:
     source = write_lines(tmp_path / "a.jsonl", [trajectory(tagged, think="on")])
     report = ex.export([source], seed=1, think_copies=True)
     assert report.think_counts == Counter({"on": 1})
-    assert report.skipped == Counter({"think_tag_in_content": 1})
+    assert report.no_think_copy_dropped == 1
+    assert report.skipped == Counter()
+
+
+def test_main_reports_dropped_no_think_copies_apart_from_skipped_trajectories(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tagged = [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "<think>x</think> a"},
+    ]
+    source = write_lines(tmp_path / "a.jsonl", [trajectory(tagged, think="on")])
+    out = tmp_path / "train_sft.jsonl"
+    assert ex.main(["--trajectories", str(source), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "no_think_copy_dropped: 1" in printed
+    assert "skipped trajectories: 0 (none)" in printed
 
 
 def test_main_passes_the_eval_split_flag_through(tmp_path: Path) -> None:
