@@ -40,13 +40,11 @@
 }
 
 .btn-primary {
-  /* Frosted accent tint: translucent blue over a blur, a bright top edge and a light label. */
+  /* Frosted accent tint: translucent blue, a bright top edge and a light label. No blur of its own: it sits inside blurred cards. */
   background: var(--accent-glass);
   border-color: var(--accent-glass-edge);
   color: var(--on-accent);
   box-shadow: inset 0 1px 0 var(--accent-glass-highlight), 0 6px 18px -8px var(--glow);
-  -webkit-backdrop-filter: var(--card-filter);
-  backdrop-filter: var(--card-filter);
   position: relative;
 }
 
