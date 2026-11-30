@@ -20,7 +20,7 @@ import statistics
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -164,9 +164,7 @@ def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date
     return add_rupee_fields(getattr(tools, name)(conn, **arguments))
 
 
-def check_call(
-    call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date
-) -> CallOutcome:
+def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date) -> CallOutcome:
     function = call.get("function") if isinstance(call, dict) else None
     name = function.get("name") if isinstance(function, dict) else None
     if not isinstance(name, str):
@@ -210,16 +208,30 @@ class EvalError(Exception):
     """One request to Ollama failed. The message is a short kind, never model output."""
 
 
+@dataclass(frozen=True)
+class Sampling:
+    """How one request is sampled. The defaults are the suites' settings: thinking off, temperature 0."""
+
+    think: bool = False
+    temperature: float = TEMPERATURE
+    seed: int = SEED
+
+
 def chat(
-    client: httpx.Client, model: str, messages: list[Record], tool_defs: list[Record] | None = None
+    client: httpx.Client,
+    model: str,
+    messages: list[Record],
+    tool_defs: list[Record] | None = None,
+    sampling: Sampling | None = None,
 ) -> Record:
+    chosen = sampling or Sampling()
     payload: Record = {
         "model": model,
         "messages": messages,
         "stream": False,
-        # Thinking models (qwen3.5) otherwise reason at length before every answer.
-        "think": False,
-        "options": {"temperature": TEMPERATURE, "seed": SEED, "num_ctx": NUM_CTX},
+        # Thinking models (qwen3.5) reason at length before every answer unless thinking is off.
+        "think": chosen.think,
+        "options": {"temperature": chosen.temperature, "seed": chosen.seed, "num_ctx": NUM_CTX},
     }
     if tool_defs is not None:
         payload["tools"] = tool_defs
@@ -341,10 +353,42 @@ class Dialogue:
     answer: str
     outcomes: tuple[CallOutcome, ...]
     rates: tuple[float, ...]
+    # The full exchange as sent and received, and the tools offered. Kept only for synthetic trajectories.
+    messages: tuple[Record, ...] = ()
+    tools: tuple[Record, ...] = ()
 
 
 def _tool_message(outcome: CallOutcome) -> Record:
     return {"role": "tool", "content": outcome.result}
+
+
+def reasoning_text(message: Record) -> str:
+    """Thinking text from Ollama (``thinking``) or the Qwen chat-template name (``reasoning_content``)."""
+    for key in ("thinking", "reasoning_content"):
+        value = message.get(key)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def _call_entry(call: Any) -> Record:
+    function = call.get("function") if isinstance(call, dict) else None
+    function = function if isinstance(function, dict) else {}
+    return {
+        "type": "function",
+        "function": {"name": function.get("name"), "arguments": _parse_arguments(function.get("arguments"))},
+    }
+
+
+def transcript_entry(message: Record, sampling: Sampling) -> Record:
+    """An assistant message as a trajectory keeps it: reasoning only when thinking is on."""
+    entry: Record = {"role": "assistant", "content": message_text(message)}
+    if sampling.think:
+        entry["reasoning_content"] = reasoning_text(message)
+    calls = message.get("tool_calls") or []
+    if calls:
+        entry["tool_calls"] = [_call_entry(call) for call in calls]
+    return entry
 
 
 def _finish(
@@ -357,27 +401,47 @@ def _finish(
     return Dialogue(content, tuple(outcomes), tuple(rates))
 
 
-def run_dialogue(ctx: EvalContext, model: str, question: Question) -> Dialogue:
-    """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered."""
+def run_dialogue(
+    ctx: EvalContext,
+    model: str,
+    question: Question,
+    sampling: Sampling | None = None,
+    history: Sequence[Record] = (),
+) -> Dialogue:
+    """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered.
+    Earlier chat turns in ``history`` go between the system prompt and the question."""
+    chosen = sampling or Sampling()
     messages: list[Record] = [
         {"role": "system", "content": TOOL_PROMPT.format(today=ctx.today.isoformat())},
+        *history,
         {"role": "user", "content": question.text},
     ]
+    transcript: list[Record] = list(messages)
     outcomes: list[CallOutcome] = []
     rates: list[float] = []
     for _ in range(MAX_TOOL_ROUNDS):
-        data = chat(ctx.client, model, messages, ctx.specs)
+        data = chat(ctx.client, model, messages, ctx.specs, chosen)
         rates.extend(_present(tokens_per_second(data)))
         message = data["message"]
+        transcript.append(transcript_entry(message, chosen))
         calls = message.get("tool_calls") or []
         if not calls:
-            return _finish(message, outcomes, rates, ctx.tool_names)
+            final = _finish(message, outcomes, rates, ctx.tool_names)
+            return replace(final, messages=tuple(transcript), tools=tuple(ctx.specs))
         round_outcomes = [check_call(call, ctx.tool_names, ctx.conn, ctx.today) for call in calls]
         outcomes.extend(round_outcomes)
         messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
-    data = chat(ctx.client, model, messages)
+        transcript.extend({**_tool_message(outcome), "name": outcome.name} for outcome in round_outcomes)
+    data = chat(ctx.client, model, messages, None, chosen)
     rates.extend(_present(tokens_per_second(data)))
-    return Dialogue(message_text(data["message"]), tuple(outcomes), tuple(rates))
+    transcript.append(transcript_entry(data["message"], chosen))
+    return Dialogue(
+        message_text(data["message"]),
+        tuple(outcomes),
+        tuple(rates),
+        tuple(transcript),
+        tuple(ctx.specs),
+    )
 
 
 def ask_tools(ctx: EvalContext, model: str, question: Question) -> Attempt:

@@ -339,3 +339,63 @@ def test_missing_database_is_refused(tmp_path: Path, capsys: pytest.CaptureFixtu
     code = me.main(["--db", str(tmp_path / "nope.db"), "--models", "m", "--out", str(tmp_path / "r.md")])
     assert code == 1
     assert "not found" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------- sampling and transcripts
+
+
+def test_think_and_sampling_reach_the_request_body() -> None:
+    handler, seen = scripted(text("OK"))
+    sampling = me.Sampling(think=True, temperature=0.7, seed=44)
+    me.chat(client_for(handler), "m1", [{"role": "user", "content": "hi"}], sampling=sampling)
+    assert seen[0]["think"] is True
+    assert seen[0]["options"]["temperature"] == 0.7
+    assert seen[0]["options"]["seed"] == 44
+
+
+def test_default_request_keeps_thinking_off_at_the_suite_settings() -> None:
+    handler, seen = scripted(text("OK"))
+    me.chat(client_for(handler), "m1", [{"role": "user", "content": "hi"}])
+    assert seen[0]["think"] is False
+    assert seen[0]["options"]["temperature"] == me.TEMPERATURE
+    assert seen[0]["options"]["seed"] == me.SEED
+
+
+def test_history_sits_between_the_system_prompt_and_the_question(ro: sqlite3.Connection) -> None:
+    handler, seen = scripted(text("No data."))
+    history = [{"role": "user", "content": "Earlier question"}, {"role": "assistant", "content": "Earlier"}]
+    me.run_dialogue(context(handler, ro), "m1", question("bills"), history=history)
+    messages = seen[0]["messages"]
+    assert [message["role"] for message in messages] == ["system", "user", "assistant", "user"]
+    assert [message["content"] for message in messages[1:3]] == ["Earlier question", "Earlier"]
+    assert messages[3]["content"] == "What are my upcoming bills?"
+
+
+def test_transcript_keeps_reasoning_calls_and_tool_results_when_thinking_is_on(
+    ro: sqlite3.Connection,
+) -> None:
+    first = {
+        "role": "assistant",
+        "content": "",
+        "thinking": "Check the bills.",
+        "tool_calls": [{"function": {"name": "bills", "arguments": {}}}],
+    }
+    final = {"role": "assistant", "content": "No bills are due.", "thinking": "Done."}
+    handler, seen = scripted(first, final)
+    dialogue = me.run_dialogue(
+        context(handler, ro), "m1", question("bills"), sampling=me.Sampling(think=True)
+    )
+    assert seen[0]["think"] is True
+    exchange = list(dialogue.messages)
+    assert [message["role"] for message in exchange] == ["system", "user", "assistant", "tool", "assistant"]
+    assert exchange[2]["reasoning_content"] == "Check the bills."
+    assert exchange[2]["tool_calls"] == [{"type": "function", "function": {"name": "bills", "arguments": {}}}]
+    assert exchange[3]["name"] == "bills"
+    assert exchange[4] == {"role": "assistant", "content": "No bills are due.", "reasoning_content": "Done."}
+    assert "bills" in {spec["function"]["name"] for spec in dialogue.tools}
+
+
+def test_transcript_has_no_reasoning_when_thinking_is_off(ro: sqlite3.Connection) -> None:
+    handler, _ = scripted(text("No data."))
+    dialogue = me.run_dialogue(context(handler, ro), "m1", question("bills"))
+    assert all("reasoning_content" not in message for message in dialogue.messages)

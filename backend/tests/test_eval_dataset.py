@@ -46,6 +46,10 @@ ROW_KEYS = {
     "unsupported_figures",
     "dataset_hash",
     "generator_version",
+    "think",
+    "temperature",
+    "repeat",
+    "seed",
 }
 SPAN = {"start_date": "2026-11-01", "end_date": "2026-11-30"}
 
@@ -712,3 +716,281 @@ def test_resume_refuses_rows_from_a_different_dataset_hash(tmp_path: Path, ledge
     manifest.write_text(json.dumps({"dataset_hash": "xyz"}), encoding="utf-8")
     with pytest.raises(ed.EvalDatasetError, match="different dataset"):
         run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume")
+
+
+# ------------------------------------------------------------- thinking, repeats, history, trajectories
+
+
+def recording(reply_for: Callable[[dict[str, Any]], httpx.Response]) -> tuple[Handler, list[dict[str, Any]]]:
+    """Records every request body and answers with reply_for(body)."""
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request_body(request)
+        seen.append(body)
+        return reply_for(body)
+
+    return handler, seen
+
+
+@pytest.mark.parametrize("mode", ["facts", "tools"])
+def test_think_on_reaches_every_question_request(tmp_path: Path, ledger_template: Path, mode: str) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    handler, seen = recording(lambda body: answer("No data."))
+    rows = run_eval(tmp_path, data, handler, "--mode", mode, "--think", "on")
+    questions = [body for body in seen if body["messages"][-1]["content"] == "What bills are due?"]
+    assert questions
+    assert all(body["think"] is True for body in questions)
+    assert rows[0]["think"] == "on"
+
+
+def test_repeats_use_consecutive_seeds_and_a_record_passes_only_if_every_repeat_passes(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+
+    def reply_for(body: dict[str, Any]) -> httpx.Response:
+        if body["options"]["seed"] == ed.SAMPLE_SEED + 1:
+            return answer("Nothing to report.")
+        return answer("Your balance is Rs 4242.")
+
+    handler, seen = recording(reply_for)
+    rows = run_eval(tmp_path, data, handler, "--mode", "facts", "--repeats", "3")
+    assert [row["repeat"] for row in rows] == [1, 2, 3]
+    assert [row["passed"] for row in rows] == [True, False, True]
+    assert sorted({body["options"]["seed"] for body in seen[1:]}) == [42, 43, 44]
+    assert [row["passed"] for row in ed.collapse_repeats(rows)] == [False]
+
+
+def test_every_repeat_passing_gives_a_passing_record(tmp_path: Path, ledger_template: Path) -> None:
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    rows = run_eval(
+        tmp_path, data, answering("Your balance is Rs 4242."), "--mode", "facts", "--repeats", "2"
+    )
+    assert [row["passed"] for row in ed.collapse_repeats(rows)] == [True]
+
+
+@pytest.mark.parametrize("mode", ["facts", "tools"])
+def test_history_is_sent_before_the_question_in_both_modes(
+    tmp_path: Path, ledger_template: Path, mode: str
+) -> None:
+    history = [
+        {"role": "user", "content": "First question"},
+        {"role": "assistant", "content": "First answer"},
+    ]
+    data = make_dataset(tmp_path, ledger_template, [record(history=history)])
+    handler, seen = recording(lambda body: answer("No data."))
+    run_eval(tmp_path, data, handler, "--mode", mode)
+    messages = seen[-1]["messages"]
+    assert [message["role"] for message in messages] == ["system", "user", "assistant", "user"]
+    assert [message["content"] for message in messages[1:3]] == ["First question", "First answer"]
+    assert messages[-1]["content"] == "What bills are due?"
+
+
+def test_records_without_variant_or_history_load_with_defaults(tmp_path: Path) -> None:
+    data = tmp_path / "eval.jsonl"
+    old = json.dumps(record())
+    new = json.dumps(record(id="r2", variant="scale", history=[{"role": "user", "content": "Hi"}]))
+    data.write_text(old + "\n" + new + "\n", encoding="utf-8")
+    first, second = ed.load_records(data)
+    assert (first.variant, first.history) == ("base", [])
+    assert second.variant == "scale"
+    assert [turn.model_dump() for turn in second.history] == [{"role": "user", "content": "Hi"}]
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        [{"role": "system", "content": "Be rude."}],
+        [{"role": "user", "content": "Hi", "extra": 1}],
+    ],
+)
+def test_history_turns_with_a_bad_role_or_unknown_key_are_rejected(
+    tmp_path: Path, history: list[Any]
+) -> None:
+    data = tmp_path / "eval.jsonl"
+    data.write_text(json.dumps(record(history=history)) + "\n", encoding="utf-8")
+    with pytest.raises(ed.EvalDatasetError, match="invalid record"):
+        ed.load_records(data)
+
+
+def test_resume_runs_think_on_rows_that_are_missing_and_keeps_think_off_rows(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    rows = run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--think", "on", "--resume")
+    assert sorted(row["think"] for row in rows) == ["off", "on"]
+
+
+def test_resume_refuses_rows_from_another_temperature(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    with pytest.raises(ed.EvalDatasetError, match="another temperature"):
+        run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume", "--temperature", "0.7")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [None, {"dataset_hash": "abc"}, {"synthetic": False, "generator_version": "gen-1"}],
+)
+def test_save_trajectories_refuses_a_folder_that_is_not_synthetic(
+    tmp_path: Path, ledger_template: Path, manifest: dict[str, Any] | None
+) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    if manifest is not None:
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    trajectories = tmp_path / "traj.jsonl"
+    with pytest.raises(ed.EvalDatasetError, match="synthetic"):
+        run_eval(
+            tmp_path, data, answering("No data."), "--mode", "facts", "--save-trajectories", str(trajectories)
+        )
+    assert not trajectories.exists()
+
+
+def test_facts_trajectory_holds_the_full_exchange_of_a_passing_run(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    handler, _ = recording(
+        lambda body: reply({"role": "assistant", "content": "Your balance is Rs 4242.", "thinking": "4242."})
+    )
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path, data, handler, "--mode", "facts", "--think", "on", "--save-trajectories", str(trajectories)
+    )
+    lines = [json.loads(line) for line in trajectories.read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 1
+    item = lines[0]
+    assert (item["id"], item["intent"], item["variant"], item["mode"], item["think"]) == (
+        "r1",
+        "bills",
+        "base",
+        "facts",
+        "on",
+    )
+    assert [message["role"] for message in item["messages"]] == ["system", "user", "assistant"]
+    assert item["messages"][1]["content"] == "What bills are due?"
+    assert item["messages"][2] == {
+        "role": "assistant",
+        "content": "Your balance is Rs 4242.",
+        "reasoning_content": "4242.",
+    }
+    assert item["tools"] == []
+
+
+def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    handler = tool_script(call("bills", {}), answer("Rs 4242 is due."))
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))
+    item = json.loads(trajectories.read_text(encoding="utf-8").splitlines()[0])
+    roles = [message["role"] for message in item["messages"]]
+    assert roles == ["system", "user", "assistant", "tool", "assistant"]
+    assert item["messages"][2]["tool_calls"] == [
+        {"type": "function", "function": {"name": "bills", "arguments": {}}}
+    ]
+    assert item["messages"][3]["name"] == "bills"
+    assert item["messages"][4]["content"] == "Rs 4242 is due."
+    assert "bills" in {spec["function"]["name"] for spec in item["tools"]}
+
+
+def test_failing_runs_write_no_trajectory(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path,
+        data,
+        answering("Nothing to report."),
+        "--mode",
+        "facts",
+        "--save-trajectories",
+        str(trajectories),
+    )
+    assert trajectories.read_text(encoding="utf-8") == ""
+
+
+# ------------------------------------------------------------- review: pass^k, seed, fresh runs
+
+
+def test_a_record_whose_repeats_do_not_all_pass_writes_no_trajectory(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+
+    def reply_for(body: dict[str, Any]) -> httpx.Response:
+        if body["options"]["seed"] == ed.SAMPLE_SEED + 1:
+            return answer("Nothing to report.")
+        return answer("Your balance is Rs 4242.")
+
+    handler, _ = recording(reply_for)
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path, data, handler, "--mode", "facts", "--repeats", "2", "--save-trajectories", str(trajectories)
+    )
+    assert trajectories.read_text(encoding="utf-8") == ""
+
+
+def test_every_repeat_passing_writes_one_trajectory_per_repeat(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path,
+        data,
+        answering("Your balance is Rs 4242."),
+        "--mode",
+        "facts",
+        "--repeats",
+        "2",
+        "--save-trajectories",
+        str(trajectories),
+    )
+    assert len(trajectories.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_resume_refuses_rows_from_another_seed(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    with pytest.raises(ed.EvalDatasetError, match="another seed"):
+        run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume", "--seed", "7")
+
+
+def test_rows_without_a_seed_count_as_seed_42(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    results = tmp_path / "report.results.jsonl"
+    rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()]
+    results.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "seed"}) + "\n" for r in rows))
+    resumed = run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume")
+    assert len(resumed) == 1
+
+
+def test_resume_with_save_trajectories_refuses_kept_rows(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    with pytest.raises(ed.EvalDatasetError, match="fresh run; use --force"):
+        run_eval(
+            tmp_path,
+            data,
+            answering("No data."),
+            "--mode",
+            "facts",
+            "--resume",
+            "--save-trajectories",
+            str(tmp_path / "traj.jsonl"),
+        )
