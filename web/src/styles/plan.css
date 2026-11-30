@@ -120,6 +120,11 @@
   background: linear-gradient(to right, var(--accent), var(--glint));
 }
 
+/* Over budget: the fill takes the negative signal; "over budget" / "Over limit" text carries the meaning too. */
+.plan-progress.is-over .plan-progress-fill {
+  background: var(--negative);
+}
+
 /* Budget, tax, goal and bill rows: line 1 is the name and figures; the bar (where there is one) is full width;
    then a joined meta line and the actions. */
 .plan-budget-row .row-main {
@@ -152,10 +157,10 @@
   font-size: 0.9375rem;
   line-height: 1.25rem;
   font-weight: 600;
-  color: var(--negative);
+  color: var(--negative-text);
 }
 
-/* Neutral pill, the same shape as .tx-badge. Text on --well is 6.4:1 light, 9.4:1 dark. */
+/* Neutral pill, the same shape as .tx-badge. Text on --well is contrast-tested. */
 .plan-tag {
   /* Keeps the pill at its text width inside column rows (Bills, Goals). */
   align-self: flex-start;
@@ -225,7 +230,7 @@
 }
 
 .plan-danger {
-  color: var(--negative);
+  color: var(--negative-text);
 }
 
 .plan-fieldset {

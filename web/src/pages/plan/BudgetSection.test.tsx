@@ -64,6 +64,9 @@ describe("BudgetSection", () => {
     expect(screen.getByText("84% used · ₹8,000.00 left")).toBeTruthy();
     const bar = screen.getByRole("progressbar", { name: "Budget used" });
     expect(bar.getAttribute("aria-valuenow")).toBe("84");
+    expect(bar.classList.contains("is-over")).toBe(false);
+    expect(screen.getByRole("progressbar", { name: "Food used" }).classList.contains("is-over")).toBe(false);
+    expect(screen.getByRole("progressbar", { name: "Fun used" }).classList.contains("is-over")).toBe(true);
     expect(screen.getByText("₹9,000.00 of ₹10,000.00")).toBeTruthy();
     expect(screen.getByText("Near limit")).toBeTruthy();
     expect(screen.getByText("Over limit")).toBeTruthy();
@@ -75,6 +78,7 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
 
     expect(await screen.findByText("₹3,500.00 over budget")).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "Budget used" }).classList.contains("is-over")).toBe(true);
   });
 
   it("offers to set a budget when the month has none", async () => {

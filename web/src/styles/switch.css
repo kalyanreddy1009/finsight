@@ -22,7 +22,7 @@
   --switch-height: 1.625rem;
   --switch-border: 1.5px;
   --switch-inset: 0.1875rem;
-  /* 70% of the secondary text colour: about 3.7:1 on --surface and 3.3:1 on --well (light), 5.0:1 or more (dark). */
+  /* 70% of the secondary text colour: at least 3:1 against the card (checked in contrast.test.ts). */
   --switch-edge: color-mix(in srgb, var(--text-secondary) 70%, transparent);
   --switch-thumb: calc(var(--switch-height) - 2 * (var(--switch-border) + var(--switch-inset)));
   position: relative;
@@ -59,8 +59,8 @@
 }
 
 .switch:checked {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--accent-glass-edge);
+  background: var(--accent-glass), var(--well);
 }
 
 .switch:checked::after {

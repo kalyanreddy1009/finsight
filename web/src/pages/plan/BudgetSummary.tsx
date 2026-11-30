@@ -19,7 +19,11 @@ export function BudgetSummary({ budget, canEdit, onEdit, onRemove }: BudgetSumma
         <span className="num plan-amount-spent">{formatMinor(budget.spent_minor)}</span>
         <span className="plan-amount-of">spent of {formatMinor(budget.total_limit_minor)}</span>
       </p>
-      <ProgressBar label="Budget used" percent={usedPercent(budget.spent_minor, budget.total_limit_minor)} />
+      <ProgressBar
+        label="Budget used"
+        percent={usedPercent(budget.spent_minor, budget.total_limit_minor)}
+        over={overBy > 0}
+      />
       <p className="footnote">{budgetLineFor(budget.spent_minor, budget.total_limit_minor)}</p>
       {overBy > 0 ? <p className="plan-status">{formatMinor(overBy)} over budget</p> : null}
       {budget.categories.length > 0 ? (
@@ -54,7 +58,11 @@ function BudgetCategoryRow({ category }: { category: BudgetCategory }) {
           </span>
           {words !== null ? <span className="plan-status">{words}</span> : null}
         </div>
-        <ProgressBar label={`${category.category_name} used`} percent={usedPercent(category.spent_minor, category.limit_minor)} />
+        <ProgressBar
+          label={`${category.category_name} used`}
+          percent={usedPercent(category.spent_minor, category.limit_minor)}
+          over={category.spent_minor > category.limit_minor}
+        />
       </div>
     </li>
   );

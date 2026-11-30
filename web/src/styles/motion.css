@@ -83,7 +83,10 @@
 }
 
 [data-indicator="live"] > .sliding-indicator::before {
-  transition: clip-path var(--t-spring) var(--ease-spring);
+  transition:
+    clip-path var(--t-spring) var(--ease-spring),
+    background-position var(--t-spring) var(--ease-spring),
+    background-size var(--t-spring) var(--ease-spring);
 }
 
 /* One-time reveals of data marks: a clip-path wipe from the mark's origin, on mount only. `both` fill means the

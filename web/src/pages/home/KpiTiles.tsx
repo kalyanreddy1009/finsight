@@ -21,7 +21,7 @@ export function spendPercentOfIncome(expenseMinor: number, incomeMinor: number):
 export function spendingContext(expenseMinor: number, incomeMinor: number): string {
   const percent = spendPercentOfIncome(expenseMinor, incomeMinor);
   if (percent === null) {
-    return "No income recorded this month yet";
+    return expenseMinor > 0 ? "No income recorded this month to compare" : "No spending recorded this month yet";
   }
   return `${percent}% of this month's income`;
 }

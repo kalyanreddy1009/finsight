@@ -133,7 +133,7 @@
   text-align: center;
   touch-action: manipulation;
   transition:
-    transform var(--t-fast) var(--ease-out),
+    transform var(--t-press) var(--ease-out),
     opacity var(--t-fast) var(--ease-out),
     color var(--t-fast) var(--ease-out),
     background-color var(--t-fast) var(--ease-out);
@@ -172,9 +172,12 @@
   font-weight: 700;
 }
 
+/* Selected tab: the frosted accent tint, a brighter top edge and a light glyph. */
 .primary-nav-link[aria-current="page"] .primary-nav-icon {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  background: var(--accent-glass);
+  border-color: var(--accent-glass-edge);
+  box-shadow: inset 0 1px 0 var(--accent-glass-highlight);
+  color: var(--on-accent);
 }
 
 /* One line always: a wrapped label ("Transaction s") reads as a defect. A long label may
@@ -299,17 +302,19 @@
     border: 0;
   }
 
-  /* The active tab is a raised glass lozenge: brighter fill, full-strength label, sky icon. */
+  /* The active tab is a blue-tinted glass lozenge: translucent accent fill, bright top edge, light label. */
   .primary-nav-link[aria-current="page"] {
     background: var(--nav-active-bg);
-    color: var(--text);
+    color: var(--on-accent);
     font-weight: 600;
     box-shadow: var(--nav-active-shadow);
   }
 
   .primary-nav-link[aria-current="page"] .primary-nav-icon {
     background: none;
-    color: var(--accent);
+    border: 0;
+    box-shadow: none;
+    color: var(--on-accent);
   }
 
   /* One lozenge element slides under the current tab. It is the same raised glass the link used to carry,
@@ -317,7 +322,10 @@
   .primary-nav > .sliding-indicator {
     display: block;
     --ind-radius: 999px;
-    --ind-fill: var(--nav-active-bg);
+    /* Top-edge specular: a 1px line pinned to the active tab (positioned by the hook's insets, so it rides the clip). */
+    --ind-fill:
+      linear-gradient(to right, transparent, var(--accent-glass-highlight) 18%, var(--accent-glass-highlight) 82%, transparent) var(--ind-l, 0) var(--ind-t, 0) / calc(100% - var(--ind-l, 0px) - var(--ind-r, 0px)) 1px no-repeat,
+      var(--nav-active-bg);
     --ind-filter: var(--nav-active-filter);
   }
 
@@ -337,7 +345,7 @@
   }
 
   .primary-nav-link[aria-current="page"]:hover {
-    color: var(--text);
+    color: var(--on-accent);
   }
 
   .app-header .sign-out-button:hover {
