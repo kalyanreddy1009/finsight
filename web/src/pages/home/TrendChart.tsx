@@ -87,26 +87,23 @@ function monthBars(bars: readonly Bar[], index: number): Bar[] {
 // Grouped bars: income (left) and spending (right) per month. Month labels are HTML so they stay readable.
 // Each month is also one transparent button over its full column: hover, focus or tap marks it active. The
 // active state dims the other months' groups (a wrapper, so the bars' own reveal animation is left alone).
-// Hover or focus also shows a glass tooltip with the month's values.
+// The glass tooltip shows for the active month. One source of truth: hover wins, focus otherwise.
 export function TrendChart({ summary }: { summary: InsightsSummary }) {
   const { trend } = summary;
   const bars = buildBars(trend);
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
-  const [tip, setTip] = useState<number | null>(null);
   const active = hovered ?? focused;
   const [tabStop, setTabStop] = useState<number | null>(null);
   const targets = useRef<(HTMLButtonElement | null)[]>([]);
-  const tipAnchor = useRef<HTMLElement | null>(null);
-  const showTip = (month: number, element: HTMLElement) => {
-    tipAnchor.current = element;
-    setTip(month);
-  };
   const lastIndex = trend.length - 1;
   const current = Math.min(active ?? lastIndex, lastIndex);
   const rovingIndex = Math.min(tabStop ?? lastIndex, lastIndex);
-  const tipPoint = tip === null ? undefined : trend[tip];
+  const activePoint = active === null ? undefined : trend[active];
   const latest = trend[lastIndex];
+  const latestBars = monthBars(bars, lastIndex);
+  const latestTaller = latestBars.reduce<Bar | undefined>((top, bar) => (top === undefined || bar.y < top.y ? bar : top), undefined);
+  const latestSpend = latestBars.find((bar) => bar.series === "spending");
   const activate = (index: number) => {
     setFocused(index);
     setTabStop(index);
@@ -115,7 +112,6 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
     if (event.key === "Escape") {
       setHovered(null);
       setFocused(null);
-      setTip(null);
       return;
     }
     const next = nextIndex(event.key, index, trend.length);
@@ -188,19 +184,25 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
                 </g>
               ))}
             </svg>
-            {monthBars(bars, lastIndex).map((bar) => (
-              <span
-                key={bar.key}
-                className="trend-value"
+            {latestSpend === undefined || latestTaller === undefined ? null : (
+              <div
+                className="trend-values"
                 aria-hidden="true"
                 style={{
-                  left: `${((bar.x + bar.width / 2) / CHART_WIDTH) * 100}%`,
-                  top: `calc(${(bar.y / CHART_HEIGHT) * 100}% - ${VALUE_LABEL_GAP})`,
+                  right: `${100 - ((latestSpend.x + latestSpend.width) / CHART_WIDTH) * 100}%`,
+                  top: `calc(${(latestTaller.y / CHART_HEIGHT) * 100}% - ${VALUE_LABEL_GAP})`,
                 }}
               >
-                {formatMinor(bar.series === "income" ? (latest?.income_minor ?? 0) : (latest?.expense_minor ?? 0))}
-              </span>
-            ))}
+                <span className="trend-value">
+                  <span className="trend-value-dot is-spending" />
+                  {formatMinor(latest?.expense_minor ?? 0)}
+                </span>
+                <span className="trend-value">
+                  <span className="trend-value-dot is-income" />
+                  {formatMinor(latest?.income_minor ?? 0)}
+                </span>
+              </div>
+            )}
             <div
               className="trend-targets"
               role="group"
@@ -217,26 +219,16 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
                   className={`trend-target${active === month ? " is-active" : ""}`}
                   tabIndex={month === rovingIndex ? 0 : -1}
                   aria-label={monthSummary(point)}
-                  aria-describedby={tip === month ? TOOLTIP_ID : undefined}
-                  onFocus={(event) => {
-                    activate(month);
-                    showTip(month, event.currentTarget);
-                  }}
+                  aria-describedby={active === month ? TOOLTIP_ID : undefined}
+                  onFocus={() => activate(month)}
                   onClick={() => activate(month)}
-                  onBlur={() => {
-                    setFocused(null);
-                    setTip(null);
-                  }}
+                  onBlur={() => setFocused(null)}
                   onKeyDown={(event) => onKeyDown(event, month)}
                   onPointerEnter={(event) => {
-                    if (event.pointerType === "touch") return;
-                    setHovered(month);
-                    showTip(month, event.currentTarget);
+                    if (event.pointerType !== "touch") setHovered(month);
                   }}
                   onPointerLeave={(event) => {
-                    if (event.pointerType === "touch") return;
-                    setHovered(null);
-                    setTip(null);
+                    if (event.pointerType !== "touch") setHovered(null);
                   }}
                 />
               ))}
@@ -250,11 +242,11 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
           <p className="trend-readout footnote">
             {monthSummary(trend[current] as TrendPoint)}
           </p>
-          {tip !== null && tipPoint !== undefined ? (
-            <ChartTooltip id={TOOLTIP_ID} anchor={tipAnchor}>
-              <span className="chart-tooltip-title">{monthLabel(tipPoint)}</span>
-              <span className="chart-tooltip-row">Income {formatMinor(tipPoint.income_minor)}</span>
-              <span className="chart-tooltip-row">Spending {formatMinor(tipPoint.expense_minor)}</span>
+          {active !== null && activePoint !== undefined ? (
+            <ChartTooltip id={TOOLTIP_ID} anchors={targets} index={active}>
+              <span className="chart-tooltip-title">{monthLabel(activePoint)}</span>
+              <span className="chart-tooltip-row">Income {formatMinor(activePoint.income_minor)}</span>
+              <span className="chart-tooltip-row">Spending {formatMinor(activePoint.expense_minor)}</span>
             </ChartTooltip>
           ) : null}
           <table className="visually-hidden">

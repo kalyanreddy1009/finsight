@@ -20,7 +20,7 @@ describe("ChartTooltip", () => {
 
   it("renders a role tooltip into document.body, outside its parent", () => {
     const { container } = render(
-      <ChartTooltip id="tip-1" anchor={{ current: makeAnchor() }}>
+      <ChartTooltip id="tip-1" anchors={{ current: [makeAnchor()] }} index={0}>
         November 2026
       </ChartTooltip>,
     );
@@ -35,7 +35,7 @@ describe("ChartTooltip", () => {
 
   it("positions itself with fixed coordinates", () => {
     render(
-      <ChartTooltip id="tip-2" anchor={{ current: makeAnchor() }}>
+      <ChartTooltip id="tip-2" anchors={{ current: [makeAnchor()] }} index={0}>
         text
       </ChartTooltip>,
     );
