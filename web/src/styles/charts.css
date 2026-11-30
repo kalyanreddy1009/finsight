@@ -69,7 +69,7 @@
   height: 100%;
   border-radius: inherit;
   transform-origin: left;
-  background: linear-gradient(90deg, rgba(92, 200, 255, 0.55), rgba(92, 200, 255, 0.35));
+  background: linear-gradient(90deg, rgba(92, 200, 255, 0.62), rgba(92, 200, 255, 0.5));
   animation: cat-grow var(--dur-3) var(--ease-out) backwards;
   animation-delay: calc(var(--i) * 40ms);
 }
