@@ -1,5 +1,10 @@
-/* App shell: bottom tab bar below 48rem, floating glass pill header at 48rem and wider.
+/* App shell: bottom tab bar below 48rem, glass left rail from 48rem (icons only to 64rem, icon and label from 64rem).
    The glass recipe itself lives in base.css; this file only places and resizes it. */
+
+:root {
+  /* Navigation glass: 10px blur (the nav may blur less than content panels). Off under reduced transparency and contrast. */
+  --nav-glass-filter: blur(10px) saturate(160%);
+}
 
 .skip-link {
   position: absolute;
@@ -42,7 +47,7 @@
 }
 
 /* Slim static header on small screens: brand only, no glass. The nav inside it is fixed to the bottom.
-   Sign Out sits at the right end of the brand row. */
+   Sign Out sits at the right end of the brand row. From 48rem the header is the left rail (below). */
 .app-header {
   display: flex;
   align-items: center;
@@ -93,7 +98,7 @@
   color: var(--accent);
 }
 
-/* Tab bar (below 48rem): fixed to the bottom, glass recipe from base.css. */
+/* Tab bar (below 48rem): fixed to the bottom, restyled to the strong glass fill, a 10px blur and a top rim. */
 .primary-nav {
   position: fixed;
   left: 0;
@@ -101,7 +106,13 @@
   bottom: 0;
   z-index: 5;
   padding: var(--space-1) var(--space-2) calc(var(--space-1) + env(safe-area-inset-bottom));
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border: 0;
+  border-top: 1px solid var(--rim);
+  border-radius: 0;
+  background: var(--glass-fill-strong);
+  box-shadow: none;
+  -webkit-backdrop-filter: var(--nav-glass-filter);
+  backdrop-filter: var(--nav-glass-filter);
 }
 
 .primary-nav-list {
@@ -158,11 +169,6 @@
     color var(--t-fast) var(--ease-out);
 }
 
-/* The sliding indicator (motion.css) only shows from 48rem; the tab bar uses the icon highlight above. */
-.primary-nav > .sliding-indicator {
-  display: none;
-}
-
 .primary-nav-list {
   position: relative;
 }
@@ -190,8 +196,7 @@
 
 /* Reserve the bold width: a hidden, zero-height copy of the label (data-label) at the current-tab weight sits
    in a second grid row, so the column is as wide as the bold text. A link never changes size between current
-   and not current, and the sliding indicator measured around it stays centred. The empty alt text keeps
-   screen readers from reading the copy. */
+   and not current. The empty alt text keeps screen readers from reading the copy. */
 .primary-nav-label::after {
   content: attr(data-label);
   content: attr(data-label) / "";
@@ -201,6 +206,11 @@
   visibility: hidden;
   pointer-events: none;
   user-select: none;
+}
+
+/* The rail tooltip only shows in the icons-only rail (48rem to 64rem, see below). */
+.primary-nav-tooltip {
+  display: none;
 }
 
 @media (min-width: 48rem) {
@@ -237,120 +247,190 @@
   }
 }
 
+/* Left rail (48rem and wider): the header is a fixed, full-height glass column. The nav sits in it, Sign Out at its foot.
+   Only one wordmark: the rail shows the mark alone below 64rem, and the mark and wordmark from 64rem. */
 @media (min-width: 48rem) {
-  .app-header {
-    position: fixed;
-    top: calc(var(--space-3) + env(safe-area-inset-top));
-    inset-inline: 0;
-    margin-inline: auto;
-    z-index: 5;
-    width: min(calc(100% - 2 * var(--gutter)), var(--content-wide));
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-    border-radius: 999px;
+  .app-shell {
+    --rail-width: 4.5rem;
   }
 
-  /* Desktop: the nav and Sign Out sit together at the right of the pill. */
-  .app-header .primary-nav {
-    margin-inline-start: auto;
+  .app-header {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 5;
+    width: var(--rail-width);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-4);
+    padding: calc(var(--space-5) + env(safe-area-inset-top)) var(--space-2) calc(var(--space-5) + env(safe-area-inset-bottom));
+    border: 0;
+    border-inline-end: 1px solid var(--rim);
+    border-radius: 0;
+    background: var(--glass-fill-strong);
+    box-shadow: none;
+    -webkit-backdrop-filter: var(--nav-glass-filter);
+    backdrop-filter: var(--nav-glass-filter);
+  }
+
+  .app-header .brand {
+    justify-content: center;
+    min-height: 2.75rem;
+    padding-inline: var(--space-3);
   }
 
   .app-header .sign-out-button {
+    margin-block-start: auto;
     margin-inline-start: 0;
+    width: 100%;
+    padding: var(--space-2) var(--space-1);
+    white-space: normal;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
   }
 
   .page {
+    max-width: 72rem;
     padding-top: var(--space-5);
+  }
+
+  .app-main {
+    padding: env(safe-area-inset-top) var(--gutter) var(--gutter) calc(var(--rail-width) + var(--gutter));
   }
 
   .primary-nav {
     position: relative;
-    padding: var(--space-1);
-    background: var(--well);
-    border-radius: 999px;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    z-index: auto;
+    padding: 0;
+    border: 0;
+    background: none;
     box-shadow: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
   .primary-nav-list {
-    justify-content: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
     gap: var(--space-1);
   }
 
   .primary-nav-list > li {
     flex: none;
+    position: relative;
   }
 
   .primary-nav-link {
+    position: relative;
     flex-direction: row;
-    gap: var(--space-2);
+    justify-content: center;
+    gap: 0;
+    width: 100%;
     min-height: 2.75rem;
-    padding: var(--space-2) var(--space-3);
-    border-radius: 999px;
+    padding: var(--space-2) 0;
+    border-radius: var(--r-inset);
     font-size: 0.9375rem;
     line-height: 1.25rem;
   }
 
   .primary-nav-icon {
+    flex: none;
     width: 1.25rem;
     height: 1.25rem;
     padding: 0;
     border: 0;
   }
 
-  /* The active tab is a blue-tinted glass lozenge: translucent accent fill, bright top edge, light label. */
+  /* Icons only between 48rem and 64rem: the label stays in the DOM, visually hidden. */
+  .primary-nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  /* Active item: a neon-tinted inset (no blur) and a 2px neon bar on the leading edge that grows in with transform. */
   .primary-nav-link[aria-current="page"] {
-    background: var(--nav-active-bg);
-    color: var(--on-accent);
+    background: rgba(92, 200, 255, 0.1);
+    color: var(--neon);
     font-weight: 600;
-    box-shadow: var(--nav-active-shadow);
+    box-shadow: none;
   }
 
   .primary-nav-link[aria-current="page"] .primary-nav-icon {
     background: none;
     border: 0;
     box-shadow: none;
-    color: var(--on-accent);
+    color: var(--neon);
   }
 
-  /* One lozenge element slides under the current tab. It is the same raised glass the link used to carry,
-     so the link drops its own fill once the indicator has measured itself (data-indicator). */
-  .primary-nav > .sliding-indicator {
-    display: block;
-    --ind-radius: 999px;
-    /* Top-edge specular: a 1px line pinned to the active tab (positioned by the hook's insets, so it rides the clip). */
-    --ind-fill:
-      linear-gradient(to right, transparent, var(--accent-glass-highlight) 18%, var(--accent-glass-highlight) 82%, transparent) var(--ind-l, 0) var(--ind-t, 0) / calc(100% - var(--ind-l, 0px) - var(--ind-r, 0px)) 1px no-repeat,
-      var(--nav-active-bg);
-    --ind-filter: var(--nav-active-filter);
+  .primary-nav-tooltip {
+    display: none;
   }
 
-  .primary-nav[data-indicator] .primary-nav-link[aria-current="page"] {
-    background: none;
-    box-shadow: none;
-  }
-
-  .app-main {
-    padding: calc(var(--nav-height) + var(--space-6) + env(safe-area-inset-top)) var(--gutter) var(--gutter);
-  }
-}
-
-@media (min-width: 48rem) and (hover: hover) {
-  .primary-nav-link:not([aria-current="page"]):hover {
-    background: var(--accent-soft);
-  }
-
-  .primary-nav-link[aria-current="page"]:hover {
-    color: var(--on-accent);
+  .primary-nav-link[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    inset-block: var(--space-2);
+    inset-inline-start: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--neon);
+    animation: nav-rail-bar-in var(--dur-2) var(--ease-out) both;
   }
 
   .app-header .sign-out-button:hover {
     color: var(--text);
     background: var(--well);
+  }
+
+  /* Tooltip: a glass label beside the icon, shown on hover and keyboard focus. It sits outside the blurred rail's
+     content, so it takes a solid-ish fill with no backdrop-filter of its own. */
+  .primary-nav-tooltip {
+    align-items: center;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(100% + var(--space-2));
+    z-index: 6;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--rim);
+    border-radius: var(--radius-xs);
+    background: var(--glass-fill-strong);
+    box-shadow: var(--shadow-float);
+    color: var(--text);
+    font-size: var(--type-label);
+    line-height: 1rem;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--space-1)));
+    transition:
+      opacity var(--dur-1) var(--ease-out),
+      transform var(--dur-1) var(--ease-out);
+  }
+
+  .primary-nav-link:focus-visible + .primary-nav-tooltip,
+  .primary-nav-link:hover + .primary-nav-tooltip {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 48rem) and (hover: hover) {
+  .primary-nav-link:not([aria-current="page"]):hover {
+    background: var(--inset-fill);
+    color: var(--text);
+  }
+
+  .primary-nav-link[aria-current="page"]:hover {
+    color: var(--neon);
   }
 }
 
@@ -365,8 +445,8 @@
   }
 }
 
-/* Room for five labelled links and Sign Out on one row: wordmark hidden visually, tighter link padding. */
-@media (min-width: 48rem) and (max-width: 59.999rem) {
+/* Icons-only rail: the wordmark is hidden visually, the mark stays. Tooltips show the labels. */
+@media (min-width: 48rem) and (max-width: 63.999rem) {
   .app-header .brand-word {
     position: absolute;
     width: 1px;
@@ -376,19 +456,44 @@
     white-space: nowrap;
   }
 
-  .primary-nav-link {
-    padding-inline: var(--space-2);
+  .primary-nav-tooltip {
+    display: flex;
   }
 }
 
-@media (min-width: 60rem) {
+/* Full rail: icon and label rows, the wordmark beside the mark. */
+@media (min-width: 64rem) {
+  .app-shell {
+    --rail-width: var(--sidebar-width);
+  }
+
+  .app-header .brand {
+    justify-content: flex-start;
+  }
+
+  .app-header .sign-out-button {
+    justify-content: flex-start;
+    white-space: nowrap;
+    text-align: start;
+    padding-inline: var(--space-3);
+  }
+
   .primary-nav-link {
-    gap: var(--space-2);
-    padding-inline: var(--space-4);
+    justify-content: flex-start;
+    gap: var(--space-3);
+    padding-inline: var(--space-3);
+  }
+
+  .primary-nav-label {
+    position: relative;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
   }
 }
 
-/* The current link carries a 2px outline. Forced colours strip the indicator's fill, so there the outline is
+/* The current link carries a 2px outline. Forced colours strip the active tint, so there the outline is
    the only mark of the current tab. */
 @media (prefers-contrast: more), (forced-colors: active) {
   .primary-nav-link[aria-current="page"] {
@@ -397,11 +502,56 @@
   }
 }
 
-/* Reduced motion: no press scale; the press shows as a fade instead. Sits last so it wins. */
+/* Solid rail and tab bar with no blur, and visible edges, under reduced transparency and increased contrast. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --nav-glass-filter: none;
+  }
+
+  .app-header,
+  .primary-nav {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .app-header {
+    background: var(--ink-raised);
+  }
+
+  .app-header {
+    border-inline-end: 1px solid var(--border-control);
+  }
+
+  .primary-nav {
+    border-top: 1px solid var(--border-control);
+  }
+}
+
+/* Reduced motion: no transforms. The active bar is already in place, and the tooltip only fades.
+   The press shows as a fade instead of a scale. Sits last so it wins. */
 @media (prefers-reduced-motion: reduce) {
   .primary-nav-link:active,
   .primary-nav-link[aria-current="page"]:active {
     transform: none;
     opacity: 0.7;
+  }
+
+  .primary-nav-tooltip {
+    transform: none;
+  }
+
+  .primary-nav-link[aria-current="page"]::before {
+    animation: none;
+    transform: none;
+  }
+}
+
+@keyframes nav-rail-bar-in {
+  from {
+    transform: scaleY(0);
+  }
+
+  to {
+    transform: scaleY(1);
   }
 }
