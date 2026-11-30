@@ -40,7 +40,10 @@ export function UpcomingBills({ bills }: { bills: UpcomingBill[] }) {
             const dueSoon = days >= 0 && days <= DUE_SOON_DAYS;
             return (
               <li key={bill.id} className={dueSoon ? "bill-row is-due-soon" : "bill-row"}>
-                <span className="inset bill-date num">{formatDueDate(bill.next_expected_date)}</span>
+                <span className="inset bill-date num">
+                  <span className="visually-hidden">Due </span>
+                  {formatDueDate(bill.next_expected_date)}
+                </span>
                 <div className="bill-main">
                   <p className="headline">{bill.merchant_name}</p>
                   {dueSoon ? <p className="footnote bill-soon">Due soon</p> : null}

@@ -34,6 +34,8 @@
    the tint tokens are transparent and the fill is the solid surface, so the hero is an ordinary solid card. */
 .hero {
   position: relative;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   gap: var(--space-2);
   border-color: rgba(92, 200, 255, 0.28);
@@ -250,6 +252,28 @@
 
   .safe-to-spend .legend-row:nth-child(n + 4) {
     border-top: 1px solid var(--hairline);
+  }
+
+  /* Every item reserves the swatch column, so the liquid cash row (no swatch) shares the label edge with the rest.
+     Label sits on the first line, figure beneath it, both starting in the second column. */
+  .safe-to-spend .legend-row {
+    grid-template-columns: 0.5rem minmax(0, 1fr);
+    column-gap: var(--space-2);
+  }
+
+  .safe-to-spend .legend-row > .legend-swatch {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .safe-to-spend .legend-row > .legend-label {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .safe-to-spend .legend-row > .legend-amount {
+    grid-column: 2;
+    grid-row: 2;
   }
 }
 
@@ -670,6 +694,12 @@
   .home-content > .bills-card {
     grid-column: 1 / 6;
     grid-row: 4;
+    align-self: start;
+  }
+
+  /* The hero is stretched to the Position panel's height; the breakdown sits at its bottom edge. */
+  .safe-to-spend .breakdown {
+    margin-top: auto;
   }
 
   .home-content > .highlights-plane {
