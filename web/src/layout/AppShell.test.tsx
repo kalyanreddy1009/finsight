@@ -47,6 +47,20 @@ describe("AppShell", () => {
     ]);
   });
 
+  it("renders the rail with all five destinations, the active one marked, and Sign Out in the same rail", () => {
+    const { container } = renderShell("/accounts");
+
+    const rail = screen.getByRole("banner");
+    const nav = within(rail).getByRole("navigation", { name: "Primary" });
+    const links = within(nav).getAllByRole("link");
+    const current = links.filter((link) => link.getAttribute("aria-current") === "page");
+
+    expect(links.map((link) => link.textContent)).toEqual(["Home", "Transactions", "Accounts", "Plan", "Assistant"]);
+    expect(current.map((link) => link.textContent)).toEqual(["Accounts"]);
+    expect(within(rail).getByRole("button", { name: "Sign Out" })).toBeTruthy();
+    expect(container.querySelectorAll(".brand-word")).toHaveLength(1);
+  });
+
   it("marks only the active route with aria-current=page", () => {
     renderShell("/transactions");
 
