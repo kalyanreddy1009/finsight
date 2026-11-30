@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { formatMinor } from "../../lib/money";
 
 const BP_PER_PERCENT = 100;
@@ -37,23 +38,48 @@ export function savingsTone(expenseMinor: number, incomeMinor: number): "is-posi
   return incomeMinor - expenseMinor < 0 ? "is-negative" : "is-positive";
 }
 
-// Three equal tiles: label, amount, and one line of context computed from the dashboard summary only.
+// Bar fill as a share of the larger of the two month amounts; empty when there is nothing to compare.
+function barScale(valueMinor: number, largerMinor: number): number {
+  return largerMinor <= 0 ? 0 : Math.min(1, Math.max(0, valueMinor) / largerMinor);
+}
+
+// One glass panel: net worth, a hairline, then this month's spending and income with a dual bar. Each figure
+// carries one line of context computed from the dashboard summary only.
 export function KpiTiles({ netWorthMinor, monthExpenseMinor, monthIncomeMinor }: KpiTilesProps) {
+  const spentMinor = Math.max(0, monthExpenseMinor);
+  const largerMinor = Math.max(spentMinor, monthIncomeMinor);
   return (
-    <dl className="kpi-grid">
-      <KpiTile label="Net Worth" value={formatMinor(netWorthMinor)} />
-      <KpiTile
-        label="This Month's Spending"
-        value={formatMinor(monthExpenseMinor)}
-        context={spendingContext(monthExpenseMinor, monthIncomeMinor)}
-      />
-      <KpiTile
-        label="This Month's Income"
-        value={formatMinor(monthIncomeMinor)}
-        context={savingsContext(monthExpenseMinor, monthIncomeMinor)}
-        tone={savingsTone(monthExpenseMinor, monthIncomeMinor)}
-      />
-    </dl>
+    <section className="card position-card" aria-labelledby="position-heading" style={{ "--i": 1 } as CSSProperties}>
+      <h2 id="position-heading" className="eyebrow">
+        Position
+      </h2>
+      <dl className="kpi-grid position-net-worth">
+        <KpiTile label="Net Worth" value={formatMinor(netWorthMinor)} />
+      </dl>
+      <div className="position-month">
+        <dl className="kpi-grid">
+          <KpiTile
+            label="This Month's Spending"
+            value={formatMinor(monthExpenseMinor)}
+            context={spendingContext(monthExpenseMinor, monthIncomeMinor)}
+          />
+          <KpiTile
+            label="This Month's Income"
+            value={formatMinor(monthIncomeMinor)}
+            context={savingsContext(monthExpenseMinor, monthIncomeMinor)}
+            tone={savingsTone(monthExpenseMinor, monthIncomeMinor)}
+          />
+        </dl>
+        <div className="dual-bar" aria-hidden="true">
+          <span className="dual-track">
+            <span className="dual-fill dual-spending" style={{ transform: `scaleX(${barScale(spentMinor, largerMinor)})` }} />
+          </span>
+          <span className="dual-track">
+            <span className="dual-fill dual-income" style={{ transform: `scaleX(${barScale(monthIncomeMinor, largerMinor)})` }} />
+          </span>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -67,7 +93,7 @@ interface KpiTileProps {
 function KpiTile({ label, value, context, tone }: KpiTileProps) {
   const contextClassName = tone === undefined ? "footnote kpi-context" : `footnote kpi-context ${tone}`;
   return (
-    <div className="card kpi-tile">
+    <div className="kpi-tile">
       <dt className="eyebrow">{label}</dt>
       <dd className="kpi-value num">{value}</dd>
       {context === undefined ? null : <dd className={contextClassName}>{context}</dd>}

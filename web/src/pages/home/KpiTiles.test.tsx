@@ -30,11 +30,37 @@ describe("KPI tile helpers", () => {
   });
 });
 
+describe("KpiTiles position panel", () => {
+  it("is one panel with net worth above a hairline and the month group below it", () => {
+    const { container } = render(<KpiTiles netWorthMinor={100} monthExpenseMinor={250050} monthIncomeMinor={900000} />);
+
+    expect(container.querySelectorAll("section.card.position-card")).toHaveLength(1);
+    expect(container.querySelector(".position-net-worth .kpi-tile")?.textContent).toContain("Net Worth");
+    expect(container.querySelector(".position-month")).not.toBeNull();
+  });
+
+  it("scales each dual-bar fill against the larger month amount", () => {
+    const { container } = render(<KpiTiles netWorthMinor={100} monthExpenseMinor={250050} monthIncomeMinor={900000} />);
+
+    const spending = container.querySelector(".dual-fill.dual-spending") as HTMLElement;
+    const income = container.querySelector(".dual-fill.dual-income") as HTMLElement;
+    expect(parseFloat(spending.style.transform.slice("scaleX(".length))).toBeCloseTo(250050 / 900000, 5);
+    expect(income.style.transform).toBe("scaleX(1)");
+  });
+
+  it("leaves both fills empty when neither month amount is recorded", () => {
+    const { container } = render(<KpiTiles netWorthMinor={100} monthExpenseMinor={0} monthIncomeMinor={0} />);
+
+    expect((container.querySelector(".dual-fill.dual-spending") as HTMLElement).style.transform).toBe("scaleX(0)");
+    expect((container.querySelector(".dual-fill.dual-income") as HTMLElement).style.transform).toBe("scaleX(0)");
+  });
+});
+
 describe("KpiTiles", () => {
   it("renders three labelled tiles with amounts and the context lines", () => {
     const { container } = render(<KpiTiles netWorthMinor={12345650} monthExpenseMinor={250050} monthIncomeMinor={900000} />);
 
-    expect(container.querySelectorAll("dl.kpi-grid > .kpi-tile")).toHaveLength(3);
+    expect(container.querySelectorAll(".position-card .kpi-tile")).toHaveLength(3);
     expect(screen.getByText("Net Worth")).toBeTruthy();
     expect(screen.getByText("₹1,23,456.50")).toBeTruthy();
     expect(screen.getByText("This Month's Spending")).toBeTruthy();

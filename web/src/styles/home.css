@@ -1,31 +1,57 @@
-/* Home: Safe-to-Spend signature block, breakdown bar and legend, KPI tiles, insights, bills and review row.
-   Cards are the shared glass recipe (base.css). Below 64rem they stack; from 64rem they sit in two columns. */
+/* Home (UI v2 bento): page header, then a 12-column grid of tiles from 64rem, two columns from 48rem and one
+   column below. Tiles are direct children of .home-content (data-enter); their order is set per breakpoint below. */
 
 .home {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
+  gap: var(--s-6);
   min-width: 0;
 }
 
-/* The ready content sits in a wrapper that only carries data-enter; its cards stay grid items of .home. */
-.home-content {
-  display: contents;
+.home-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
-/* Hierarchy: the hero (Safe to Spend) is the one signature, a card tinted blue and lit from its top-trailing
-   corner, with the largest figure on the page. KPI tiles are secondary, chart cards tertiary: plain frosted
-   cards. Under reduced transparency, increased contrast or no backdrop-filter the tint tokens are transparent
-   and the fill is the solid surface, so the hero is an ordinary solid card. */
+.home-date {
+  margin: 0;
+}
+
+.home-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.home-content > * {
+  min-width: 0;
+}
+
+/* Hierarchy: the hero (Safe to Spend) is the one panel with a lit top edge: a neon hairline across the top and a
+   blue-tinted rim. Position and the other tiles are plain glass. Under reduced transparency or increased contrast
+   the tint tokens are transparent and the fill is the solid surface, so the hero is an ordinary solid card. */
 .hero {
   position: relative;
   overflow: hidden;
   gap: var(--space-2);
-  border-color: var(--accent-border);
+  border-color: rgba(92, 200, 255, 0.28);
   background:
     radial-gradient(46rem 22rem at 88% -6rem, var(--hero-aura), transparent 70%),
     linear-gradient(var(--hero-tint), var(--hero-tint)),
     var(--glass);
+}
+
+.safe-to-spend::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--neon-strong), transparent);
+  pointer-events: none;
 }
 
 @media (prefers-contrast: more) {
@@ -37,17 +63,17 @@
 .safe-to-spend .amount {
   margin-top: var(--space-2);
   font-family: var(--font-display);
-  font-size: clamp(3rem, 9vw, 5rem);
-  line-height: 1.05;
-  font-weight: 650;
-  letter-spacing: var(--track-display);
+  font-size: var(--type-display);
+  line-height: var(--type-display-leading);
+  font-weight: var(--type-display-weight);
+  letter-spacing: var(--type-display-tracking);
   overflow-wrap: anywhere;
 }
 
-/* The figure fades from the text colour into a hint of sky at its base. Solid when contrast is raised. */
+/* The figure runs from the text colour into the neon highlight. Solid when contrast is raised. */
 @supports (background-clip: text) or (-webkit-background-clip: text) {
   .safe-to-spend .amount {
-    background: linear-gradient(to bottom, var(--text) 45%, color-mix(in srgb, var(--text) 72%, var(--accent)));
+    background: linear-gradient(to bottom, var(--text) 45%, var(--neon-strong));
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -168,12 +194,12 @@
   border-radius: 50%;
 }
 
-/* From 48rem the legend becomes a row of five stat columns divided by hairlines:
+/* From 48rem the legend becomes a 2x3 grid of stat cells (five used) divided by hairlines:
    a small secondary label over a figure. Below 48rem it stays a list. */
 @media (min-width: 48rem) {
   .breakdown-legend {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     margin-top: var(--space-2);
   }
 
@@ -211,6 +237,20 @@
     text-align: start;
     letter-spacing: -0.015em;
   }
+
+  /* Cells in the first column (1 and 4) have no leading hairline or inset; the second row has a top hairline. */
+  .safe-to-spend .legend-row:nth-child(3n + 1) {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  .safe-to-spend .legend-row + .legend-row {
+    border-inline-start-color: var(--hairline);
+  }
+
+  .safe-to-spend .legend-row:nth-child(n + 4) {
+    border-top: 1px solid var(--hairline);
+  }
 }
 
 .legend-label {
@@ -227,19 +267,68 @@
   white-space: nowrap;
 }
 
-/* KPI tiles: three equal glass cards in a row from 48rem, stacked below. Each tile is a dt label,
-   the amount in the mono face and one context line. The dl and dd margins are reset. */
+/* Position panel: one glass panel. Net worth sits above a hairline; this month's figures and the dual bar sit
+   below it. Each figure is a dt label, the amount and one context line. The dl and dd margins are reset. */
 .kpi-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--section-gap);
+  gap: var(--space-3);
   min-width: 0;
   margin: 0;
 }
 
 .kpi-tile {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  gap: var(--space-1);
+}
+
+.position-month {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+/* Dual bar: spending (blue) and income (green) on two 6px tracks, each scaled against the larger of the two.
+   The fills grow from the left once; under reduced motion the base rules show them at full value. */
+.dual-bar {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+}
+
+.dual-track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--inset-fill);
+}
+
+.dual-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  animation: dual-grow var(--dur-3) var(--ease-out) both;
+}
+
+.dual-spending {
+  background: var(--neon);
+}
+
+.dual-income {
+  background: var(--positive);
+}
+
+@keyframes dual-grow {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 .kpi-value {
@@ -450,29 +539,158 @@
   box-shadow: 0 0 0 var(--space-1) color-mix(in srgb, var(--warning) 25%, transparent);
 }
 
-/* Order: hero, KPI tiles, then pairs (Spending by Category | Six-Month Trend) and
-   (Highlights | Upcoming Bills), then the review row. Two columns from 64rem: the hero, KPI row,
-   review row, notices and the loading stack span the full row; every other card takes one column
-   and shares its row's top and bottom edges. Below 64rem everything stacks in one column. */
-@media (min-width: 64rem) {
-  .home {
+/* Bills timeline: a date chip (inset pill, tabular) | name | amount. Due within 3 days: the chip and amount turn
+   --warning and the row says "Due soon", so the state is never colour alone. */
+.bill-timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.bill-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 2.75rem;
+  padding: var(--space-2) 0;
+}
+
+.bill-row + .bill-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.bill-row .bill-date {
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.bill-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bill-amount {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.bill-row.is-due-soon .bill-date,
+.bill-row.is-due-soon .bill-amount,
+.bill-row.is-due-soon .bill-soon {
+  color: var(--warning);
+}
+
+/* Highlights are not a panel: the heading and list sit on the ambient plane, separated by hairlines only. */
+.highlights-plane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) 0;
+}
+
+/* Order below 64rem (one column, or two from 48rem): hero, position, bills, trend, categories, highlights, review.
+   DOM order follows the 64rem reading order, so `order` only moves tiles for the narrow layouts. */
+.safe-to-spend {
+  order: 1;
+}
+
+.position-card {
+  order: 2;
+}
+
+.bills-card {
+  order: 3;
+}
+
+.trend-card {
+  order: 4;
+}
+
+.category-card {
+  order: 5;
+}
+
+.highlights-plane {
+  order: 6;
+}
+
+.review-row {
+  order: 7;
+}
+
+/* Two columns from 48rem: hero, trend, notices, the loading stack and review span both columns; position and
+   bills share a row, as do categories and highlights. */
+@media (min-width: 48rem) {
+  .home-content {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
 
-  :is(.home, .home-content) > :is(.large-title, .hero, .kpi-grid, .notice, .review-row, .skeleton-stack) {
+  .home-content > :is(.safe-to-spend, .trend-card, .notice, .review-row, .skeleton-stack) {
     grid-column: 1 / -1;
   }
 }
 
-@media (min-width: 48rem) {
-  .kpi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
+/* 12-column bento from 64rem, in the reading order: hero and position; trend and categories; bills and
+   highlights; review. Rows are explicit so the order above does not apply here. */
 @media (min-width: 64rem) {
+  .home-content {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .home-content > * {
+    order: 0;
+  }
+
+  .home-content > .safe-to-spend {
+    grid-column: 1 / 9;
+    grid-row: 1 / 3;
+  }
+
+  .home-content > .position-card {
+    grid-column: 9 / 13;
+    grid-row: 1 / 3;
+  }
+
+  .home-content > .trend-card {
+    grid-column: 1 / 8;
+    grid-row: 3;
+  }
+
+  .home-content > .category-card {
+    grid-column: 8 / 13;
+    grid-row: 3;
+  }
+
+  .home-content > .bills-card {
+    grid-column: 1 / 6;
+    grid-row: 4;
+  }
+
+  .home-content > .highlights-plane {
+    grid-column: 6 / 13;
+    grid-row: 4;
+  }
+
+  .home-content > .review-row {
+    grid-column: 1 / -1;
+    grid-row: 5;
+  }
+
   .kpi-value {
     font-size: 2rem;
     line-height: 2.5rem;

@@ -1,14 +1,22 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type { SafeToSpend as SafeToSpendData } from "../../api/types";
 import { WarningIcon } from "../../components/icons";
+import { useCountUp } from "../../hooks/useCountUp";
 import { formatMinor } from "../../lib/money";
 import { BreakdownBar } from "./BreakdownBar";
 import type { BreakdownKey } from "./breakdown";
 
+const COUNT_UP_MS = 600;
+
 export function SafeToSpend({ safe }: { safe: SafeToSpendData }) {
   const [activeKey, setActiveKey] = useState<BreakdownKey | null>(null);
+  const countedMinor = useCountUp(safe.safe_to_spend_minor, { duration: COUNT_UP_MS });
   return (
-    <section className="card safe-to-spend hero" aria-labelledby="safe-to-spend-heading">
+    <section
+      className="card hero safe-to-spend"
+      aria-labelledby="safe-to-spend-heading"
+      style={{ "--i": 0 } as CSSProperties}
+    >
       <h2 id="safe-to-spend-heading" className="eyebrow">
         Safe to Spend
       </h2>
@@ -25,7 +33,10 @@ export function SafeToSpend({ safe }: { safe: SafeToSpendData }) {
         </div>
       ) : (
         <>
-          <p className="large-title amount num">{formatMinor(safe.safe_to_spend_minor)}</p>
+          {/* The digits count up. As an image, the figure is announced by its label (the final amount) only. */}
+          <p className="large-title amount num" role="img" aria-label={formatMinor(safe.safe_to_spend_minor)}>
+            {formatMinor(countedMinor)}
+          </p>
           <p className="footnote">Safe to spend today: {formatMinor(safe.daily_safe_burn_minor)}</p>
         </>
       )}
