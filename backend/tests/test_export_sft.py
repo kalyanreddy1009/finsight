@@ -244,3 +244,50 @@ def test_main_refuses_a_missing_trajectory_file(tmp_path: Path) -> None:
     out = tmp_path / "train_sft.jsonl"
     assert ex.main(["--trajectories", str(tmp_path / "none.jsonl"), "--out", str(out)]) == 1
     assert not out.exists()
+
+
+# ------------------------------------------------------------- review: splits, think tags, messages
+
+
+def test_sealed_trajectories_are_never_exported_even_with_the_eval_split_flag(tmp_path: Path) -> None:
+    sealed = {**trajectory(record_id="s1"), "variant": "sealed"}
+    source = write_lines(tmp_path / "a.jsonl", [sealed])
+    for allow in (False, True):
+        report = ex.export([source], seed=1, think_copies=False, allow_eval_splits=allow)
+        assert report.examples == []
+        assert report.skipped == Counter({"sealed split": 1})
+
+
+@pytest.mark.parametrize("record_id", ["val-1", "test-9"])
+def test_validation_and_test_ids_are_skipped_unless_allowed(tmp_path: Path, record_id: str) -> None:
+    source = write_lines(tmp_path / "a.jsonl", [trajectory(record_id=record_id, think="off")])
+    default = ex.export([source], seed=1, think_copies=False)
+    assert default.examples == []
+    assert default.skipped == Counter({"eval split id": 1})
+    allowed = ex.export([source], seed=1, think_copies=False, allow_eval_splits=True)
+    assert len(allowed.examples) == 1
+
+
+def test_a_think_tag_in_content_drops_the_no_think_copy_and_is_counted(tmp_path: Path) -> None:
+    tagged = [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "<think>x</think> a"},
+    ]
+    source = write_lines(tmp_path / "a.jsonl", [trajectory(tagged, think="on")])
+    report = ex.export([source], seed=1, think_copies=True)
+    assert report.think_counts == Counter({"on": 1})
+    assert report.skipped == Counter({"think_tag_in_content": 1})
+
+
+def test_main_passes_the_eval_split_flag_through(tmp_path: Path) -> None:
+    source = write_lines(tmp_path / "a.jsonl", [trajectory(record_id="val-1", think="off")])
+    out = tmp_path / "train_sft.jsonl"
+    assert ex.main(["--trajectories", str(source), "--out", str(out)]) == 1
+    assert ex.main(["--trajectories", str(source), "--out", str(out), "--allow-eval-splits"]) == 0
+
+
+def test_a_write_error_names_the_output_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = write_lines(tmp_path / "a.jsonl", [trajectory(think="off")])
+    out = tmp_path / "missing_folder" / "train_sft.jsonl"
+    assert ex.main(["--trajectories", str(source), "--out", str(out)]) == 1
+    assert "train_sft.jsonl" in capsys.readouterr().err

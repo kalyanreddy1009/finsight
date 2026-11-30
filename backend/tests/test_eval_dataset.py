@@ -49,6 +49,7 @@ ROW_KEYS = {
     "think",
     "temperature",
     "repeat",
+    "seed",
 }
 SPAN = {"start_date": "2026-11-01", "end_date": "2026-11-30"}
 
@@ -917,3 +918,79 @@ def test_failing_runs_write_no_trajectory(tmp_path: Path, ledger_template: Path)
         str(trajectories),
     )
     assert trajectories.read_text(encoding="utf-8") == ""
+
+
+# ------------------------------------------------------------- review: pass^k, seed, fresh runs
+
+
+def test_a_record_whose_repeats_do_not_all_pass_writes_no_trajectory(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+
+    def reply_for(body: dict[str, Any]) -> httpx.Response:
+        if body["options"]["seed"] == ed.SAMPLE_SEED + 1:
+            return answer("Nothing to report.")
+        return answer("Your balance is Rs 4242.")
+
+    handler, _ = recording(reply_for)
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path, data, handler, "--mode", "facts", "--repeats", "2", "--save-trajectories", str(trajectories)
+    )
+    assert trajectories.read_text(encoding="utf-8") == ""
+
+
+def test_every_repeat_passing_writes_one_trajectory_per_repeat(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    trajectories = tmp_path / "traj.jsonl"
+    run_eval(
+        tmp_path,
+        data,
+        answering("Your balance is Rs 4242."),
+        "--mode",
+        "facts",
+        "--repeats",
+        "2",
+        "--save-trajectories",
+        str(trajectories),
+    )
+    assert len(trajectories.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_resume_refuses_rows_from_another_seed(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    with pytest.raises(ed.EvalDatasetError, match="another seed"):
+        run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume", "--seed", "7")
+
+
+def test_rows_without_a_seed_count_as_seed_42(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    results = tmp_path / "report.results.jsonl"
+    rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()]
+    results.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "seed"}) + "\n" for r in rows))
+    resumed = run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--resume")
+    assert len(resumed) == 1
+
+
+def test_resume_with_save_trajectories_refuses_kept_rows(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("No data."), "--mode", "facts")
+    with pytest.raises(ed.EvalDatasetError, match="fresh run; use --force"):
+        run_eval(
+            tmp_path,
+            data,
+            answering("No data."),
+            "--mode",
+            "facts",
+            "--resume",
+            "--save-trajectories",
+            str(tmp_path / "traj.jsonl"),
+        )

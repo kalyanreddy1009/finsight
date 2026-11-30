@@ -20,10 +20,14 @@ from pathlib import Path
 from typing import Any
 
 Row = dict[str, Any]
-TRAJECTORY_KEYS = ("id", "intent", "mode", "think", "messages", "tools")
+TRAJECTORY_KEYS = ("id", "intent", "variant", "mode", "think", "messages", "tools")
 THINK_ON = "on"
 THINK_OFF = "off"
 NO_THINK_COPY = "on (no-think copy)"
+SEALED_VARIANT = "sealed"
+EVAL_ID_PREFIXES = ("val-", "test-")
+THINK_TAG = "<think>"
+THINK_TAG_SKIP = "think_tag_in_content"
 ROLES = frozenset({"system", "user", "assistant", "tool"})
 DEFAULT_SEED = 42
 
@@ -113,8 +117,9 @@ def check_messages(messages: Any) -> str | None:
     return None
 
 
-def read_trajectory(line: str) -> tuple[Row | None, str | None]:
-    """The trajectory, or None with the reason it was skipped."""
+def read_trajectory(line: str, allow_eval_splits: bool = False) -> tuple[Row | None, str | None]:
+    """The trajectory, or None with the reason it was skipped. Sealed-split trajectories are never exported;
+    validation and test ids only with allow_eval_splits."""
     try:
         item = json.loads(line)
     except ValueError:
@@ -123,6 +128,10 @@ def read_trajectory(line: str) -> tuple[Row | None, str | None]:
         return None, "not a JSON object"
     if any(key not in item for key in TRAJECTORY_KEYS):
         return None, "missing keys"
+    if item["variant"] == SEALED_VARIANT:
+        return None, "sealed split"
+    if not allow_eval_splits and str(item["id"]).startswith(EVAL_ID_PREFIXES):
+        return None, "eval split id"
     if item["think"] not in (THINK_ON, THINK_OFF):
         return None, "unknown think mode"
     tools = item["tools"]
@@ -140,16 +149,23 @@ def no_think_copy(messages: Sequence[Row]) -> list[Row]:
     ]
 
 
+def _has_think_tag(messages: Sequence[Row]) -> bool:
+    return any(THINK_TAG in message["content"] for message in messages if message["role"] == "assistant")
+
+
 def examples_for(item: Row, think_copies: bool) -> list[tuple[str, Row]]:
-    """(think label, example) pairs for one valid trajectory."""
+    """(think label, example) pairs for one valid trajectory. A no-think copy is left out when an assistant
+    message still carries a literal think tag, because removing reasoning would not remove it."""
     pairs = [(item["think"], {"messages": item["messages"], "tools": item["tools"]})]
-    if item["think"] == THINK_ON and think_copies:
+    if item["think"] == THINK_ON and think_copies and not _has_think_tag(item["messages"]):
         copy = {"messages": no_think_copy(item["messages"]), "tools": item["tools"]}
         pairs.append((NO_THINK_COPY, copy))
     return pairs
 
 
-def export(paths: Sequence[Path], seed: int, think_copies: bool) -> ExportReport:
+def export(
+    paths: Sequence[Path], seed: int, think_copies: bool, allow_eval_splits: bool = False
+) -> ExportReport:
     report = ExportReport()
     seen: set[str] = set()
     for path in paths:
@@ -157,14 +173,18 @@ def export(paths: Sequence[Path], seed: int, think_copies: bool) -> ExportReport
             lines = path.read_text(encoding="utf-8").splitlines()
         except UnicodeDecodeError:
             raise ExportError(f"{path.name} is not UTF-8 text") from None
+        except OSError as error:
+            raise ExportError(f"cannot read {path.name}: {error.strerror}") from None
         for line in lines:
             if not line.strip():
                 continue
             report.read += 1
-            item, reason = read_trajectory(line)
+            item, reason = read_trajectory(line, allow_eval_splits)
             if item is None:
                 report.skipped[reason or "invalid"] += 1
                 continue
+            if think_copies and item["think"] == THINK_ON and _has_think_tag(item["messages"]):
+                report.skipped[THINK_TAG_SKIP] += 1
             for label, example in examples_for(item, think_copies):
                 key = json.dumps(example, sort_keys=True, ensure_ascii=False)
                 if key in seen:
@@ -197,6 +217,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--no-think-copies", action="store_true", help="do not add no-think copies of think-on trajectories"
     )
+    parser.add_argument(
+        "--allow-eval-splits",
+        action="store_true",
+        help="also export validation and test ids (sealed trajectories are never exported)",
+    )
     return parser.parse_args(argv)
 
 
@@ -206,7 +231,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("export_sft: a trajectory file was not found.", file=sys.stderr)
         return 1
     try:
-        report = export(args.trajectories, args.seed, think_copies=not args.no_think_copies)
+        report = export(
+            args.trajectories,
+            args.seed,
+            think_copies=not args.no_think_copies,
+            allow_eval_splits=args.allow_eval_splits,
+        )
         if not report.examples:
             print("export_sft: no valid examples; nothing written.", file=sys.stderr)
             return 1
@@ -215,8 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ExportError as error:
         print(f"export_sft: {error}", file=sys.stderr)
         return 1
-    except OSError:
-        print("export_sft: a file could not be read or written.", file=sys.stderr)
+    except OSError as error:
+        print(f"export_sft: cannot write {args.out.name}: {error.strerror}", file=sys.stderr)
         return 1
     print(
         f"export_sft: read {report.read} trajectories, wrote {len(report.examples)} examples to {args.out}."

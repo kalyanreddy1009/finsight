@@ -78,6 +78,7 @@ class Settings:
     think: str
     temperature: float
     seed: int
+    repeats: int
 
 
 def sampling_for(settings: Settings, job: Job) -> me.Sampling:
@@ -173,6 +174,7 @@ def _row(
         "tok_per_s": round(statistics.fmean(rates), 1) if rates else None,
         "think": settings.think,
         "temperature": settings.temperature,
+        "seed": settings.seed,
         "repeat": job.repeat,
         **scored,
     }
@@ -206,6 +208,18 @@ def _trajectory(model: str, job: Job, settings: Settings, turn: Turn) -> Row:
     }
 
 
+def _write_if_every_repeat_passed(
+    trajectories: Any, model: str, group: Sequence[tuple[Row, Job, Turn | None]], settings: Settings
+) -> None:
+    """Pass^k for trajectories: a record's runs are kept only when all of its repeats passed."""
+    if not all(row["passed"] for row, _, _ in group):
+        return
+    for _, job, turn in group:
+        if turn is not None:
+            trajectories.write(json.dumps(_trajectory(model, job, settings, turn), ensure_ascii=False) + "\n")
+    trajectories.flush()
+
+
 def _run_model(
     client: httpx.Client,
     model: str,
@@ -217,13 +231,14 @@ def _run_model(
     trajectories: Any | None,
 ) -> None:
     """One unscored warm-up, then each pending run. A model that does not load marks its runs failed.
-    A passing run also writes its trajectory when trajectories is given."""
+    With trajectories given, a record's runs are written only when every one of its repeats passed."""
     try:
         me.chat(client, model, [{"role": "user", "content": me.WARM_UP_PROMPT}])
         load_error = None
     except me.EvalError as error:
         print(f"{model}: load failed ({error})", flush=True)
         load_error = LOAD_FAILED
+    runs_by_record: dict[tuple[str, str], list[tuple[Row, Job, Turn | None]]] = defaultdict(list)
     for number, job in enumerate(pending, start=1):
         turn: Turn | None = None
         if job.mode == FACTS and not job.record.facts_applicable:
@@ -234,9 +249,11 @@ def _run_model(
             row, turn = _run_one(client, model, job, settings, paths[job.record.id])
         sink.write(json.dumps({**row, **stamp}, ensure_ascii=False) + "\n")
         sink.flush()
-        if trajectories is not None and turn is not None and row["passed"]:
-            trajectories.write(json.dumps(_trajectory(model, job, settings, turn), ensure_ascii=False) + "\n")
-            trajectories.flush()
+        if trajectories is not None:
+            group = runs_by_record[(job.mode, job.record.id)]
+            group.append((row, job, turn))
+            if len(group) == settings.repeats:
+                _write_if_every_repeat_passed(trajectories, model, group, settings)
         if number % PROGRESS_EVERY == 0:
             print(f"{model}: {number} of {len(pending)} record runs", flush=True)
 
@@ -308,14 +325,16 @@ def _row_identity(row: Row) -> tuple[Any, ...]:
 
 
 def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any], settings: Settings) -> list[Row]:
-    """On --resume keep finished rows (failed rows are retried) and refuse rows from another dataset hash or
-    temperature. Otherwise refuse to overwrite a non-empty results file."""
+    """On --resume keep finished rows (failed rows are retried) and refuse rows from another dataset hash,
+    temperature or seed. Otherwise refuse to overwrite a non-empty results file."""
     if args.resume:
         prior = read_results(args.results)
         if any(row.get("dataset_hash") != stamp["dataset_hash"] for row in prior):
             raise EvalDatasetError("results were made from a different dataset; use another --results file")
         if any(float(row.get("temperature", DEFAULT_TEMPERATURE)) != settings.temperature for row in prior):
             raise EvalDatasetError("results were made at another temperature; use another --results file")
+        if any(int(row.get("seed", SAMPLE_SEED)) != settings.seed for row in prior):
+            raise EvalDatasetError("results were made with another seed; use another --results file")
         return [row for row in prior if row["error"] in (None, NOT_APPLICABLE)]
     if args.results.is_file() and args.results.stat().st_size > 0 and not args.force:
         raise EvalDatasetError("results file has rows; use --resume to continue or --force to overwrite")
@@ -336,8 +355,10 @@ def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
             'synthetic ("synthetic": true, or a generator_version)'
         )
     stamp = load_manifest(args.data)
-    settings = Settings(think=args.think, temperature=args.temperature, seed=args.seed)
+    settings = Settings(think=args.think, temperature=args.temperature, seed=args.seed, repeats=args.repeats)
     kept = _kept_rows(args, stamp, settings)
+    if kept and args.save_trajectories is not None:
+        raise EvalDatasetError("trajectories must be saved in a fresh run; use --force")
     _replace_file(args.results, [json.dumps(row, ensure_ascii=False) + "\n" for row in kept])
     done = {_row_identity(row) for row in kept}
     jobs = [
