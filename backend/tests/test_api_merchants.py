@@ -60,9 +60,7 @@ def review(env: ApiEnv, query: str = "") -> Any:
 
 
 def post_alias(env: ApiEnv, key: str, name: str) -> Any:
-    return env.client.post(
-        f"{API}/merchants/aliases", json={"descriptor_key": key, "merchant_name": name}
-    )
+    return env.client.post(f"{API}/merchants/aliases", json={"descriptor_key": key, "merchant_name": name})
 
 
 def merchant_of(env: ApiEnv, description: str) -> str | None:

@@ -202,7 +202,7 @@ def match_staged_rows(
     items = [_staged_item(me, r) for r in rows]
     result: dict[int, RowMatch] = {}
     paired = _reversal_matches(items, own_debits, staged, result)
-    ctx = ts.MatchContext(own_vpas(conn, accounts, rows), {a.id: a.last4 for a in accounts.values()})
+    ctx = ts.MatchContext(own_vpas(conn, accounts, rows), unique_last4(accounts))
     free = [i for i in items if i.key not in paired]
     by_key = {i.key: i for i in counterparts}
     for a in ts.assign_pairs([*free, *counterparts], ctx):
@@ -265,40 +265,43 @@ def _may_pair_with(me: AccountInfo, other: AccountInfo, direction: str) -> bool:
 
 
 def _keyword_match(me: AccountInfo, accounts: dict[str, AccountInfo], row: StageRow) -> RowMatch | None:
-    """A suggestion for a row with no counterpart, from card numbers and keywords alone."""
+    """A review suggestion for a row with no counterpart, from card-payment/self-transfer words.
+
+    An unpaired row is never AUTO: only a real counterpart (committed or staged) that agrees on
+    exact amount, opposite direction and the date window can auto-pair. Card numbers in the
+    narration are used for pairs only.
+    """
     others = [a for a in accounts.values() if _may_pair_with(me, a, row.direction)]
-    by_last4 = [a for a in others if ts.mentions_last4(row.text.upper(), a.last4)]
-    if by_last4:
-        return _unique_target(by_last4, ("LAST4",), ts.SCORE_LAST4, strong=True)
     classes = ts.keyword_classes(row.text)
     if ts.KEYWORD_CC in classes and (row.direction == "DEBIT") != me.is_card:
         pool = [a for a in others if a.is_card] if row.direction == "DEBIT" else others
-        return _unique_target(pool, ("KEYWORD_CC", "TYPE_FIT"), ts.SCORE_KEYWORD + ts.SCORE_TYPE_FIT, True)
-    self_ok = not me.is_card and classes & {ts.KEYWORD_SELF_STRONG, ts.KEYWORD_SELF_WEAK}
-    if self_ok:
+        return _unique_target(pool, ("KEYWORD_CC", "TYPE_FIT"), ts.SCORE_KEYWORD + ts.SCORE_TYPE_FIT)
+    if not me.is_card and classes & {ts.KEYWORD_SELF_STRONG, ts.KEYWORD_SELF_WEAK}:
         pool = [a for a in others if not a.is_card]
-        strong = ts.KEYWORD_SELF_STRONG in classes
-        return _unique_target(
-            pool, ("KEYWORD_SELF", "TYPE_FIT"), ts.SCORE_KEYWORD + ts.SCORE_TYPE_FIT, strong
-        )
+        return _unique_target(pool, ("KEYWORD_SELF", "TYPE_FIT"), ts.SCORE_KEYWORD + ts.SCORE_TYPE_FIT)
     return None
 
 
-def _unique_target(
-    pool: list[AccountInfo], reasons: tuple[str, ...], base_score: int, strong: bool
-) -> RowMatch | None:
+def _unique_target(pool: list[AccountInfo], reasons: tuple[str, ...], base_score: int) -> RowMatch | None:
     if not pool:
         return None
     if len(pool) > 1:
         return RowMatch(status=STATUS_SUGGESTED, score=base_score, reasons=(*reasons, "AMBIGUOUS_TARGET"))
-    score = base_score + ts.SCORE_UNIQUE_TARGET
-    auto = strong and score >= ts.AUTO_THRESHOLD
     return RowMatch(
-        status=STATUS_AUTO if auto else STATUS_SUGGESTED,
+        status=STATUS_SUGGESTED,
         account_id=pool[0].id,
-        score=score,
+        score=base_score + ts.SCORE_UNIQUE_TARGET,
         reasons=(*reasons, "UNIQUE_TARGET"),
     )
+
+
+def unique_last4(accounts: dict[str, AccountInfo]) -> dict[str, str | None]:
+    """Account id to last four digits, leaving out digits that more than one own account shares."""
+    counts: dict[str, int] = {}
+    for account in accounts.values():
+        if account.last4:
+            counts[account.last4] = counts.get(account.last4, 0) + 1
+    return {a.id: a.last4 if a.last4 and counts[a.last4] == 1 else None for a in accounts.values()}
 
 
 # ------------------------------------------------------- commit-time lookups
@@ -341,12 +344,17 @@ def find_linked_duplicate(
 
 def find_counterpart(
     conn: sqlite3.Connection, account_id: str, target_id: str, row: StageRow
-) -> ts.Item | None:
-    """Best committed counterpart on ``target_id`` for a row whose target the user confirmed."""
+) -> tuple[ts.Item | None, int]:
+    """(counterpart, candidate count) on ``target_id`` for a row whose target the user confirmed.
+
+    Only candidates inside the transfer window count, and the counterpart is returned only when it
+    is the unique best: it must beat the runner-up by AUTO_MARGIN. Otherwise None, so the caller
+    posts the transfer alone instead of reversing a credit that may belong to something else.
+    """
     accounts = load_accounts(conn)
     me = accounts.get(account_id)
     if me is None or target_id not in accounts:
-        return None
+        return None, 0
     margin = timedelta(days=ts.MAX_REVIEW_GAP_DAYS)
     counterparts, _ = committed_items(conn, account_id, accounts, row.tx_date - margin, row.tx_date + margin)
     mine = _staged_item(me, row)
@@ -357,9 +365,13 @@ def find_counterpart(
             continue
         debit, credit = (mine, item) if row.direction == "DEBIT" else (item, mine)
         pair = ts.score_pair(debit, credit, ctx)
-        if pair is not None:
+        if pair is not None and pair.auto_allowed:
             scored.append((-pair.score, pair.gap_days, item.key, item))
-    return min(scored)[3] if scored else None
+    scored.sort()
+    if not scored:
+        return None, 0
+    runner_up_gap = scored[1][0] - scored[0][0] if len(scored) > 1 else ts.AUTO_MARGIN
+    return (scored[0][3] if runner_up_gap >= ts.AUTO_MARGIN else None), len(scored)
 
 
 def find_reversal_target(

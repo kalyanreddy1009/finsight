@@ -4,6 +4,7 @@ Posting always goes through ``LedgerService``: posted journal lines are never up
 A paired expense/income is corrected with a REVERSAL entry, then replaced by one transfer.
 """
 
+import json
 import sqlite3
 from datetime import date
 from typing import Any
@@ -23,6 +24,11 @@ from app.ingestion.transfer_matching import (
 _APPROVED = ("AUTO_APPROVED", "USER_APPROVED")
 _TRANSFER_STATUSES = ("AUTO", "CONFIRMED")
 _TRANSFER_ENTRY_TYPES = ("INTERNAL_TRANSFER", "CARD_SETTLEMENT")
+UNMATCHED_HINT = (
+    "Booked as a transfer without replacing an earlier entry: the matching credit/debit was not "
+    "found or is ambiguous, so check for a possible unmatched duplicate"
+)
+CHANGED_AT_COMMIT = "CHANGED_AT_COMMIT"
 
 
 def row_meta(stmt: sqlite3.Row, row: sqlite3.Row) -> dict[str, Any]:
@@ -75,15 +81,18 @@ def refresh_matches(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
         for r in rows
     ]
     for index, match in match_staged_rows(conn, stmt["account_id"], stage).items():
-        if match.status != STATUS_AUTO and match.reversal_role is None:
+        # Only pairs backed by a real committed counterpart, or reversal pairs, change a row here.
+        pair_auto = match.status == STATUS_AUTO and match.counterpart_tx_id is not None
+        if not pair_auto and match.reversal_role is None:
             continue
+        reasons = json.dumps([*match.reasons, CHANGED_AT_COMMIT])
         conn.execute(
             "UPDATE statement_rows SET transfer_status = ?, transfer_account_id = ?, "
             "transfer_counterpart_tx_id = ?, transfer_score = ?, transfer_reasons = ?, reversal_role = ? "
             "WHERE statement_id = ? AND row_index = ?",
             (
                 match.status or "NONE", match.account_id, match.counterpart_tx_id, match.score,
-                match.reasons_json(), match.reversal_role, stmt["id"], index,
+                reasons, match.reversal_role, stmt["id"], index,
             ),
         )  # fmt: skip
 
@@ -139,20 +148,25 @@ def _live_transaction(conn: sqlite3.Connection, tx_id: str | None) -> sqlite3.Ro
     ).fetchone()
 
 
-def _counterpart(conn: sqlite3.Connection, stmt: sqlite3.Row, row: sqlite3.Row) -> sqlite3.Row | None:
-    """The committed transaction this row replaces or links to, if any."""
+def _counterpart(
+    conn: sqlite3.Connection, stmt: sqlite3.Row, row: sqlite3.Row
+) -> tuple[sqlite3.Row | None, bool]:
+    """(the committed transaction this row replaces or links to, whether a match was expected but lost)."""
     account, target = stmt["account_id"], row["transfer_account_id"]
-    live = _live_transaction(conn, row["transfer_counterpart_tx_id"])
+    stored = row["transfer_counterpart_tx_id"]
+    live = _live_transaction(conn, stored)
     if live is not None and _fits(live, account, target, claimed_transactions(conn, account)):
-        return live
-    found = find_counterpart(
+        return live, False
+    found, candidates = find_counterpart(
         conn, account, target,
         StageRow(
             row["row_index"], date.fromisoformat(row["tx_date"]), row["direction"], row["amount_minor"],
             row["raw_description"], row["extracted_vpa"],
         ),
     )  # fmt: skip
-    return None if found is None else _live_transaction(conn, found.ref)
+    if found is not None:
+        return _live_transaction(conn, found.ref), False
+    return None, bool(stored or candidates or row["transfer_score"] is not None)
 
 
 def _fits(live: sqlite3.Row, account: str, target: str, claimed: set[str]) -> bool:
@@ -168,10 +182,12 @@ def _post_transfer(
 ) -> tuple[str, bool]:
     account, target = stmt["account_id"], row["transfer_account_id"]
     sender, receiver = (account, target) if row["direction"] == "DEBIT" else (target, account)
-    counterpart = _counterpart(conn, stmt, row)
+    counterpart, lost_match = _counterpart(conn, stmt, row)
     if counterpart is not None and counterpart["entry_type"] in _TRANSFER_ENTRY_TYPES:
         return counterpart["id"], False  # the other side already booked this transfer: link, post nothing
     key = row_key(stmt, row)
+    if counterpart is None and lost_match:
+        conn.execute("UPDATE statement_rows SET review_hint = ? WHERE id = ?", (UNMATCHED_HINT, row["id"]))
     if counterpart is not None:
         ledger.reverse_entry(
             journal_entry_id=counterpart["journal_entry_id"],

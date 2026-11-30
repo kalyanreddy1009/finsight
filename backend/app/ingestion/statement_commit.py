@@ -24,6 +24,10 @@ class StatementNotReconciledError(Exception):
     """The statement cannot be committed yet (unreconciled, import errors or pending rows)."""
 
 
+class StatementOutOfOrderError(Exception):
+    """An older statement is being committed after newer ledger history of the same account."""
+
+
 @dataclass(frozen=True)
 class CommitResult:
     statement_id: str
@@ -45,6 +49,7 @@ def commit_statement(conn: sqlite3.Connection, statement_id: str, *, idempotency
         if stmt["processing_status"] != "REVIEW_REQUIRED":
             raise ValueError("Statement is not awaiting review.")
         _require_committable(conn, stmt)
+        _require_in_order(conn, stmt)
         ledger = LedgerService(conn)
         _post_opening_balance(conn, ledger, stmt)
         refresh_matches(conn, stmt)
@@ -112,6 +117,32 @@ def _recheck_row(
         (provisional_id, row["id"]),
     )
     return provisional_id
+
+
+def _require_in_order(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
+    """Statements of one account must be committed oldest first.
+
+    A committed statement of this account that starts after this one, or an opening-balance entry
+    dated after this statement's start, means newer history is already posted; posting older rows
+    now would leave the opening balance and the transfer pairings wrong. A statement with the SAME
+    start date (a re-import or an overlap) is fine, and so are entries booked from ANOTHER
+    account's statement (transfers).
+    """
+    newer = conn.execute(
+        "SELECT 1 FROM statements WHERE account_id = ? AND processing_status = 'APPROVED' "
+        "AND statement_start_date > ? AND id != ? "
+        "UNION ALL SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "WHERE l.account_id = ? AND e.entry_type = 'OPENING_BALANCE' AND e.is_provisional = 0 "
+        "AND e.entry_date > ? LIMIT 1",
+        (
+            stmt["account_id"], stmt["statement_start_date"], stmt["id"],
+            stmt["account_id"], stmt["statement_start_date"],
+        ),
+    ).fetchone()  # fmt: skip
+    if newer is not None:
+        raise StatementOutOfOrderError(
+            "STATEMENT_OUT_OF_ORDER: Import statements for this account oldest first."
+        )
 
 
 def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:

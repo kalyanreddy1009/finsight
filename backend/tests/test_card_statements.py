@@ -6,7 +6,7 @@ import pytest
 
 from app.database import seed
 from app.finance.ledger_service import LedgerService
-from app.ingestion.pipeline import StatementRejectedError, get_review
+from app.ingestion.pipeline import StatementRejectedError, get_review, update_row
 from app.ingestion.statement_commit import StatementNotReconciledError
 from tests.ingestion_fakes import InMemoryDocumentStore, make_statement
 from tests.test_transfer_matching import (
@@ -125,7 +125,11 @@ def test_month_with_one_bank_and_two_cards_counts_spending_and_income_once(conn,
         (day(9), "ATM CASH", 5_000 * RUPEE, 0),
     ]
     s_bank = stage(conn, store, bank, bank_rows, opening=100_000 * RUPEE)
-    assert [r["transfer_account_id"] for r in rows_of(conn, s_bank.statement_id)][2:4] == [card_a, card_b]
+    payments = rows_of(conn, s_bank.statement_id)[2:4]
+    # Two tracked cards and no counterpart yet: only suggestions, so the user picks each card.
+    assert [r["transfer_status"] for r in payments] == ["SUGGESTED", "SUGGESTED"]
+    for row, target in zip(payments, (card_a, card_b), strict=True):
+        update_row(conn, row["id"], transfer_account_id=target)
     commit(conn, s_bank.statement_id)
 
     rows_a = [
@@ -137,7 +141,8 @@ def test_month_with_one_bank_and_two_cards_counts_spending_and_income_once(conn,
     rows_b = [(day(3), "FLIPKART", 15_000 * RUPEE, 0), (day(6), "PAYMENT RECEIVED", 0, 12_000 * RUPEE)]
     s_b = card_stage(conn, store, card_b, rows_b, owed_open=0, owed_close=3_000 * RUPEE)
     for statement in (s_a, s_b):
-        assert {r["transfer_status"] for r in rows_of(conn, statement.statement_id)} <= {"NONE", "AUTO"}
+        statuses = [r["transfer_status"] for r in rows_of(conn, statement.statement_id)]
+        assert statuses.count("AUTO") == 1 and statuses.count("NONE") == len(statuses) - 1
         commit(conn, statement.statement_id)
 
     assert entry_count(conn, "CARD_SETTLEMENT") == 2

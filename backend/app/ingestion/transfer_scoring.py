@@ -21,7 +21,8 @@ SCORE_KEYWORD = 20
 SCORE_TYPE_FIT = 10
 SCORE_COMMITTED_COUNTERPART = 10
 SCORE_ALREADY_BOOKED = 40
-SCORE_UNIQUE_TARGET = 50  # unpaired row whose signals point at exactly one own account
+SCORE_UNIQUE_TARGET = 30  # unpaired row pointing at one own account: tops out below AUTO_THRESHOLD
+SCORE_WEAK_KEYWORD = 5  # generic bill-payment words; never lifts a pair from REVIEW to AUTO
 PENALTY_CASHBACK = 40
 
 AUTO_THRESHOLD = 80
@@ -33,16 +34,17 @@ SOURCE_STANDARD = "STANDARD"  # a committed expense/income transaction
 SOURCE_BOOKED = "BOOKED"  # the unclaimed side of an already-booked transfer
 CARD_SUBTYPE = "CREDIT_CARD"
 
-CARD_PAYMENT_KEYWORDS = (
-    "CC PAYMENT", "CREDIT CARD", "CARD PAYMENT", "PAYMENT RECEIVED", "THANK YOU", "AUTOPAY",
-    "BILLDESK", "BBPS",
-)  # fmt: skip
+CARD_PAYMENT_KEYWORDS = ("CC PAYMENT", "CREDIT CARD", "CARD PAYMENT")
+# Generic words used for any bill payment (and by cards for any credit): a tiny boost for a pair that
+# already has a real counterpart, never a signal on their own.
+CARD_WEAK_KEYWORDS = ("PAYMENT RECEIVED", "THANK YOU", "AUTOPAY", "BILLDESK", "BBPS")
 SELF_STRONG_KEYWORDS = ("SELF", "OWN ACCOUNT")
 SELF_WEAK_KEYWORDS = ("TRANSFER TO", "TRANSFER FROM")
 REVERSAL_KEYWORDS = ("REV", "REVERSAL", "REVERSED", "FAILED", "RETURN", "RETURNED", "REFUND OF FAILED")
 CASHBACK_KEYWORDS = ("CASHBACK", "CASH BACK", "REWARD")
 
 KEYWORD_CC = "CC"
+KEYWORD_CC_WEAK = "CC_WEAK"
 KEYWORD_SELF_STRONG = "SELF_STRONG"
 KEYWORD_SELF_WEAK = "SELF_WEAK"
 
@@ -52,11 +54,13 @@ def _keyword_regex(words: Sequence[str]) -> re.Pattern[str]:
 
 
 _CC_RE = _keyword_regex(CARD_PAYMENT_KEYWORDS)
+_CC_WEAK_RE = _keyword_regex(CARD_WEAK_KEYWORDS)
 _SELF_STRONG_RE = _keyword_regex(SELF_STRONG_KEYWORDS)
 _SELF_WEAK_RE = _keyword_regex(SELF_WEAK_KEYWORDS)
 _REVERSAL_RE = _keyword_regex(REVERSAL_KEYWORDS)
 _CASHBACK_RE = _keyword_regex(CASHBACK_KEYWORDS)
-_FOUR_DIGITS_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
+# Four digits only count right after a card/account marker: CARD, A/C, ACCT, X, XX..., ****.
+_LAST4_RE = re.compile(r"(?:\bCARD|\bA/C|\bACCT|(?<![A-Z0-9])X+|\*+)[\s:#.\-]*(\d{4})(?!\d)")
 _TRAILING_DIGITS_RE = re.compile(r"(\d{4})\D*$")
 
 
@@ -67,6 +71,7 @@ def keyword_classes(text: str) -> frozenset[str]:
         name
         for name, pattern in (
             (KEYWORD_CC, _CC_RE),
+            (KEYWORD_CC_WEAK, _CC_WEAK_RE),
             (KEYWORD_SELF_STRONG, _SELF_STRONG_RE),
             (KEYWORD_SELF_WEAK, _SELF_WEAK_RE),
         )
@@ -89,7 +94,7 @@ def masked_last4(account_number_masked: str | None) -> str | None:
 
 
 def mentions_last4(text: str, last4: str | None) -> bool:
-    return last4 is not None and last4 in _FOUR_DIGITS_RE.findall(text)
+    return last4 is not None and last4 in _LAST4_RE.findall(text.upper())
 
 
 @dataclass(frozen=True)
@@ -185,14 +190,30 @@ def score_pair(debit: Item, credit: Item, ctx: MatchContext) -> PairScore | None
         reasons.append("ALREADY_BOOKED")
     points, extra = _signal_points(debit, credit, ctx)
     score += points
+    score, weak = _with_weak_boost(score, debit, credit)
     if score < REVIEW_THRESHOLD:
         return None
-    return PairScore(score, tuple(reasons + extra), in_window, gap)
+    return PairScore(score, tuple(reasons + extra + weak), in_window, gap)
+
+
+def _with_weak_boost(score: int, debit: Item, credit: Item) -> tuple[int, list[str]]:
+    """Add the generic-keyword boost, capped just below AUTO so it can never decide AUTO alone."""
+    classes = keyword_classes(debit.text) | keyword_classes(credit.text)
+    if KEYWORD_CC_WEAK not in classes or KEYWORD_CC in classes:
+        return score, []
+    boosted = score + SCORE_WEAK_KEYWORD
+    if score < AUTO_THRESHOLD:
+        boosted = min(boosted, AUTO_THRESHOLD - 1)
+    return boosted, ["KEYWORD_CC_WEAK"]
 
 
 # ------------------------------------------------------------------ assignment
 
-_MAX_EXACT_SIDE = 14  # components with a larger side fall back to a deterministic greedy pass
+# Exact solving is bounded by the smaller side, the larger side and the state count; anything bigger
+# falls back to a deterministic greedy pass.
+_MAX_EXACT_SMALL_SIDE = 12
+_MAX_EXACT_LARGE_SIDE = 40
+_MAX_EXACT_STATES = 60_000
 
 
 @dataclass(frozen=True)
@@ -246,22 +267,33 @@ def _solve_greedy(edges: Sequence[_Edge]) -> list[_Edge]:
 
 
 def _solve_exact(edges: Sequence[_Edge]) -> list[_Edge]:
-    debits = sorted({e.debit for e in edges})
-    credit_bit = {c: 1 << i for i, c in enumerate(sorted({e.credit for e in edges}))}
-    by_debit: dict[str, list[_Edge]] = {d: [] for d in debits}
-    for edge in sorted(edges, key=lambda e: (e.pair.gap_days, e.credit)):
-        by_debit[edge.debit].append(edge)
+    """Exact maximum-score matching; the bitmask is over the SMALLER side of the component."""
+    debits = {e.debit for e in edges}
+    credits = {e.credit for e in edges}
+    mask_on_credits = len(credits) <= len(debits)
+
+    def row_of(edge: _Edge) -> str:
+        return edge.debit if mask_on_credits else edge.credit
+
+    def col_of(edge: _Edge) -> str:
+        return edge.credit if mask_on_credits else edge.debit
+
+    rows = sorted(debits if mask_on_credits else credits)
+    col_bit = {c: 1 << i for i, c in enumerate(sorted(credits if mask_on_credits else debits))}
+    by_row: dict[str, list[_Edge]] = {r: [] for r in rows}
+    for edge in sorted(edges, key=lambda e: (e.pair.gap_days, col_of(e))):
+        by_row[row_of(edge)].append(edge)
     memo: dict[tuple[int, int], tuple[tuple[int, int], tuple[_Edge, ...]]] = {}
 
     def best(index: int, used: int) -> tuple[tuple[int, int], tuple[_Edge, ...]]:
-        if index == len(debits):
+        if index == len(rows):
             return (0, 0), ()
         cached = memo.get((index, used))
         if cached is not None:
             return cached
-        result = best(index + 1, used)  # leave this debit unpaired
-        for edge in by_debit[debits[index]]:
-            bit = credit_bit[edge.credit]
+        result = best(index + 1, used)  # leave this row unpaired
+        for edge in by_row[rows[index]]:
+            bit = col_bit[col_of(edge)]
             if used & bit:
                 continue
             (score, neg_gap), rest = best(index + 1, used | bit)
@@ -275,14 +307,14 @@ def _solve_exact(edges: Sequence[_Edge]) -> list[_Edge]:
 
 
 def _solve_component(edges: Sequence[_Edge]) -> list[_Edge]:
-    debit_count = len({e.debit for e in edges})
-    credit_count = len({e.credit for e in edges})
-    if (
-        min(debit_count, credit_count) > _MAX_EXACT_SIDE
-        or max(debit_count, credit_count) > 2 * _MAX_EXACT_SIDE
-    ):
-        return _solve_greedy(edges)
-    return _solve_exact(edges)
+    sides = sorted((len({e.debit for e in edges}), len({e.credit for e in edges})))
+    smaller, larger = sides
+    within_budget = (
+        smaller <= _MAX_EXACT_SMALL_SIDE
+        and larger <= _MAX_EXACT_LARGE_SIDE
+        and larger * 2**smaller <= _MAX_EXACT_STATES
+    )
+    return _solve_exact(edges) if within_budget else _solve_greedy(edges)
 
 
 def assign_pairs(items: Sequence[Item], ctx: MatchContext) -> list[Assignment]:

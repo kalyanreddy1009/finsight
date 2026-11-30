@@ -1,5 +1,6 @@
 """Own-account transfer matching: scoring, assignment, staging, commit and idempotency."""
 
+import time
 import uuid
 from datetime import date
 
@@ -12,7 +13,7 @@ from app.finance.ledger_service import LedgerService
 from app.ingestion import transfer_scoring as ts
 from app.ingestion.drift_guard import verify_layout
 from app.ingestion.pipeline import get_review, ingest_statement, update_row
-from app.ingestion.statement_commit import commit_statement
+from app.ingestion.statement_commit import StatementOutOfOrderError, commit_statement
 from tests.ingestion_fakes import FakeParser, InMemoryDocumentStore, make_statement, upi
 
 OPENING = 10_000_000  # paise
@@ -62,6 +63,13 @@ def approve_pending(conn, statement_id):
 def commit(conn, statement_id):
     approve_pending(conn, statement_id)
     return commit_statement(conn, statement_id, idempotency_key=f"k-{statement_id}")
+
+
+def accept_suggestions(conn, statement_id):
+    """The one-tap review: accept every suggested transfer that already names its target."""
+    for row in get_review(conn, statement_id).rows:
+        if row["transfer_status"] == "SUGGESTED" and row["transfer_account_id"]:
+            update_row(conn, row["id"], transfer_decision="ACCEPT")
 
 
 def rows_of(conn, statement_id):
@@ -168,7 +176,7 @@ def test_outside_the_window_is_review_only_and_far_gaps_are_dropped():
 
 def test_signals_add_their_named_weights():
     ctx = ts.MatchContext(frozenset({"me@ybl"}), {"b": "1111"})
-    debit = item("d", "a", "DEBIT", d=5, text="PAY 1111 CC PAYMENT", vpa="me@ybl")
+    debit = item("d", "a", "DEBIT", d=5, text="PAY CARD 1111 CC PAYMENT", vpa="me@ybl")
     credit = item("c", "b", "CREDIT", d=5, source=ts.SOURCE_STANDARD, subtype="CREDIT_CARD")
     pair = ts.score_pair(debit, credit, ctx)
     expected = (
@@ -211,7 +219,7 @@ def test_assignment_maximises_total_not_first_match():
     # d1 prefers c1 slightly, but d2 can only pair with c1: the best total is d1-c2, d2-c1.
     ctx = ts.MatchContext(last4_by_account={"b": "1111"})
     items = [
-        item("d1", "a", "DEBIT", d=5, text="PAY 1111"),
+        item("d1", "a", "DEBIT", d=5, text="PAY CARD 1111"),
         item("d2", "a", "DEBIT", d=7),
         item("c1", "b", "CREDIT", d=6, source=ts.SOURCE_STANDARD),
     ]
@@ -288,14 +296,13 @@ def test_property_assignment_is_one_to_one_finds_unique_pairs_and_autos_are_lega
 
 
 def test_bank_debit_then_card_credit_books_one_card_settlement(conn, store, bank, card):
-    s1 = stage(conn, store, bank, [(day(5), "NEFT CC PAYMENT 1111", 4_000_000, 0)])
+    s1 = stage(conn, store, bank, [(day(5), "NEFT CC PAYMENT", 4_000_000, 0)])
     (row,) = rows_of(conn, s1.statement_id)
-    assert (row["transfer_status"], row["transfer_account_id"], row["row_status"]) == (
-        "AUTO",
-        card,
-        "AUTO_APPROVED",
-    )
-    assert "LAST4" in row["transfer_reasons"] and row["transfer_score"] >= ts.AUTO_THRESHOLD
+    # No counterpart yet: only a one-tap suggestion, never AUTO.
+    assert row["transfer_status"] == "SUGGESTED" and row["transfer_account_id"] == card
+    assert row["row_status"] == "PENDING_REVIEW"
+    assert "KEYWORD_CC" in row["transfer_reasons"] and row["transfer_score"] < ts.AUTO_THRESHOLD
+    accept_suggestions(conn, s1.statement_id)
     commit(conn, s1.statement_id)
     s2 = card_stage(
         conn, store, card, [(day(6), "PAYMENT RECEIVED THANK YOU", 0, 4_000_000)],
@@ -319,13 +326,17 @@ def test_card_credit_then_bank_debit_books_one_card_settlement(conn, store, bank
         owed_open=5_000_000, owed_close=1_000_000,
     )  # fmt: skip
     (crow,) = rows_of(conn, s_card.statement_id)
-    assert (crow["transfer_status"], crow["transfer_account_id"]) == ("AUTO", bank)
+    # Generic payment words alone suggest nothing; the user names the paying account.
+    assert (crow["transfer_status"], crow["transfer_account_id"]) == ("NONE", None)
+    update_row(conn, crow["id"], transfer_account_id=bank)
     commit(conn, s_card.statement_id)
-    s_bank = stage(conn, store, bank, [(day(5), "NEFT CC PAYMENT 1111", 4_000_000, 0)])
+    s_bank = stage(conn, store, bank, [(day(5), "NEFT CC PAYMENT", 4_000_000, 0)])
+    assert rows_of(conn, s_bank.statement_id)[0]["transfer_status"] == "AUTO"  # pairs with the booked side
     commit(conn, s_bank.statement_id)
     assert entry_count(conn, "CARD_SETTLEMENT") == 1
     assert totals(conn) == (0, 0)
     assert balance(conn, bank) == OPENING - 4_000_000  # opening balance was not lost
+    assert balance(conn, card) == -1_000_000
     snapshot = conn.execute("SELECT balance_minor FROM account_balance_snapshots WHERE account_id=?", (bank,))
     assert snapshot.fetchone()[0] == OPENING - 4_000_000
     assert_clean(conn)
@@ -338,9 +349,11 @@ def test_self_transfer_between_two_bank_accounts(conn, store, bank):
     other = make_acct(conn, "Other bank", masked="XXXX9002")
     s1 = stage(conn, store, bank, [(day(5), "SELF TRANSFER", 500_000, 0)])
     (row,) = rows_of(conn, s1.statement_id)
-    assert (row["transfer_status"], row["transfer_account_id"]) == ("AUTO", other)
+    assert (row["transfer_status"], row["transfer_account_id"]) == ("SUGGESTED", other)
+    accept_suggestions(conn, s1.statement_id)
     commit(conn, s1.statement_id)
     s2 = stage(conn, store, other, [(day(6), "TRANSFER FROM A/C", 0, 500_000)], opening=0)
+    assert rows_of(conn, s2.statement_id)[0]["transfer_status"] == "AUTO"
     commit(conn, s2.statement_id)
     assert entry_count(conn, "INTERNAL_TRANSFER") == 1
     assert totals(conn) == (0, 0)
@@ -443,15 +456,20 @@ def test_two_equal_candidates_go_to_review_and_the_user_picks(conn, store, bank)
     commit_statement(conn, s.statement_id, idempotency_key="k")
     assert totals(conn) == (0, 500_000)  # only card B's credit stays income
     assert entry_count(conn, "CARD_SETTLEMENT") == 1
+    assert balance(conn, bank) == OPENING - 500_000 and balance(conn, card_a) == 0
     assert_clean(conn)
 
 
 def test_last4_breaks_a_tie_between_equal_candidates(conn, store, bank):
     card_a = committed_card_credit(conn, store, "Card A", "XXXX1111")
     committed_card_credit(conn, store, "Card B", "XXXX2222")
-    s = stage(conn, store, bank, [(day(5), "NEFT 1111 OUT", 500_000, 0)])
+    s = stage(conn, store, bank, [(day(5), "NEFT CARD 1111 OUT", 500_000, 0)])
     (row,) = rows_of(conn, s.statement_id)
     assert (row["transfer_status"], row["transfer_account_id"]) == ("AUTO", card_a)
+    commit_statement(conn, s.statement_id, idempotency_key="k")
+    assert totals(conn) == (0, 500_000)  # card B's credit is untouched
+    assert balance(conn, bank) == OPENING - 500_000 and balance(conn, card_a) == 0
+    assert_clean(conn)
 
 
 def test_two_cards_paid_equal_amounts_the_same_day_are_not_both_auto(conn, store, bank):
@@ -471,6 +489,8 @@ def test_user_can_mark_a_suggestion_as_not_a_transfer(conn, store, bank):
     commit_statement(conn, s.statement_id, idempotency_key="k")
     assert totals(conn) == (500_000, 500_000)  # posted as a plain expense next to the card's income
     assert entry_count(conn, "CARD_SETTLEMENT") == 0
+    assert balance(conn, bank) == OPENING - 500_000
+    assert_clean(conn)
 
 
 def test_accept_without_a_suggestion_and_card_as_sender_are_rejected(conn, store, bank, card):
@@ -601,3 +621,166 @@ def test_bank_loan_emi_debit_gets_a_hint_but_is_booked_as_today(conn, store, ban
     assert row["review_hint"] == "possible loan EMI" and row["transfer_status"] == "NONE"
     commit(conn, s.statement_id)
     assert totals(conn) == (1_500_000, 0)
+
+
+# ------------------------------------------- unpaired rows are never AUTO (review 1)
+
+
+def test_bbps_bill_payment_with_a_tracked_card_stays_a_plain_expense(conn, store, bank, card):
+    s = stage(conn, store, bank, [(day(5), "BBPS ELECTRICITY BILL", 150_000, 0)])
+    (row,) = rows_of(conn, s.statement_id)
+    assert row["transfer_status"] == "NONE" and row["transfer_account_id"] is None
+    commit(conn, s.statement_id)
+    assert totals(conn) == (150_000, 0) and entry_count(conn, "CARD_SETTLEMENT") == 0
+    assert balance(conn, bank) == OPENING - 150_000
+    assert_clean(conn)
+
+
+def test_generic_payment_words_never_lift_a_coincidental_pair_to_auto(conn, store, bank, card):
+    commit(conn, stage(conn, store, bank, [(day(5), "BBPS ELECTRICITY BILL", 150_000, 0)]).statement_id)
+    s = card_stage(
+        conn, store, card, [(day(6), "PAYMENT RECEIVED THANK YOU", 0, 150_000)],
+        owed_open=150_000, owed_close=0,
+    )  # fmt: skip
+    (row,) = rows_of(conn, s.statement_id)
+    assert row["transfer_status"] == "SUGGESTED" and row["row_status"] == "PENDING_REVIEW"
+    assert "KEYWORD_CC_WEAK" in row["transfer_reasons"] and row["transfer_score"] < ts.AUTO_THRESHOLD
+    commit(conn, s.statement_id)  # approving without accepting leaves an expense and an income
+    assert totals(conn) == (150_000, 150_000)
+
+
+@pytest.mark.parametrize("narration", ["CC PAYMENT", "CREDIT CARD PAYMENT CRED", "NEFT CARD PAYMENT"])
+def test_card_payment_words_without_a_counterpart_are_review_suggestions(conn, store, bank, card, narration):
+    s = stage(conn, store, bank, [(day(5), narration, 400_000, 0)])
+    (row,) = rows_of(conn, s.statement_id)
+    assert (row["transfer_status"], row["transfer_account_id"]) == ("SUGGESTED", card)
+    assert row["row_status"] == "PENDING_REVIEW" and s.auto_approved_count == 0
+    assert row["transfer_score"] < ts.AUTO_THRESHOLD
+    commit(conn, s.statement_id)  # approving without accepting books a plain expense
+    assert totals(conn) == (400_000, 0) and entry_count(conn, "CARD_SETTLEMENT") == 0
+
+
+def test_last4_only_counts_after_a_card_or_account_marker():
+    ctx = ts.MatchContext(last4_by_account={"b": "2026"})
+    credit = item("c", "b", "CREDIT", source=ts.SOURCE_STANDARD)
+    plain = ts.score_pair(item("d", "a", "DEBIT", text="PAID ON 2026 FOR BILL"), credit, ctx)
+    marked = ts.score_pair(item("d", "a", "DEBIT", text="PAID CARD XX2026 FOR BILL"), credit, ctx)
+    assert "LAST4" not in plain.reasons and "LAST4" in marked.reasons
+    for text in ("REF 2026", "AMT 2026.00", "MAX 2026", "CC PAYMENT 2026"):
+        assert not ts.mentions_last4(text, "2026")
+    for text in ("CARD 2026", "A/C 2026", "ACCT-2026", "X2026", "XXXX2026", "****2026"):
+        assert ts.mentions_last4(text, "2026")
+
+
+def test_last4_shared_by_two_own_accounts_is_ignored(conn):
+    from app.ingestion.transfer_matching import load_accounts, unique_last4
+
+    a = make_acct(conn, "A", "CREDIT_CARD", "XXXX1111")
+    b = make_acct(conn, "B", "CREDIT_CARD", "XXXX1111")
+    c = make_acct(conn, "C", "CREDIT_CARD", "XXXX3333")
+    last4 = unique_last4(load_accounts(conn))
+    assert (last4[a], last4[b], last4[c]) == (None, None, "3333")
+
+
+def test_a_year_in_the_narration_does_not_pair_with_a_card_ending_in_that_year(conn, store, bank):
+    committed_card_credit(conn, store, "Card A", "XXXX2026")
+    committed_card_credit(conn, store, "Card B", "XXXX2222")
+    s = stage(conn, store, bank, [(day(5), "NEFT 2026 OUT", 500_000, 0)])
+    (row,) = rows_of(conn, s.statement_id)
+    assert "LAST4" not in row["transfer_reasons"] and "AMBIGUOUS" in row["transfer_reasons"]
+
+
+# ------------------------------------------------------------- solver budget
+
+
+def test_assignment_of_many_same_amount_items_is_fast_and_one_to_one():
+    items = [item(f"d{i:02d}", "a", "DEBIT") for i in range(14)]
+    items += [item(f"c{i:02d}", "bc"[i % 2], "CREDIT", source=ts.SOURCE_STANDARD) for i in range(28)]
+    started = time.perf_counter()
+    pairs = ts.assign_pairs(items, CTX)
+    assert time.perf_counter() - started < 1.0
+    keys = [k for p in pairs for k in (p.debit_key, p.credit_key)]
+    assert len(keys) == len(set(keys)) == 28 and not any(p.auto for p in pairs)
+
+
+# --------------------------------------------------------------- commit order
+
+
+def month_statement(conn, store, account, month, rows, opening):
+    first = date(2026, month, 1)
+    parsed = make_statement(rows, opening=opening, start=first, end=date(2026, month, 28))
+    return stage(conn, store, account, [], parsed=parsed)
+
+
+def test_an_older_statement_after_a_newer_one_is_rejected(conn, store, bank):
+    jan = month_statement(conn, store, bank, 1, [(date(2026, 1, 10), "COFFEE", 100_000, 0)], OPENING)
+    feb = month_statement(conn, store, bank, 2, [(date(2026, 2, 10), "TEA", 50_000, 0)], OPENING - 100_000)
+    commit(conn, feb.statement_id)
+    before = journal_count(conn)
+    with pytest.raises(StatementOutOfOrderError, match="STATEMENT_OUT_OF_ORDER"):
+        commit(conn, jan.statement_id)
+    assert journal_count(conn) == before
+    assert_clean(conn)
+
+
+def test_oldest_first_statements_chain_their_balances(conn, store, bank):
+    jan = month_statement(conn, store, bank, 1, [(date(2026, 1, 10), "COFFEE", 100_000, 0)], OPENING)
+    feb = month_statement(conn, store, bank, 2, [(date(2026, 2, 10), "TEA", 50_000, 0)], OPENING - 100_000)
+    commit(conn, jan.statement_id)
+    commit(conn, feb.statement_id)
+    assert balance(conn, bank) == OPENING - 150_000
+    assert entry_count(conn, "OPENING_BALANCE") == 1
+    assert totals(conn) == (150_000, 0)
+    assert_clean(conn)
+
+
+def test_a_second_statement_with_the_same_start_date_posts_no_second_opening(conn, store, bank):
+    first = month_statement(conn, store, bank, 1, [(date(2026, 1, 10), "COFFEE", 100_000, 0)], OPENING)
+    second = month_statement(conn, store, bank, 1, [(date(2026, 1, 20), "TEA", 50_000, 0)], OPENING - 100_000)
+    commit(conn, first.statement_id)
+    commit(conn, second.statement_id)
+    assert entry_count(conn, "OPENING_BALANCE") == 1
+    assert balance(conn, bank) == OPENING - 150_000
+    assert_clean(conn)
+
+
+# --------------------------------------- lost matches and commit-time changes
+
+
+def test_second_confirmed_row_does_not_reverse_an_unrelated_credit(conn, store, bank):
+    card_a = committed_card_credit(conn, store, "Card A", "XXXX1111")
+    committed_card_credit(conn, store, "Card B", "XXXX2222")
+    s = stage(conn, store, bank, [(day(5), "NEFT OUT", 500_000, 0), (day(5), "NEFT OUT TWO", 500_000, 0)])
+    for row in rows_of(conn, s.statement_id):
+        update_row(conn, row["id"], transfer_account_id=card_a)  # the user confirms both to card A
+    commit_statement(conn, s.statement_id, idempotency_key="k")
+    assert entry_count(conn, "REVERSAL") == 1  # only card A's own credit was replaced
+    assert entry_count(conn, "CARD_SETTLEMENT") == 2
+    assert totals(conn) == (0, 500_000)  # card B's credit is still income
+    assert balance(conn, bank) == OPENING - 1_000_000 and balance(conn, card_a) == 500_000
+    hints = [r["review_hint"] for r in rows_of(conn, s.statement_id)]
+    assert any(h and "unmatched duplicate" in h for h in hints)
+    assert_clean(conn)
+
+
+def test_commit_time_pairing_needs_a_real_counterpart_and_is_recorded(conn, store, bank):
+    other = make_acct(conn, "Other bank", masked="XXXX9002")
+    s_a = stage(conn, store, bank, [(day(5), "NEFT-ABC", 700_000, 0)])  # staged before either is committed
+    s_b = stage(conn, store, other, [(day(5), "NEFT-XYZ", 0, 700_000)], opening=0)
+    assert rows_of(conn, s_b.statement_id)[0]["transfer_status"] == "NONE"
+    commit(conn, s_a.statement_id)
+    commit(conn, s_b.statement_id)
+    (row,) = rows_of(conn, s_b.statement_id)
+    assert row["transfer_status"] == "AUTO" and "CHANGED_AT_COMMIT" in row["transfer_reasons"]
+    assert totals(conn) == (0, 0)
+    assert balance(conn, bank) == OPENING - 700_000 and balance(conn, other) == 700_000
+    assert_clean(conn)
+
+
+def test_commit_never_promotes_an_unpaired_keyword_row(conn, store, bank):
+    s = stage(conn, store, bank, [(day(5), "NEFT CC PAYMENT", 400_000, 0)])  # no card tracked yet
+    make_acct(conn, "Card", "CREDIT_CARD", "XXXX1111")
+    commit(conn, s.statement_id)
+    (row,) = rows_of(conn, s.statement_id)
+    assert row["transfer_status"] == "NONE"
+    assert totals(conn) == (400_000, 0) and entry_count(conn, "CARD_SETTLEMENT") == 0
