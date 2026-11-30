@@ -423,13 +423,6 @@
   background: var(--track);
 }
 
-.cat-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--accent), var(--glint));
-}
-
 .trend-chart {
   display: block;
   width: 100%;
@@ -442,7 +435,6 @@
   vector-effect: non-scaling-stroke;
 }
 
-.trend-bar.trend-spending,
 .trend-swatch.trend-spending {
   fill: var(--accent);
   background: var(--accent);
@@ -450,7 +442,6 @@
 
 /* Income is green (meaning), spending is the brand blue. Both are at least 3:1 against the card
    (contrast.test.ts); the legend and the month readout carry the words. */
-.trend-bar.trend-income,
 .trend-swatch.trend-income {
   fill: var(--positive);
   background: var(--positive);

@@ -85,28 +85,4 @@
 /* One-time reveals of data marks: a clip-path wipe from the mark's origin, on mount only. `both` fill means the
    mark rests at its full box; a value that changes later only changes the mark's own size, and the clip is
    relative to that box, so nothing stale is left behind. Small marks only. */
-@keyframes reveal-x {
-  from {
-    clip-path: inset(0 100% 0 0 round 999px);
-  }
-
-  to {
-    clip-path: inset(0 0 0 0 round 999px);
-  }
-}
-
-@keyframes reveal-up {
-  from {
-    clip-path: inset(100% 0 0 0) fill-box;
-  }
-
-  to {
-    clip-path: inset(0 0 0 0) fill-box;
-  }
-}
-
-.plan-progress-fill {
-  animation: reveal-x var(--t-slow) var(--ease-out) both;
-}
-
 /* Chart reveals (breakdown, category bars, trend bars) live in charts.css. */

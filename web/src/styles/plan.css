@@ -114,7 +114,7 @@
 }
 
 /* The fill is scaled from its leading edge; its inline transform is the final state. The reveal runs once on mount.
-   The two-class selector outranks the clip-path reveal that motion.css gives .plan-progress-fill. */
+   The fill scales with transform only (never width). */
 .plan-progress .plan-progress-fill {
   width: 100%;
   height: 100%;
