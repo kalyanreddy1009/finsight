@@ -3,6 +3,7 @@ import { Outlet } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { BrandLockup } from "../components/BrandMark";
 import { Button } from "../components/Button";
+import { SignOutIcon } from "../components/icons";
 import { PrimaryNav } from "./PrimaryNav";
 
 export function AppShell() {
@@ -28,8 +29,12 @@ export function AppShell() {
         <BrandLockup />
         <PrimaryNav />
         <Button variant="plain" className="sign-out-button" onClick={() => void handleSignOut()} disabled={signingOut}>
-          {signingOut ? "Signing Out…" : "Sign Out"}
+          <SignOutIcon className="sign-out-icon" />
+          <span className="sign-out-label">{signingOut ? "Signing Out…" : "Sign Out"}</span>
         </Button>
+        <span className="sign-out-tooltip" aria-hidden="true">
+          Sign Out
+        </span>
       </header>
       <main id="main" className="app-main" tabIndex={-1}>
         <div className="page">
