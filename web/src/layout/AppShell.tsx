@@ -20,6 +20,8 @@ export function AppShell() {
     }
   }
 
+  const signOutLabel = signingOut ? "Signing Out…" : "Sign Out";
+
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
@@ -28,13 +30,15 @@ export function AppShell() {
       <header className="app-header">
         <BrandLockup />
         <PrimaryNav />
-        <Button variant="plain" className="sign-out-button" onClick={() => void handleSignOut()} disabled={signingOut}>
-          <SignOutIcon className="sign-out-icon" />
-          <span className="sign-out-label">{signingOut ? "Signing Out…" : "Sign Out"}</span>
-        </Button>
-        <span className="sign-out-tooltip" aria-hidden="true">
-          Sign Out
-        </span>
+        <div className="sign-out-slot">
+          <Button variant="plain" className="sign-out-button" onClick={() => void handleSignOut()} disabled={signingOut}>
+            <SignOutIcon className="sign-out-icon" />
+            <span className="sign-out-label">{signOutLabel}</span>
+          </Button>
+          <span className="sign-out-tooltip" aria-hidden="true">
+            {signOutLabel}
+          </span>
+        </div>
       </header>
       <main id="main" className="app-main" tabIndex={-1}>
         <div className="page">

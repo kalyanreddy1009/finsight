@@ -54,8 +54,16 @@
   padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--gutter) 0;
 }
 
-.app-header .sign-out-button {
+/* The slot holds Sign Out and its tooltip. It is a column flex box, so the button is exactly its height and the
+   tooltip (inset-block: 0) centres on the button. */
+.app-header .sign-out-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   margin-inline-start: auto;
+}
+
+.app-header .sign-out-button {
   white-space: nowrap;
   color: var(--text-secondary);
   font-size: 0.9375rem;
@@ -283,10 +291,13 @@
   }
 
   /* Icons only between 48rem and 64rem: the label stays in the DOM, visually hidden, and a tooltip shows it. */
-  .app-header .sign-out-button {
-    position: relative;
+  .app-header .sign-out-slot {
     margin-block-start: auto;
     margin-inline-start: 0;
+    width: 100%;
+  }
+
+  .app-header .sign-out-button {
     width: 100%;
     min-height: 2.75rem;
     padding: var(--space-2) 0;
