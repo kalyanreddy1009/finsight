@@ -10,7 +10,7 @@
   min-width: 2.75rem;
   padding: var(--space-2) var(--space-4);
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: var(--r-inset);
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.375rem;
@@ -20,7 +20,7 @@
   touch-action: manipulation;
   /* State tints cross-fade in 120ms; a glow fades through a pseudo-element, never an animated box-shadow. */
   transition:
-    transform var(--t-press) var(--ease-out),
+    transform var(--dur-1) var(--ease-out),
     opacity var(--t-fast) var(--ease-out),
     color var(--t-fast) var(--ease-out),
     background-color var(--t-fast) var(--ease-out),
@@ -39,22 +39,21 @@
   cursor: default;
 }
 
+/* Primary: a neon-tinted fill with a neon rim and a light label. No blur of its own: it sits inside panels. */
 .btn-primary {
-  /* Frosted accent tint: translucent blue, a bright top edge and a light label. No blur of its own: it sits inside blurred cards. */
-  background: var(--accent-glass);
-  border-color: var(--accent-glass-edge);
-  color: var(--on-accent);
-  box-shadow: inset 0 1px 0 var(--accent-glass-highlight), 0 6px 18px -8px var(--glow);
+  background: linear-gradient(180deg, rgba(92,200,255,.26), rgba(92,200,255,.16));
+  border-color: rgba(92,200,255,.55);
+  color: var(--text);
   position: relative;
 }
 
-/* Hover glow: a second shadow on a pseudo-element whose opacity fades in (box-shadow itself never animates). */
+/* Hover rim: a brighter inset ring on a pseudo-element whose opacity fades in (box-shadow itself never animates). */
 .btn-primary::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 0 1.5rem 0 var(--glow), 0 1px 2px var(--glow);
+  box-shadow: inset 0 0 0 1px var(--rim-hover);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-fast) var(--ease-out);
@@ -77,7 +76,7 @@
 }
 
 .btn-secondary {
-  background: var(--glass-strong);
+  background: var(--inset-fill);
   color: var(--text);
   border-color: var(--border-control);
 }
@@ -85,7 +84,7 @@
 /* Non-prominent: used for Sign Out and other low-stakes actions. */
 .btn-plain {
   background: transparent;
-  color: var(--accent);
+  color: var(--text-secondary);
   padding-inline: var(--space-2);
 }
 
@@ -95,11 +94,11 @@
   }
 
   .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
-    border-color: var(--accent);
+    border-color: var(--rim-hover);
   }
 
   .btn-plain:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--accent-soft);
+    background: var(--inset-fill);
   }
 }
 
@@ -126,8 +125,8 @@
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius);
-  background: var(--well);
+  border-radius: var(--r-inset);
+  background: var(--inset-fill);
   color: var(--text);
   font-size: 1rem;
   transition: border-color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out);
@@ -136,7 +135,7 @@
 /* Fine pointers only. Invalid fields keep their 2px error border, so they are left out. */
 @media (hover: hover) {
   .field-input:hover:not(:disabled, [aria-invalid="true"]) {
-    border-color: var(--accent);
+    border-color: var(--rim-hover);
   }
 }
 
@@ -201,7 +200,7 @@
   margin: auto;
   padding: 0;
   overflow-y: auto;
-  border-radius: var(--radius-xl);
+  border-radius: var(--r-panel);
   color: var(--text);
   /* Materialize on open (opacity + scale from 0.96, backdrop fade) and animate out on close, no JS timers:
      @starting-style gives the entry frame; discrete display and overlay transitions keep the dialog in the top
@@ -305,7 +304,7 @@
   margin: 0;
   border: 1.5px solid var(--border-control);
   border-radius: 0.375rem;
-  background: var(--well);
+  background: var(--inset-fill);
   cursor: pointer;
   transition:
     background-color var(--t-fast) var(--ease-out),
@@ -327,8 +326,8 @@
 
 .check-row input:checked,
 .tx-toggle input:checked {
-  border-color: var(--accent-glass-edge);
-  background: var(--accent-glass), var(--well);
+  border-color: rgba(92,200,255,.55);
+  background: linear-gradient(180deg, rgba(92,200,255,.26), rgba(92,200,255,.16));
 }
 
 .check-row input:checked::after,
@@ -345,14 +344,14 @@
 @media (hover: hover) {
   .check-row:hover input:not(:checked, :disabled),
   .tx-toggle:hover input:not(:checked, :disabled) {
-    border-color: var(--accent);
+    border-color: var(--rim-hover);
   }
 }
 
 /* Press feedback on pointer-down: a tint on an empty box, a slight darkening on a checked one. */
 .check-row:active input:not(:checked, :disabled),
 .tx-toggle:active input:not(:checked, :disabled) {
-  background: var(--accent-border);
+  background: var(--glass-fill);
 }
 
 .check-row:active input:checked:not(:disabled),

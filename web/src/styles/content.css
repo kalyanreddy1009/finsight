@@ -98,8 +98,8 @@
 
 /* Loading blocks are static tracks: no looping motion. */
 .skeleton {
-  background: var(--track);
-  border-radius: var(--radius-sm);
+  background: var(--inset-fill);
+  border-radius: var(--r-inset);
 }
 
 .skeleton-subhead {
@@ -115,7 +115,7 @@
 .skeleton-bar {
   width: 100%;
   height: 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 
 .skeleton-line {
