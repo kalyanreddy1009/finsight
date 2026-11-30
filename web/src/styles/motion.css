@@ -6,7 +6,7 @@
 
 /* Entrance (UI v2): data-enter on a real content root makes its children rise 8px and fade in over --dur-3.
    Each child is staggered 50ms per step through its inline --i (style="--i: n"; 0 when unset). Skeletons, notices
-   and dialogs are skipped. fill-mode both holds the start state through the stagger delay. It runs once per mount
+   and dialogs are skipped. fill-mode backwards holds the start state through the stagger delay and releases transform afterwards so press feedback works. It runs once per mount
    of a child, so a data refresh (same elements, new values) does not replay it. */
 @keyframes enter-rise {
   from {
@@ -21,7 +21,7 @@
 }
 
 [data-enter] > :not(dialog, .skeleton-stack, .notice) {
-  animation: enter-rise var(--dur-3) var(--ease-out) both;
+  animation: enter-rise var(--dur-3) var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * 50ms);
 }
 
