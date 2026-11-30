@@ -32,6 +32,8 @@ OUT_ROOT = BACKEND / "kaggle_out"
 BUNDLE_DIR = OUT_ROOT / "bundle"
 DATA_SRC = BACKEND / "finetune_data" / "d1"
 DATA_DIR = OUT_ROOT / "d1"
+VARIANTS_SRC = BACKEND / "finetune_data" / "v"
+VARIANT_NAME_RE = re.compile(r"[a-z]+")
 BUNDLE_SOURCES = ("app", "finetune", "scripts")
 BUNDLE_SUFFIXES = (".py", ".sql")  # .sql: app/database/migrations is read at runtime
 BUNDLE_FILES = ("pyproject.toml", "uv.lock", ".python-version")
@@ -244,22 +246,32 @@ def build_bundle() -> Path:
     return BUNDLE_DIR
 
 
-def build_data(allow_holdout: bool = False) -> Path:
-    if not DATA_SRC.is_dir():
-        raise BundleError("missing backend/finetune_data/d1; run finetune.build_dataset first")
-    pairs = _snapshot(DATA_SRC)
-    _verify_dataset(DATA_SRC, [relative for _, relative in pairs], allow_holdout)
+def _data_paths(variant: str | None) -> tuple[Path, Path, str]:
+    """Source folder, output folder and Kaggle dataset name for d1 (default) or a named variant."""
+    if variant is None:
+        return DATA_SRC, DATA_DIR, "finsight-synth-d1"
+    if not VARIANT_NAME_RE.fullmatch(variant):
+        raise BundleError(f"invalid variant name {variant!r}; use lowercase letters only")
+    return VARIANTS_SRC / variant, OUT_ROOT / variant, f"finsight-synth-{variant}"
+
+
+def build_data(allow_holdout: bool = False, variant: str | None = None) -> Path:
+    src, dest, name = _data_paths(variant)
+    if not src.is_dir():
+        raise BundleError(f"missing {src}; run finetune.build_dataset first")
+    pairs = _snapshot(src)
+    _verify_dataset(src, [relative for _, relative in pairs], allow_holdout)
     username = kaggle_username()
-    _fresh_dir(DATA_DIR)
-    _copy_pairs(pairs, DATA_DIR)
+    _fresh_dir(dest)
+    _copy_pairs(pairs, dest)
     try:
-        copied = [relative for _, relative in _snapshot(DATA_DIR)]
-        _verify_dataset(DATA_DIR, copied, allow_holdout)
+        copied = [relative for _, relative in _snapshot(dest)]
+        _verify_dataset(dest, copied, allow_holdout)
     except BundleError:
-        shutil.rmtree(DATA_DIR)
+        shutil.rmtree(dest)
         raise
-    _write_metadata(DATA_DIR, "finsight-synth-d1", f"{username}/finsight-synth-d1")
-    return DATA_DIR
+    _write_metadata(dest, name, f"{username}/{name}")
+    return dest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,11 +282,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="data mode only: allow a sealed holdout, for eval-only uploads",
     )
+    parser.add_argument("--variant", help="data mode only: upload finetune_data/v/<variant> instead of d1")
     args = parser.parse_args(argv)
     if args.allow_holdout and args.mode != "data":
         parser.error("--allow-holdout applies to the data mode only.")
+    if args.variant and args.mode != "data":
+        parser.error("--variant applies to the data mode only.")
     try:
-        folder = build_bundle() if args.mode == "bundle" else build_data(allow_holdout=args.allow_holdout)
+        folder = (
+            build_bundle()
+            if args.mode == "bundle"
+            else build_data(allow_holdout=args.allow_holdout, variant=args.variant)
+        )
     except BundleError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

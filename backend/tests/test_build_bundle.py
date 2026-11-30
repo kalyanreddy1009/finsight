@@ -339,3 +339,16 @@ def test_bundle_junction_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(bb, "BACKEND", backend)
     with pytest.raises(bb.BundleError, match="linked_dir"):
         bb._bundle_pairs()
+
+
+def test_data_paths_for_a_variant_use_the_variant_folder_and_dataset_name():
+    src, dest, name = bb._data_paths("edge")
+    assert (src.parent.name, src.name) == ("v", "edge")
+    assert dest == bb.OUT_ROOT / "edge"
+    assert name == "finsight-synth-edge"
+
+
+@pytest.mark.parametrize("bad", ["../d1", "Edge", "edge/x", ""])
+def test_data_paths_refuse_unsafe_variant_names(bad):
+    with pytest.raises(bb.BundleError):
+        bb._data_paths(bad)
