@@ -1,0 +1,13 @@
+{
+  "id": "pavanmasani/finsight-pilot",
+  "title": "finsight-pilot",
+  "code_file": "pilot.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["pavanmasani/finsight-bundle", "pavanmasani/finsight-synth-d1"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

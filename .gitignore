@@ -17,3 +17,5 @@ docs_store/
 # Coverage output
 .coverage
 coverage/
+backend/finetune_data/
+backend/kaggle_out/
