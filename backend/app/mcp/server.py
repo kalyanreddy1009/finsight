@@ -121,10 +121,24 @@ def monthly_summary(month: _Month = None) -> dict[str, Any]:
 def list_transactions(
     start_date: Annotated[str | None, Field(description="First date, YYYY-MM-DD. Needs end_date.")] = None,
     end_date: Annotated[str | None, Field(description="Last date, YYYY-MM-DD. Needs start_date.")] = None,
-    account_id: Annotated[str | None, Field(description="Only this account id.")] = None,
-    category_id: Annotated[str | None, Field(description="Only this category id.")] = None,
+    account_id: Annotated[
+        str | None,
+        Field(
+            description="Only this account. Use the `id` of an account from accounts_and_balances; "
+            "not a bank name."
+        ),
+    ] = None,
+    category_id: Annotated[
+        str | None,
+        Field(
+            description="Only this category. Use a category_id from spending_by_category "
+            "(call it first for the same dates); not a name."
+        ),
+    ] = None,
     merchant: Annotated[str | None, Field(description="Merchant name contains this text.")] = None,
-    text: Annotated[str | None, Field(description="Description contains this text.")] = None,
+    text: Annotated[
+        str | None, Field(description="Description contains this text. Not for categories or accounts.")
+    ] = None,
     limit: Annotated[int, Field(description="Rows per page, 1 to 200.")] = tools.TX_DEFAULT_LIMIT,
     offset: Annotated[int, Field(description="Rows to skip, for paging. 0 for the first page.")] = 0,
 ) -> dict[str, Any]:

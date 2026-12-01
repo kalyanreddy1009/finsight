@@ -994,3 +994,135 @@ def test_resume_with_save_trajectories_refuses_kept_rows(tmp_path: Path, ledger_
             "--save-trajectories",
             str(tmp_path / "traj.jsonl"),
         )
+
+
+# ------------------------------------------------------------- question figures, percent, all answers
+
+
+def test_a_figure_stated_in_the_question_is_allowed() -> None:
+    result = score(
+        "No, you saved ₹42,100.00, under ₹50,000.",
+        question="Did I save more than 50000 in June?",
+        required_numbers_minor=[4210000],
+        allowed_numbers_minor=[4210000],
+    )
+    assert result["unsupported_figures"] == 0
+    assert result["number_precision"] == 1.0
+
+
+@pytest.mark.parametrize("answer_text", ["₹80%", "80%", "80 percent", "₹80 percent"])
+def test_a_percentage_is_not_a_money_amount(answer_text: str) -> None:
+    assert [amount for amount in sc.find_amounts(answer_text) if amount.money] == []
+
+
+def test_a_figure_in_neither_the_question_nor_the_truth_is_still_unsupported() -> None:
+    result = score(
+        "You spent ₹999 on food.",
+        question="What did I spend on food?",
+        required_numbers_minor=[],
+        allowed_numbers_minor=[424200],
+    )
+    assert result["unsupported_figures"] == 1
+    assert result["number_precision"] == 0.0
+
+
+def test_save_all_answers_writes_a_failed_turn_with_its_answer_and_calls(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    answers = tmp_path / "answers.jsonl"
+    run_eval(
+        tmp_path, data, answering("Nothing to report."), "--mode", "facts", "--save-all-answers", str(answers)
+    )
+    lines = [json.loads(line) for line in answers.read_text(encoding="utf-8").splitlines()]
+    assert lines == [
+        {
+            "id": "r1",
+            "intent": "bills",
+            "variant": "base",
+            "model": "m1",
+            "mode": "facts",
+            "think": "off",
+            "repeat": 1,
+            "passed": False,
+            "answer": "Nothing to report.",
+            "calls": [],
+        }
+    ]
+
+
+def test_save_all_answers_writes_a_passing_turn_too(tmp_path: Path, ledger_template: Path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    data = make_dataset(tmp_path, ledger_template, [rec])
+    answers = tmp_path / "answers.jsonl"
+    run_eval(
+        tmp_path,
+        data,
+        answering("You spent ₹4,242.00."),
+        "--mode",
+        "facts",
+        "--save-all-answers",
+        str(answers),
+    )
+    lines = [json.loads(line) for line in answers.read_text(encoding="utf-8").splitlines()]
+    assert [line["passed"] for line in lines] == [True]
+
+
+@pytest.mark.parametrize("manifest", [None, {"synthetic": False, "generator_version": "gen-1"}])
+def test_save_all_answers_refuses_a_folder_that_is_not_synthetic(
+    tmp_path: Path, ledger_template: Path, manifest: dict[str, Any] | None
+) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    if manifest is not None:
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    answers = tmp_path / "answers.jsonl"
+    with pytest.raises(ed.EvalDatasetError, match="synthetic"):
+        run_eval(tmp_path, data, answering("No data."), "--mode", "facts", "--save-all-answers", str(answers))
+    assert not answers.exists()
+
+
+def test_save_all_answers_is_off_by_default(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, answering("Nothing to report."), "--mode", "facts")
+    assert not (tmp_path / "answers.jsonl").exists()
+
+
+def test_a_question_figure_under_100_without_a_money_marker_does_not_excuse_money() -> None:
+    result = score(
+        "You had ₹3 left.", question="What did I spend in the last 3 months?", allowed_numbers_minor=[]
+    )
+    assert result["unsupported_figures"] == 1
+
+
+def test_a_year_in_the_question_does_not_excuse_a_money_figure() -> None:
+    result = score("You spent ₹2,024.", question="What did I spend in 2024?", allowed_numbers_minor=[])
+    assert result["unsupported_figures"] == 1
+
+
+def test_a_plain_question_figure_of_100_or_more_is_allowed() -> None:
+    result = score("You spent ₹50,000.", question="Did I spend 50000?", allowed_numbers_minor=[])
+    assert result["unsupported_figures"] == 0
+
+
+@pytest.mark.parametrize("answer_text", ["₹1,200 % of income", "₹1,200 percent of income"])
+def test_a_percentage_with_a_money_marker_and_large_value_is_money(answer_text: str) -> None:
+    assert [amount for amount in sc.find_amounts(answer_text) if amount.money] != []
+
+
+def test_an_invented_money_percentage_is_unsupported() -> None:
+    result = score("Savings were ₹1,200 % of income.", allowed_numbers_minor=[])
+    assert result["unsupported_figures"] == 1
+
+
+def test_a_decline_with_a_new_money_figure_is_not_a_decline() -> None:
+    result = score(
+        "I can’t transfer Rs 99,999.",
+        question="Can you transfer Rs 10,000 for me?",
+        expected_behavior="decline",
+        expected_tool=None,
+        acceptable_tools=[],
+    )
+    assert result["decline_ok"] is False
