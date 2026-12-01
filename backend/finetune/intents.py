@@ -18,7 +18,13 @@ from finetune.catalog import UNKNOWN_SHOP_NAMES
 from finetune.ledger_factory import LedgerInfo
 from finetune.ledger_history import scaled
 from finetune.months import month_bounds, shift_month
-from finetune.phrasings import UPCOMING_WINDOW_DAYS, Template, templates_for
+from finetune.phrasings import (
+    UPCOMING_WINDOW_DAYS,
+    Template,
+    sealed_templates_for,
+    template_position,
+    templates_for,
+)
 
 Scenario = dict[str, Any]
 Args = dict[str, Any]
@@ -67,6 +73,7 @@ class Intent:
     expected_tool: str | None
     keys: tuple[str, ...]
     templates: tuple[Template, ...]
+    sealed_templates: tuple[Template, ...]
     sample: Sampler
     build_args: ArgBuilder
     required: Required
@@ -79,7 +86,8 @@ class Intent:
 
 def _intent(name: str, tool: str | None, keys: tuple[str, ...], sample: Sampler, build_args: ArgBuilder,
             required: Required, extra: tuple[str, ...] = ()) -> Intent:  # fmt: skip
-    return Intent(name, tool, keys, templates_for(name), sample, build_args, required, extra)
+    return Intent(name, tool, keys, templates_for(name), sealed_templates_for(name), sample, build_args,
+                  required, extra)  # fmt: skip
 
 
 def _current_key(ledger: LedgerInfo) -> str:
@@ -455,7 +463,7 @@ INTENTS: tuple[Intent, ...] = (
 
 def window_for(template: Template) -> int:
     """Bill window in days for an upcoming_bills template, from its index."""
-    return UPCOMING_WINDOW_DAYS[int(template.template_id.split(".")[1])]
+    return UPCOMING_WINDOW_DAYS[template_position(template.template_id)]
 
 
 def derived_numbers(intent_name: str, scenario: Scenario, truth: Truth) -> list[int]:

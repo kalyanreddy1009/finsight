@@ -14,6 +14,7 @@ from finetune.intents import INTENTS
 from finetune.ledger_factory import build_ledger
 from finetune.ledger_history import LedgerKnobs
 from finetune.months import month_bounds
+from finetune.phrasings import SEALED_ID_OFFSET
 from finetune.splits import _normal_question, assert_no_cross_variant_leakage, load_dataset
 from finetune.splits import main as check_main
 from finetune.tool_calls import call_tool
@@ -207,9 +208,15 @@ def test_edge_empty_category_has_zero_spend_in_one_month(tmp_path):
 
 
 def test_base_against_sealed_has_no_question_shared_with_sealed_val_or_test(built):
-    # Sealed households reuse phrasing templates, so their train questions overlap base train. Only the
-    # sealed val and test splits are compared, and the real build has no overlap with those.
+    # The sealed holdout uses its own phrasings, so no base question text appears in its val or test.
     assert_no_cross_variant_leakage(built["base"], built["sealed"])
+
+
+def test_sealed_records_use_only_sealed_template_ids_and_base_records_only_base_ids(built):
+    for record in _records(built["sealed"]):
+        assert int(record["template_id"].split(".")[1]) >= SEALED_ID_OFFSET
+    for record in _records(built["base"]):
+        assert int(record["template_id"].split(".")[1]) < SEALED_ID_OFFSET
 
 
 def test_cross_variant_check_fails_when_a_ledger_seed_overlaps(built, scale_same_seed):
