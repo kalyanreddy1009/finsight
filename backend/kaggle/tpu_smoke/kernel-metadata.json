@@ -1,0 +1,14 @@
+{
+  "id": "pavanmasani/finsight-tpu-smoke",
+  "title": "finsight-tpu-smoke",
+  "code_file": "tpu_smoke.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["pavanmasani/finsight-synth-base"],
+  "competition_sources": [],
+  "kernel_sources": []
+}
