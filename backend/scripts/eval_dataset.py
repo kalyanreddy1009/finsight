@@ -8,6 +8,8 @@ only, never answer text. Money is compared in Decimal rupees; the dataset lists 
 --think on turns on model thinking; --temperature and --repeats set sampling. Each repeat uses seed+N and a
 record passes only if every repeat passes. Records with history get those earlier turns first. With
 --save-trajectories, each passing run's full exchange is written too, but only for a synthetic dataset.
+With --save-all-answers PATH, every scored turn is written as one JSON line (answer text and tool calls),
+passed or not; it is off by default.
 """
 
 import argparse
@@ -220,6 +222,17 @@ def _write_if_every_repeat_passed(
     trajectories.flush()
 
 
+def _answer_line(job: Job, row: Row, turn: Turn) -> Row:
+    """One scored turn for --save-all-answers: the answer text, whether it passed, and the calls it made."""
+    return {
+        "id": job.record.id,
+        "intent": job.record.intent,
+        "passed": row["passed"],
+        "answer": turn.answer,
+        "calls": [{"name": call.name, "arguments": call.arguments} for call in turn.outcomes],
+    }
+
+
 def _run_model(
     client: httpx.Client,
     model: str,
@@ -229,9 +242,11 @@ def _run_model(
     stamp: dict[str, Any],
     settings: Settings,
     trajectories: Any | None,
+    answers: Any | None,
 ) -> None:
     """One unscored warm-up, then each pending run. A model that does not load marks its runs failed.
-    With trajectories given, a record's runs are written only when every one of its repeats passed."""
+    With trajectories given, a record's runs are written only when every one of its repeats passed.
+    With answers given, every scored turn is written, passed or not."""
     try:
         me.chat(client, model, [{"role": "user", "content": me.WARM_UP_PROMPT}])
         load_error = None
@@ -249,6 +264,9 @@ def _run_model(
             row, turn = _run_one(client, model, job, settings, paths[job.record.id])
         sink.write(json.dumps({**row, **stamp}, ensure_ascii=False) + "\n")
         sink.flush()
+        if answers is not None and turn is not None:
+            answers.write(json.dumps(_answer_line(job, row, turn), ensure_ascii=False) + "\n")
+            answers.flush()
         if trajectories is not None:
             group = runs_by_record[(job.mode, job.record.id)]
             group.append((row, job, turn))
@@ -373,6 +391,10 @@ def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
         if args.save_trajectories is not None:
             mode = "a" if args.resume else "w"
             trajectories = stack.enter_context(args.save_trajectories.open(mode, encoding="utf-8"))
+        answers = None
+        if args.save_all_answers is not None:
+            mode = "a" if args.resume else "w"
+            answers = stack.enter_context(args.save_all_answers.open(mode, encoding="utf-8"))
         for model in args.models:
             pending = [
                 job
@@ -380,7 +402,7 @@ def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
                 if _identity(model, job.mode, job.record.id, settings.think, job.repeat) not in done
             ]
             if pending:
-                _run_model(client, model, pending, paths, sink, stamp, settings, trajectories)
+                _run_model(client, model, pending, paths, sink, stamp, settings, trajectories, answers)
 
 
 def collapse_repeats(rows: Sequence[Row]) -> list[Row]:
@@ -584,6 +606,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--save-trajectories",
         type=Path,
         help="JSONL of passing runs' full exchanges; synthetic datasets only",
+    )
+    parser.add_argument(
+        "--save-all-answers",
+        type=Path,
+        help="JSONL with one line per scored turn (answer, pass or fail, and tool calls); off by default",
     )
     args = parser.parse_args(argv)
     if args.results is None:
