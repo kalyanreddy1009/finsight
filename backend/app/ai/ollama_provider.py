@@ -13,7 +13,8 @@ STATUS_TIMEOUT_SECONDS = 2.0
 MAX_RESPONSE_BYTES = 64 * 1024
 KEEP_ALIVE = "2m"
 TEMPERATURE = 0.2
-NUM_CTX = 4096
+# Facts prompts with the answer, and tool results, need more than 4096; 8192 fits a 4 GB GPU with qwen3.5:2b.
+NUM_CTX = 8192
 
 UNREACHABLE = "UNREACHABLE"
 MODEL_MISSING = "MODEL_MISSING"

@@ -106,7 +106,7 @@ def test_chat_request_shape_and_schema_format() -> None:
         "stream": False,
         "think": False,
         "keep_alive": "2m",
-        "options": {"temperature": 0.2, "num_ctx": 4096},
+        "options": {"temperature": 0.2, "num_ctx": 8192},
     }
     assert str(seen[0].url) == f"{URL}/api/chat"
     schema = {"type": "object"}

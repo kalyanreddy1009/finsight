@@ -224,7 +224,7 @@ def test_facts_request_uses_the_app_messages_and_fixed_options(ro: sqlite3.Conne
     me.ask_facts(ctx, "llama3.2:3b", me.QUESTIONS[0])
     body = seen[0]
     assert body["messages"][0]["content"].startswith(assistant.SYSTEM_PROMPT)
-    assert body["options"] == {"temperature": 0, "seed": 42, "num_ctx": 4096}
+    assert body["options"] == {"temperature": 0, "seed": 42, "num_ctx": 8192}
     assert "tools" not in body
 
 
