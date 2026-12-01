@@ -5,8 +5,9 @@ Runs as a Kaggle script kernel (2x GPU and internet on). Inputs are the private 
 dataset is located by the "variant" key in its manifest.json. Sealed holdout folders (manifest
 "holdout": true, or a HOLDOUT_DO_NOT_TRAIN file) are refused. One Ollama server runs on port 11434
 using both GPUs. Each training variant is evaluated in order; passing trajectories are saved for SFT.
-Everything is written to /kaggle/working/teacher, and summary.json is printed at the end. A failed
-variant is recorded and the run goes on. No variant starts after the time budget is spent.
+Everything is written to /kaggle/working/teacher (a top-up run: its topup/ folder), and summary.json
+is printed at the end. A failed variant is recorded and the run goes on. No variant starts after the
+time budget is spent.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import traceback
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,18 @@ HOLDOUT_MARKER = "HOLDOUT_DO_NOT_TRAIN"
 TRAIN_FILE = "train.jsonl"
 MODEL = "qwen3.5:35b-a3b"
 SAMPLE_PER_INTENT = 20  # thinking on costs ~3x tokens per row
+# Top-up run: fresh questions for intents the last run left short of training examples.
+# Empty dict = the original full run (SAMPLE_PER_INTENT for every intent).
+TOPUP_QUOTA: dict[str, int] = {
+    "account_balances": 47,
+    "transactions_by_category": 26,
+    "category_vs_last_month": 13,
+    "upcoming_bills": 12,
+    "transactions_by_account": 11,
+    "merchant_spend": 10,
+    "budget_month": 5,
+}
+TOPUP_DIR = "topup"
 SEED = 20261201
 TIME_BUDGET_S = 10.5 * 3600
 TIME_BUDGET_HARD_S = 11.5 * 3600
@@ -248,7 +261,26 @@ def warm_model() -> str:
     return run(["ollama", "ps"], env=server_env())
 
 
-def eval_command(variant: str, data_root: Path = DATA, out_root: Path = TEACHER) -> list[str]:
+def out_root_for(quota: Mapping[str, int]) -> Path:
+    """A top-up run writes to its own folder so the full run's results stay separate."""
+    return TEACHER / TOPUP_DIR if quota else TEACHER
+
+
+def sampling_args(quota: Mapping[str, int]) -> list[str]:
+    if not quota:
+        return ["--sample-per-intent", str(SAMPLE_PER_INTENT)]
+    intent_quota = ",".join(f"{name}={count}" for name, count in sorted(quota.items()))
+    return ["--intent-quota", intent_quota, "--exclude-sample-per-intent", str(SAMPLE_PER_INTENT)]
+
+
+def eval_command(
+    variant: str,
+    data_root: Path = DATA,
+    out_root: Path | None = None,
+    quota: Mapping[str, int] | None = None,
+) -> list[str]:
+    quota = TOPUP_QUOTA if quota is None else quota
+    out_root = out_root_for(quota) if out_root is None else out_root
     return [
         "uv", "run", "--no-sync", "python", "scripts/eval_dataset.py",
         "--data", str(data_root / variant / TRAIN_FILE),
@@ -256,7 +288,7 @@ def eval_command(variant: str, data_root: Path = DATA, out_root: Path = TEACHER)
         "--mode", "tools",
         "--think", "on",
         "--temperature", "0",
-        "--sample-per-intent", str(SAMPLE_PER_INTENT),
+        *sampling_args(quota),
         "--seed", str(SEED),
         "--ollama-url", OLLAMA_URL,
         "--out", str(out_root / f"{variant}.md"),
@@ -309,9 +341,12 @@ def evaluate(variant: str, timeout_s: float) -> None:
     run(eval_command(variant), cwd=BUNDLE, env={**ENV, "UV_NO_SYNC": "1"}, timeout=timeout_s)
 
 
-def variant_summary(variant: str, status: str, seconds: float, out_root: Path = TEACHER) -> dict[str, Any]:
+def variant_summary(
+    variant: str, status: str, seconds: float, out_root: Path | None = None
+) -> dict[str, Any]:
     """What one variant produced, read from its files. Partial trajectories of a failed run still count.
     A variant whose results exist but where every run errored is reported as failed."""
+    out_root = out_root_for(TOPUP_QUOTA) if out_root is None else out_root
     rows, corrupt = load_rows(results_path(variant, out_root))
     scored = [row for row in rows if row["error"] != NOT_APPLICABLE]
     if status == "ok" and rows and all(row["error"] is not None for row in rows):
@@ -333,11 +368,12 @@ def run_variants(
     """Evaluates the variants in order. Once the time budget is spent, or one variant hits the hard
     timeout, the rest are recorded as skipped."""
     summaries: dict[str, dict[str, Any]] = {}
+    out_root = out_root_for(TOPUP_QUOTA)
     out_of_time = False
     for variant in VARIANTS:
         if out_of_time or now() - started > TIME_BUDGET_S:
             out_of_time = True
-            summaries[variant] = variant_summary(variant, SKIPPED_BUDGET, 0.0)
+            summaries[variant] = variant_summary(variant, SKIPPED_BUDGET, 0.0, out_root)
             continue
         began = now()
         name = f"eval_{variant}"
@@ -345,7 +381,7 @@ def run_variants(
         stage(steps, name, partial(evaluate, variant, remaining))
         status = steps.get(name, "failed: not run")
         out_of_time = status == TIMED_OUT_STATUS
-        summaries[variant] = variant_summary(variant, status, now() - began)
+        summaries[variant] = variant_summary(variant, status, now() - began, out_root)
     return summaries
 
 
@@ -375,6 +411,7 @@ def build_summary(
         "variants": variants,
         "total_trajectories": sum(variant["trajectories"] for variant in variants.values()),
         "elapsed_seconds": round(elapsed_seconds, 1),
+        "topup_quota": dict(TOPUP_QUOTA),
     }
 
 
@@ -404,10 +441,12 @@ def run_pipeline(steps: dict[str, str], started: float) -> tuple[dict[str, dict[
 def main() -> int:
     started = time.perf_counter()
     TEACHER.mkdir(parents=True, exist_ok=True)
+    out_root = out_root_for(TOPUP_QUOTA)
+    out_root.mkdir(parents=True, exist_ok=True)
     steps: dict[str, str] = {}
     variants, ollama_version = run_pipeline(steps, started)
     summary = build_summary(steps, variants, gpu_names(), ollama_version, time.perf_counter() - started)
-    (TEACHER / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    (out_root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     log(json.dumps(summary, indent=2))
     log(f"TEACHER_DONE total_trajectories={summary['total_trajectories']}")
     complete = all(variant["status"] == "ok" for variant in variants.values())

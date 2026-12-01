@@ -3,6 +3,7 @@
 No network: Ollama calls go through an httpx MockTransport. Each record gets a copy of one tiny ledger.
 """
 
+import argparse
 import json
 import shutil
 from collections import Counter
@@ -263,6 +264,80 @@ def test_sample_per_intent_keeps_a_small_intent_whole() -> None:
     records = [loaded(id="a1", intent="A"), loaded(id="c1", intent="C")]
     chosen = ed.select_records(records, limit=None, sample_per_intent=2, seed=7)
     assert sorted(item.id for item in chosen) == ["a1", "c1"]
+
+
+def four_each_of_three_intents() -> list[sc.EvalRecord]:
+    return [loaded(id=f"{intent}{n}", intent=intent) for intent in "ABC" for n in range(4)]
+
+
+def test_intent_quota_picks_exactly_k_per_named_intent_and_nothing_else() -> None:
+    records = four_each_of_three_intents()
+    chosen = ed.select_records(records, None, None, seed=7, intent_quota={"A": 2, "C": 1})
+    assert Counter(item.intent for item in chosen) == {"A": 2, "C": 1}
+
+
+def test_intent_quota_excludes_the_records_of_the_previous_sample() -> None:
+    records = four_each_of_three_intents()
+    previous = {item.id for item in ed.select_records(records, None, 2, seed=7)}
+    chosen = ed.select_records(
+        records, None, None, seed=7, intent_quota={"A": 2, "B": 2}, exclude_sample_per_intent=2
+    )
+    assert chosen
+    assert not {item.id for item in chosen} & previous
+
+
+def test_intent_quota_is_deterministic_for_the_same_inputs() -> None:
+    records = four_each_of_three_intents()
+    first = ed.select_records(records, None, None, seed=7, intent_quota={"A": 2, "B": 1})
+    again = ed.select_records(records, None, None, seed=7, intent_quota={"A": 2, "B": 1})
+    assert [item.id for item in first] == [item.id for item in again]
+
+
+def test_intent_quota_naming_an_unknown_intent_raises_with_its_name() -> None:
+    records = four_each_of_three_intents()
+    with pytest.raises(ed.EvalDatasetError, match="ghost"):
+        ed.select_records(records, None, None, seed=7, intent_quota={"ghost": 1})
+
+
+def test_intent_quota_larger_than_the_available_records_takes_all_remaining() -> None:
+    records = [loaded(id="a1", intent="A"), loaded(id="a2", intent="A"), loaded(id="a3", intent="A")]
+    chosen = ed.select_records(
+        records, None, None, seed=7, intent_quota={"A": 5}, exclude_sample_per_intent=1
+    )
+    previous = {item.id for item in ed.select_records(records, None, 1, seed=7)}
+    assert sorted(item.id for item in chosen) == sorted({"a1", "a2", "a3"} - previous)
+
+
+def test_select_records_without_a_quota_is_unchanged() -> None:
+    records = four_each_of_three_intents()
+    chosen = ed.select_records(records, limit=None, sample_per_intent=None, seed=7)
+    assert [item.id for item in chosen] == [item.id for item in records]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("a=2,b=3", {"a": 2, "b": 3}), (" a = 2 ", {"a": 2})],
+)
+def test_intent_quota_argument_parses_name_count_pairs(value: str, expected: dict[str, int]) -> None:
+    assert ed._intent_quota(value) == expected
+
+
+@pytest.mark.parametrize("value", ["", "a", "a=0", "a=x", "=2", "a=1,a=2", "a=1,,b=2"])
+def test_intent_quota_argument_rejects_malformed_input(value: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        ed._intent_quota(value)
+
+
+def test_parse_args_rejects_intent_quota_with_sample_per_intent(tmp_path: Path) -> None:
+    argv = ["--data", str(tmp_path / "e.jsonl"), "--models", "m1", "--out", str(tmp_path / "r.md")]
+    with pytest.raises(SystemExit):
+        ed.parse_args([*argv, "--intent-quota", "a=2", "--sample-per-intent", "2"])
+
+
+def test_parse_args_rejects_exclude_without_intent_quota(tmp_path: Path) -> None:
+    argv = ["--data", str(tmp_path / "e.jsonl"), "--models", "m1", "--out", str(tmp_path / "r.md")]
+    with pytest.raises(SystemExit):
+        ed.parse_args([*argv, "--exclude-sample-per-intent", "2"])
 
 
 # ------------------------------------------------------------- money
