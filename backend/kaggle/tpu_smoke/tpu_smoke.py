@@ -12,6 +12,7 @@ Worker mode:  tpu_smoke.py --worker <path>     Reload check:  tpu_smoke.py --ver
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -571,6 +572,22 @@ def shard_params(model: Any, mesh: Any, shards: int, xs: Any) -> int:
     return sharded
 
 
+def use_xla_checkpointing(model: Any, checkpoint_fn: Any) -> int:
+    """Point every checkpointed layer at torch_xla's checkpoint.
+
+    torch.utils.checkpoint looks up a `torch.xla` device module that torch_xla 2.8 does not register,
+    so the first backward pass fails with "module 'torch' has no attribute 'xla'".
+    """
+    count = 0
+    for module in model.modules():
+        if hasattr(module, "_gradient_checkpointing_func"):
+            module._gradient_checkpointing_func = checkpoint_fn
+            count += 1
+    if count == 0:
+        raise StepError("no gradient-checkpointed layers found; transformers changed how it checkpoints")
+    return count
+
+
 def load_model(path_name: str, state: dict[str, Any]) -> None:
     import torch
     import torch_xla.core.xla_model as xm
@@ -591,7 +608,14 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
         model = AutoModelForCausalLM.from_pretrained(HF_REPO, torch_dtype=torch.bfloat16)
     model.config.use_cache = False
     # Recompute activations in backward: otherwise every layer keeps its attention scores and HBM runs out.
-    model.gradient_checkpointing_enable()
+    from torch_xla.utils.checkpoint import checkpoint as xla_checkpoint
+
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
+    # Reentrant checkpointing only gives gradients if the layer inputs need them; LoRA freezes the embeddings.
+    model.enable_input_require_grads()
+    state["checkpointed_layers"] = use_xla_checkpointing(
+        model, functools.partial(xla_checkpoint, use_reentrant=True)
+    )
     if path_name == "lora_single_chip":
         from peft import LoraConfig, get_peft_model
 
@@ -644,6 +668,7 @@ def train(path_name: str, state: dict[str, Any], metrics: dict[str, Any]) -> Non
     metrics["learning_rate"] = LEARNING_RATE[path_name]
     metrics["sharded_params"] = state.get("sharded_params")
     metrics["chips"] = state.get("chips", 1)
+    metrics["checkpointed_layers"] = state.get("checkpointed_layers")
 
 
 def peak_hbm(state: dict[str, Any], metrics: dict[str, Any]) -> None:
