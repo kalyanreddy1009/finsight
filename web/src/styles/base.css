@@ -66,20 +66,20 @@ a {
 /* v3 type scale (docs/ui-v3-spec.md §2). Weight and size carry hierarchy; no all-caps labels. */
 .hero-figure {
   font-family: var(--font-display);
-  font-size: clamp(2.5rem, 5vw, 3.5rem);
-  line-height: 1.05;
-  font-weight: 650;
-  letter-spacing: -0.03em;
+  font-size: clamp(3rem, 6vw, 4.5rem);
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
 .page-title,
 .large-title {
   font-family: var(--font-display);
-  font-size: 1.75rem;
-  line-height: 2.25rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: clamp(1.75rem, 2.6vw, 2.5rem);
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
 }
 
 .title,
@@ -153,10 +153,10 @@ a {
   gap: var(--s-2);
   min-height: 1.5rem;
   margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 1.25rem;
+  line-height: 1.625rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
   text-transform: none;
   color: var(--text);
 }
@@ -173,14 +173,16 @@ a {
   border: 0;
 }
 
-/* Keyboard focus: a 2px accent ring, offset 2px. */
+/* Keyboard focus (HushScreen): a 2px white ring with a soft halo. */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--surface-3);
 }
 
-/* Panel (UI v3): a solid surface with a 1px decorative line. Content never blurs; only chrome does.
-   .panel is the v3 name; the older component class names share the recipe until their stylesheets are rewritten. */
+/* Panel (UI v3, HushScreen glass frame): translucent white over the ambient backdrop, a bright 1px edge, a specular
+   top light and a soft drop shadow. No backdrop-filter: the backdrop is already soft. Only chrome blurs.
+   .panel is the v3 name; older component class names share the recipe until their stylesheets are rewritten. */
 .panel,
 .card,
 .accounts-section,
@@ -195,8 +197,9 @@ a {
   min-width: 0;
   padding: var(--panel-pad);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--frame-edge);
   border-radius: var(--r-panel);
+  box-shadow: var(--frame-shadow);
   color: var(--text);
   text-decoration: none;
 }
@@ -208,17 +211,20 @@ a {
   }
 }
 
-/* Interactive panels: the border brightens on hover; no lift. */
+/* Interactive panels lift 2px and brighten their edge on hover (HushScreen tiles). */
 a.card,
 button.card,
 .card.is-interactive {
-  transition: border-color var(--dur-1) var(--ease-out);
+  transition: transform var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
 }
 
-a.card:hover,
-button.card:hover,
-.card.is-interactive:hover {
-  border-color: var(--control-edge);
+@media (hover: hover) and (pointer: fine) {
+  a.card:hover,
+  button.card:hover,
+  .card.is-interactive:hover {
+    transform: translateY(-2px);
+    border-color: var(--chrome-edge);
+  }
 }
 
 /* Inset: a well inside a panel. */
@@ -227,20 +233,23 @@ button.card:hover,
   border-radius: var(--r-control);
 }
 
-/* Floating layer (chrome): sidebar, tab bar, sticky header, dialogs, menus. The only place blur is used. */
+/* Floating layer (chrome): sidebar, tab bar, sticky header, dialogs, menus. HushScreen regular glass: fill + sheen,
+   bright edge, specular top light, shadow, and the only backdrop blur in the app. */
 .primary-nav,
 .app-header,
 .app-dialog,
 .chrome {
-  background: var(--chrome-fill);
+  background-color: var(--chrome-fill);
+  background-image: var(--chrome-sheen);
   border: 1px solid var(--chrome-edge);
+  box-shadow: inset 0 1px 0 var(--chrome-specular), var(--shadow-float);
   -webkit-backdrop-filter: var(--chrome-filter);
   backdrop-filter: var(--chrome-filter);
   color: var(--text);
 }
 
 .app-dialog {
-  box-shadow: var(--shadow-float);
+  box-shadow: inset 0 1px 0 var(--chrome-specular), var(--shadow-panel);
 }
 
 /* Links that are cards press in slightly on :active. */
@@ -251,7 +260,7 @@ a.card:active {
 /* Without backdrop-filter support, chrome is the solid surface. */
 @supports not (backdrop-filter: blur(1px)) {
   :root {
-    --chrome-fill: var(--surface);
+    --chrome-fill: var(--surface-solid);
   }
 }
 
@@ -295,10 +304,11 @@ a.card:active {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border-radius: var(--r-chip);
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--chip-hue, var(--cat-other)) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip-hue, var(--cat-other)) 30%, transparent);
   color: var(--chip-hue, var(--cat-other));
 }
 

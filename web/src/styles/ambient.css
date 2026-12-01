@@ -1,6 +1,7 @@
-/* Ambient background (UI v3): a fixed, static plane on --bg with one soft blue field at the top, so the frosted
-   chrome has something to frost. Decorative only: no animation, no pointer events, not in the accessibility tree.
-   contrast.test.ts reads the stop colour and checks text over it at its peak alpha. */
+/* Ambient backdrop (UI v3, HushScreen frosted mode): fixed and static. Four large colour fields (tokens --amb-*)
+   on --bg under a dark scrim, standing in for HushScreen's blurred artwork. The glass frames above it are
+   translucent white, so they pick this light up without a backdrop-filter. No animation, no pointer events.
+   contrast.test.ts composites every text token over each field at its peak with the scrim. */
 
 body::before {
   content: "";
@@ -8,12 +9,18 @@ body::before {
   inset: 0;
   z-index: -2;
   pointer-events: none;
-  background-image: radial-gradient(ellipse 80% 45% at 50% -12%, rgba(56,132,255,.10), transparent 70%);
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--amb-scrim), var(--amb-scrim)),
+    radial-gradient(ellipse 65% 60% at 12% -5%, var(--amb-blue), transparent 70%),
+    radial-gradient(ellipse 55% 55% at 92% 8%, var(--amb-violet), transparent 70%),
+    radial-gradient(ellipse 60% 55% at 5% 105%, var(--amb-teal), transparent 70%),
+    radial-gradient(ellipse 55% 50% at 95% 100%, var(--amb-indigo), transparent 70%);
 }
 
 /* Reduced transparency and increased contrast: the flat page colour only. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   body::before {
-    display: none;
+    background-image: none;
   }
 }

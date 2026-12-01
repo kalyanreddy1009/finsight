@@ -76,25 +76,28 @@ function ratio(first: Rgb, second: Rgb): number {
 const t = (name: string): Rgba => token(BASE_BLOCK, name);
 
 const ambientRules = ambientCss.replace(/\/\*[\s\S]*?\*\//g, "");
-const AMBIENT_STOPS: readonly Rgba[] = Array.from(
-  ambientRules.matchAll(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/g),
-  (match) => ({ rgb: [Number(match[1]), Number(match[2]), Number(match[3])] as const, alpha: Number(match[4]) }),
-);
+const AMBIENT_FIELDS = Array.from(ambientRules.matchAll(/radial-gradient\([^)]*var\(--(amb-[a-z]+)\)/g), (match) => match[1] ?? "");
 
 const BG = t("bg").rgb;
+const SCRIM = t("amb-scrim");
+// The backdrop: the page alone, and each ambient field at its peak under the scrim (ambient.css draws the scrim on top).
 const pages: Array<readonly [string, Rgb]> = [
-  ["the page", BG],
-  ...AMBIENT_STOPS.map((stop, index): readonly [string, Rgb] => [`the ambient field ${index + 1} at its peak`, over(stop, BG)]),
+  ["the page", over(SCRIM, BG)],
+  ...AMBIENT_FIELDS.map((field): readonly [string, Rgb] => [`the ${field} field at its peak`, over(SCRIM, over(t(field), BG))]),
 ];
 
-// Content sits on the page or on a solid surface; chrome is the translucent fill over the page.
-const SURFACES: Array<readonly [string, Rgb]> = [
-  ...pages,
-  ["--surface", t("surface").rgb],
-  ["--surface-2", t("surface-2").rgb],
-  ["--surface-3", t("surface-3").rgb],
-  ...pages.map(([place, page]): readonly [string, Rgb] => [`chrome over ${place}`, over(t("chrome-fill"), page)]),
-];
+// Content sits in a glass frame (--surface over the backdrop), in a well or hover row inside a frame, or on chrome.
+const frame = (page: Rgb): Rgb => over(t("surface"), page);
+const SURFACES: Array<readonly [string, Rgb]> = [];
+for (const [place, page] of pages) {
+  SURFACES.push(
+    [place, page],
+    [`a frame over ${place}`, frame(page)],
+    [`a well in a frame over ${place}`, over(t("surface-2"), frame(page))],
+    [`a hover row in a frame over ${place}`, over(t("surface-3"), frame(page))],
+    [`chrome over ${place}`, over(t("chrome-fill"), page)],
+  );
+}
 
 const TEXT_ROLES = ["text", "text-2", "text-3", "accent", "positive", "negative", "warning"] as const;
 const CATEGORY_HUES = [
@@ -109,9 +112,10 @@ describe("dark-only tokens", () => {
     expect(tokensCss).not.toMatch(/color-scheme:[^;]*light/);
   });
 
-  it("ambient layer is static: one radial field, no animation, no transition", () => {
+  it("ambient layer is static: four colour fields under a scrim, no animation, no transition", () => {
     expect(ambientRules).not.toMatch(/animation|transition|@keyframes/);
-    expect(AMBIENT_STOPS).toHaveLength(1);
+    expect(AMBIENT_FIELDS).toHaveLength(4);
+    expect(ambientRules).toContain("linear-gradient(var(--amb-scrim), var(--amb-scrim))");
   });
 
   it("the legacy block follows the v3 block and the media blocks follow both", () => {
@@ -131,7 +135,12 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
     }
 
     it(`input and button edges (--control-edge) on ${place} are at least ${MIN_GRAPHIC_RATIO}:1`, () => {
-      expect(ratio(t("control-edge").rgb, backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+      expect(ratio(over(t("control-edge"), backdrop), backdrop)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+    });
+
+    it(`the primary pill label on ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+      const pill = over(t("primary-fill"), backdrop);
+      expect(ratio(t("on-primary").rgb, pill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
     });
   }
 
@@ -139,39 +148,54 @@ describe("design token contrast (WCAG 2.x, computed from token values)", () => {
     expect(ratio(t("on-accent").rgb, t("accent").rgb)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
   });
 
-  it(`--accent text on the accent wash over --surface is at least ${MIN_TEXT_RATIO}:1`, () => {
-    const wash = over(t("accent-wash"), t("surface").rgb);
-    expect(ratio(t("accent").rgb, wash)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
-  });
-
-  for (const hue of CATEGORY_HUES) {
-    it(`--${hue} on --surface and --surface-2 is at least ${MIN_GRAPHIC_RATIO}:1`, () => {
-      expect(ratio(t(hue).rgb, t("surface").rgb)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
-      expect(ratio(t(hue).rgb, t("surface-2").rgb)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+  for (const [place, page] of pages) {
+    it(`--accent text on the accent wash in a frame over ${place} is at least ${MIN_TEXT_RATIO}:1`, () => {
+      const wash = over(t("accent-wash"), frame(page));
+      expect(ratio(t("accent").rgb, wash)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
     });
+
+    for (const hue of CATEGORY_HUES) {
+      it(`--${hue} in a frame over ${place} is at least ${MIN_GRAPHIC_RATIO}:1`, () => {
+        expect(ratio(t(hue).rgb, frame(page))).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+      });
+    }
   }
 });
 
 describe("accessibility fallbacks", () => {
+  const SOLID_NAMES = ["surface", "surface-2", "surface-3", "chrome-fill"] as const;
+
   for (const [name, block] of [["reduced transparency", REDUCED_BLOCK], ["increased contrast", CONTRAST_BLOCK]] as const) {
-    it(`${name}: chrome is opaque with no blur`, () => {
-      expect(token(block, "chrome-fill").alpha).toBe(OPAQUE);
+    it(`${name}: every surface is opaque and chrome has no blur or sheen`, () => {
+      for (const surface of SOLID_NAMES) {
+        expect(token(block, surface).alpha).toBe(OPAQUE);
+      }
       expect(rawToken(block, "chrome-filter")).toBe("none");
+      expect(rawToken(block, "chrome-sheen")).toBe("none");
     });
+
+    for (const surface of SOLID_NAMES) {
+      for (const role of ["text", "text-2", "text-3"] as const) {
+        it(`${name}: --${role} on the solid --${surface} is at least ${MIN_TEXT_RATIO}:1`, () => {
+          const fill = token(block, surface).rgb;
+          const textBlock = name === "increased contrast" ? CONTRAST_BLOCK : BASE_BLOCK;
+          expect(ratio(over(token(textBlock, role), fill), fill)).toBeGreaterThanOrEqual(MIN_TEXT_RATIO);
+        });
+      }
+    }
   }
 
   for (const role of ["text", "text-2", "text-3"] as const) {
-    it(`increased contrast: --${role} on --surface is at least ${ENHANCED_TEXT_RATIO}:1`, () => {
-      const surface = t("surface").rgb;
-      expect(ratio(token(CONTRAST_BLOCK, role).rgb, surface)).toBeGreaterThanOrEqual(ENHANCED_TEXT_RATIO);
+    it(`increased contrast: --${role} on the solid --surface is at least ${ENHANCED_TEXT_RATIO}:1`, () => {
+      const fill = token(CONTRAST_BLOCK, "surface").rgb;
+      expect(ratio(over(token(CONTRAST_BLOCK, role), fill), fill)).toBeGreaterThanOrEqual(ENHANCED_TEXT_RATIO);
     });
   }
 
-  it(`increased contrast: lines are at least ${MIN_GRAPHIC_RATIO}:1 and control edges stronger than default`, () => {
-    const surface = t("surface").rgb;
-    expect(ratio(token(CONTRAST_BLOCK, "line").rgb, surface)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
-    expect(ratio(token(CONTRAST_BLOCK, "control-edge").rgb, surface)).toBeGreaterThan(
-      ratio(t("control-edge").rgb, surface),
-    );
+  it(`increased contrast: hairlines are at least ${MIN_GRAPHIC_RATIO}:1 and edges stronger than default`, () => {
+    const fill = token(CONTRAST_BLOCK, "surface").rgb;
+    expect(ratio(over(token(CONTRAST_BLOCK, "line"), fill), fill)).toBeGreaterThanOrEqual(MIN_GRAPHIC_RATIO);
+    expect(token(CONTRAST_BLOCK, "control-edge").alpha).toBeGreaterThan(t("control-edge").alpha);
+    expect(token(CONTRAST_BLOCK, "frame-edge").alpha).toBeGreaterThan(t("frame-edge").alpha);
   });
 });

@@ -7,30 +7,50 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces, darkest to lightest. */
-  --bg: #07090D;
-  --surface: #0F1218;
-  --surface-2: #161A22;
-  --surface-3: #1D222C;
+  /* Page and ambient (ambient.css). A deep base under vivid colour fields and a dark scrim, like HushScreen's
+     blurred-artwork backdrop: it gives the glass frames something to catch light from. */
+  --bg: #0A0C11;
+  --amb-blue: rgba(56,132,255,.48);
+  --amb-violet: rgba(124,92,255,.42);
+  --amb-teal: rgba(20,184,166,.34);
+  --amb-indigo: rgba(37,70,190,.45);
+  --amb-scrim: rgba(0,0,0,.42);
 
-  /* Lines. --line is decorative; --control-edge bounds inputs and buttons (3:1 on every surface). */
-  --line: #262C37;
-  --control-edge: #6B7483;
+  /* Glass frames (content layer): translucent white over the pre-blurred backdrop, no backdrop-filter needed.
+     --surface is the panel fill, --surface-2 an inner well or row hover, --surface-3 a track or pressed row. */
+  --surface: rgba(255,255,255,.08);
+  --surface-2: rgba(255,255,255,.06);
+  --surface-3: rgba(255,255,255,.10);
+  --surface-solid: #1C1E24;
+  --frame-edge: rgba(255,255,255,.18);
+  --frame-specular: rgba(255,255,255,.22);
+  --frame-shadow: inset 0 1px 0 var(--frame-specular), 0 10px 30px rgba(0,0,0,.18);
 
-  /* Text. */
-  --text: #F2F4F7;
-  --text-2: #A3ABB8;
-  --text-3: #808998;
+  /* Lines. --line is a hairline; --control-edge bounds inputs (3:1 on every backdrop). */
+  --line: rgba(255,255,255,.12);
+  --control-edge: rgba(255,255,255,.50);
 
-  /* Accent: primary action, selection, focus, today, links. */
+  /* Text: white at stepped opacities. */
+  --text: rgba(255,255,255,.94);
+  --text-2: rgba(255,255,255,.78);
+  --text-3: rgba(255,255,255,.68);
+
+  /* Primary action: the white pill with a dark label (HushScreen / tv.apple.com). */
+  --primary-fill: rgba(255,255,255,.92);
+  --primary-hover: #FFFFFF;
+  --primary-pressed: rgba(255,255,255,.78);
+  --on-primary: #0A0C11;
+
+  /* Accent (FinSight blue): selection, focus, today, links, data. Not the primary button. */
   --accent: #5CC8FF;
   --accent-strong: #8AD8FF;
   --on-accent: #04121B;
+  --accent-glow: 0 0 16px rgba(92,200,255,.45);
   --accent-wash: rgba(92,200,255,.12);
 
   /* Status. Colour carries meaning only; text or an icon always repeats it. Spending is neutral, not red. */
   --positive: #5FE07A;
-  --negative: #FF8A80;
+  --negative: #FFB0A9;
   --warning: #FFB340;
 
   /* Category hues: chip glyphs and bar fills, never body text. */
@@ -45,12 +65,17 @@
   --cat-income: #5FE07A;
   --cat-other: #A3ABB8;
 
-  /* Floating layer (chrome) only. */
-  --chrome-fill: rgba(15,18,24,.72);
-  --chrome-filter: blur(20px) saturate(180%);
-  --chrome-edge: rgba(255,255,255,.08);
-  --shadow-float: 0 12px 40px rgba(0,0,0,.45);
-  --scrim: rgba(0,0,0,.6);
+  /* Floating layer (chrome): sidebar, tab bar, sticky header, dialogs, menus, tooltip, composer.
+     HushScreen "regular glass" in its frosted mode: fill + sheen + bright edge + specular top light + shadow. */
+  --chrome-fill: rgba(28,30,36,.55);
+  --chrome-filter: blur(32px) saturate(160%);
+  --chrome-edge: rgba(255,255,255,.22);
+  --chrome-specular: rgba(255,255,255,.30);
+  --chrome-sheen: linear-gradient(180deg, rgba(255,255,255,.09) 0%, rgba(255,255,255,0) 42%);
+  --shadow-float: 0 8px 28px rgba(0,0,0,.28);
+  --shadow-lift: 0 22px 44px -12px rgba(0,0,0,.7), 0 8px 18px rgba(0,0,0,.35);
+  --shadow-panel: 0 30px 80px rgba(0,0,0,.55);
+  --scrim: rgba(0,0,0,.55);
 
   /* Type. */
   --font-ui: -apple-system, blinkmacsystemfont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", roboto, sans-serif;
@@ -67,8 +92,9 @@
   --s-8: 4rem;
 
   /* Shape. */
-  --r-panel: 16px;
-  --r-control: 10px;
+  --r-panel: 20px;
+  --r-hero: 28px;
+  --r-control: 12px;
   --r-chip: 999px;
 
   /* Layout. */
@@ -88,7 +114,7 @@
 
   /* ---- Legacy names (v1/v2), mapped onto v3. Remove once no stylesheet uses them. ---- */
   --ink: var(--bg);
-  --ink-raised: var(--surface);
+  --ink-raised: var(--surface-solid);
   --surface-grouped: var(--bg);
   --glass: var(--surface);
   --glass-fill: var(--surface);
@@ -98,8 +124,8 @@
   --glass-blur: 20px;
   --glass-filter: var(--chrome-filter);
   --nav-glass-filter: var(--chrome-filter);
-  --glass-sheen: none;
-  --glass-specular: transparent;
+  --glass-sheen: var(--chrome-sheen);
+  --glass-specular: var(--chrome-specular);
   --glass-floating-edge: var(--chrome-edge);
   --inset-fill: var(--surface-2);
   --well: var(--surface-2);
@@ -134,8 +160,7 @@
   --nav-active-shadow: none;
   --nav-active-filter: none;
   --shadow-raised: none;
-  --shadow-panel: var(--shadow-float);
-  --space-1: var(--s-1);
+    --space-1: var(--s-1);
   --space-2: var(--s-2);
   --space-3: var(--s-3);
   --space-4: var(--s-4);
@@ -192,25 +217,33 @@
   }
 }
 
-/* Reduced transparency: chrome becomes the solid surface, no blur. */
+/* Reduced transparency: every translucent surface becomes solid, no blur, no ambient fields (ambient.css). */
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --chrome-fill: #0F1218;
+    --surface: #1C1E24;
+    --surface-2: #23262D;
+    --surface-3: #2C3038;
+    --chrome-fill: #1C1E24;
     --chrome-filter: none;
-    --chrome-edge: #6B7483;
+    --chrome-sheen: none;
   }
 }
 
-/* Increased contrast: solid chrome, brighter text, lines become control edges. */
+/* Increased contrast: solid surfaces, stronger edges and text. */
 @media (prefers-contrast: more) {
   :root {
-    --chrome-fill: #0F1218;
+    --surface: #14161B;
+    --surface-2: #1C1E24;
+    --surface-3: #2C3038;
+    --chrome-fill: #14161B;
     --chrome-filter: none;
-    --chrome-edge: #6B7483;
-    --line: #6B7483;
-    --control-edge: #9AA3B2;
+    --chrome-sheen: none;
+    --frame-edge: rgba(255,255,255,.6);
+    --chrome-edge: rgba(255,255,255,.6);
+    --line: rgba(255,255,255,.45);
+    --control-edge: rgba(255,255,255,.8);
     --text: #FFFFFF;
-    --text-2: #C9CFD8;
-    --text-3: #B4BBC6;
+    --text-2: rgba(255,255,255,.88);
+    --text-3: rgba(255,255,255,.80);
   }
 }
