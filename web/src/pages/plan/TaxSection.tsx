@@ -3,6 +3,7 @@ import { getTaxSummary, type TaxSummary, type TaxSummarySection } from "../../ap
 import { LoadError } from "../../components/LoadError";
 import { SelectField } from "../../components/SelectField";
 import { useLoader } from "../../hooks/useLoader";
+import { Money } from "../../components/Money";
 import { formatMinor } from "../../lib/money";
 import { taxSectionLabel } from "../transactions/transactionLabels";
 import { ProgressBar } from "./ProgressBar";
@@ -13,9 +14,9 @@ export function TaxSection() {
   const [currentFy] = useState(() => fyForDate(new Date()));
   const [fy, setFy] = useState(currentFy);
   return (
-    <section className="plan-section" aria-labelledby="tax-heading">
-      <div className="plan-section-header">
-        <h2 id="tax-heading" className="plan-section-title">
+    <section className="plan-block" aria-labelledby="tax-heading">
+      <div className="plan-block-head">
+        <h2 id="tax-heading" className="section-title">
           Tax
         </h2>
         <div className="plan-fy-select">
@@ -28,7 +29,9 @@ export function TaxSection() {
           />
         </div>
       </div>
-      <TaxBody key={fy} fy={fy} />
+      <div className="panel">
+        <TaxBody key={fy} fy={fy} />
+      </div>
     </section>
   );
 }
@@ -54,7 +57,7 @@ function TaxSummaryView({ summary }: { summary: TaxSummary }) {
   const sections = summary.sections.filter((section) => section.tax_section !== "NONE");
   if (sections.length === 0) {
     return (
-      <p className="empty-state">
+      <p className="caption">
         No tax-tagged transactions in this year. Set a tax section on a transaction to see it here.
       </p>
     );
@@ -62,15 +65,15 @@ function TaxSummaryView({ summary }: { summary: TaxSummary }) {
   return (
     <>
       <div className="plan-tax-summary">
-        <span className="secondary-text">
+        <span className="caption">
           {formatPlanDate(summary.start_date)} to {formatPlanDate(summary.end_date)}
         </span>
         <span className="plan-tax-total">
-          <span className="secondary-text">Total</span>
-          <span className="num plan-tax-total-amount">{formatMinor(summary.total_minor)}</span>
+          <span className="caption">Total</span>
+          <Money minor={summary.total_minor} className="plan-tax-total-amount" />
         </span>
       </div>
-      <ul className="row-list">
+      <ul className="plan-rows">
         {sections.map((section) => (
           <TaxSectionRow key={section.tax_section} section={section} />
         ))}
@@ -79,28 +82,28 @@ function TaxSummaryView({ summary }: { summary: TaxSummary }) {
   );
 }
 
-// Same row shape as the budget category rows: name and amounts on line 1, the bar at full width, then a note.
+// One row per section: name and note on the left, used against the limit on the right, the bar beneath.
 function TaxSectionRow({ section }: { section: TaxSummarySection }) {
   const label = taxSectionLabel(section.tax_section);
   const limit = section.limit_minor;
   const count = section.transaction_count;
   const countText = `${count} ${count === 1 ? "transaction" : "transactions"}`;
   return (
-    <li className="row plan-budget-row">
-      <div className="row-main">
-        <div className="plan-budget-line">
+    <li className="plan-line">
+      <div className="plan-line-head">
+        <div className="plan-line-main">
           <span className="row-title">{label}</span>
-          {limit === null ? (
-            <span className="num plan-tax-amount">{formatMinor(section.total_minor)}</span>
-          ) : (
-            <span className="num plan-budget-figures">
-              {formatMinor(section.total_minor)} of {formatMinor(limit)}
-            </span>
-          )}
+          <span className="caption">{limit === null ? countText : `${countText} · Old regime limit`}</span>
         </div>
-        {limit === null ? null : <ProgressBar label={`${label} used`} percent={usedPercent(section.total_minor, limit)} />}
-        <span className="secondary-text">{limit === null ? countText : `${countText} · Old regime limit`}</span>
+        {limit === null ? (
+          <Money minor={section.total_minor} className="plan-tax-amount" />
+        ) : (
+          <span className="caption plan-line-figures num">
+            {formatMinor(section.total_minor)} of {formatMinor(limit)}
+          </span>
+        )}
       </div>
+      {limit === null ? null : <ProgressBar label={`${label} used`} percent={usedPercent(section.total_minor, limit)} size="sm" />}
     </li>
   );
 }

@@ -6,6 +6,7 @@ import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { BudgetSection } from "./BudgetSection";
+import { moneyText } from "./testMoney";
 
 vi.mock("../../api/budgets", () => ({ getBudget: vi.fn(), saveBudget: vi.fn(), deleteBudget: vi.fn() }));
 
@@ -59,12 +60,13 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget });
     render(<BudgetSection categories={categories} />);
 
-    expect(await screen.findByText("spent of ₹50,000.00")).toBeTruthy();
-    expect(screen.getByText("₹42,000.00")).toBeTruthy();
-    expect(screen.getByText("84% used · ₹8,000.00 left")).toBeTruthy();
+    expect(await screen.findByText("of ₹50,000 · ₹42,000 spent")).toBeTruthy();
+    expect(screen.getByText(moneyText("₹8,000"))).toBeTruthy();
+    expect(document.querySelector(".plan-budget-figure")?.textContent).toBe("₹8,000 left");
     const bar = screen.getByRole("progressbar", { name: "Budget used" });
     expect(bar.getAttribute("aria-valuenow")).toBe("84");
     expect(bar.classList.contains("is-over")).toBe(false);
+    expect(bar.classList.contains("is-warn")).toBe(false);
     expect(screen.getByRole("progressbar", { name: "Food used" }).classList.contains("is-over")).toBe(false);
     expect(screen.getByRole("progressbar", { name: "Fun used" }).classList.contains("is-over")).toBe(true);
     expect(screen.getByText("₹9,000.00 of ₹10,000.00")).toBeTruthy();
@@ -73,11 +75,12 @@ describe("BudgetSection", () => {
     expect(getBudget).toHaveBeenCalledWith("2026-11");
   });
 
-  it("states how far the total is over budget in words", async () => {
+  it("states how far the total is over budget in words and warns on the bar from 90 percent", async () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: { ...budget, spent_minor: 5350000 } });
     render(<BudgetSection categories={categories} />);
 
-    expect(await screen.findByText("₹3,500.00 over budget")).toBeTruthy();
+    await screen.findByText("of ₹50,000 · ₹53,500 spent");
+    expect(document.querySelector(".plan-budget-figure")?.textContent).toBe("₹3,500 over");
     expect(screen.getByRole("progressbar", { name: "Budget used" }).classList.contains("is-over")).toBe(true);
   });
 
@@ -85,8 +88,8 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
     render(<BudgetSection categories={categories} />);
 
-    expect(await screen.findByText("No budget for November 2026 yet. Set a total limit to see how much you have spent.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set Budget" })).toBeTruthy();
+    expect(await screen.findByText("No budget for November 2026 yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Set budget" })).toBeTruthy();
   });
 
   it("shows an error with a retry that loads the budget", async () => {
@@ -96,7 +99,7 @@ describe("BudgetSection", () => {
 
     expect(await screen.findByText("Could not load this budget. Check your connection and try again.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Try Again" }));
-    expect(await screen.findByText("spent of ₹50,000.00")).toBeTruthy();
+    expect(await screen.findByText("of ₹50,000 · ₹42,000 spent")).toBeTruthy();
   });
 
   it("loads the next month when Next month is pressed", async () => {
@@ -116,7 +119,7 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
     vi.mocked(saveBudget).mockResolvedValue({ month: "2026-11", budget: null });
     render(<BudgetSection categories={categories} />);
-    await user.click(await screen.findByRole("button", { name: "Set Budget" }));
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
     const dialog = screen.getByRole("dialog", { name: "Set Budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "50000.50");
@@ -135,7 +138,7 @@ describe("BudgetSection", () => {
     const user = userEvent.setup();
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
     render(<BudgetSection categories={categories} />);
-    await user.click(await screen.findByRole("button", { name: "Set Budget" }));
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
     const dialog = screen.getByRole("dialog", { name: "Set Budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "1000");
@@ -150,13 +153,15 @@ describe("BudgetSection", () => {
   it("disables Set Budget and Edit Budget while the categories are not loaded", async () => {
     vi.mocked(getBudget).mockResolvedValueOnce({ month: "2026-11", budget: null });
     const { unmount } = render(<BudgetSection categories={null} />);
-    expect(((await screen.findByRole("button", { name: "Set Budget" })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await screen.findByRole("button", { name: "Set budget" })) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Categories are still loading.")).toBeTruthy();
     unmount();
 
     vi.mocked(getBudget).mockResolvedValueOnce({ month: "2026-11", budget });
     render(<BudgetSection categories={null} />);
-    expect(((await screen.findByRole("button", { name: "Edit Budget" })) as HTMLButtonElement).disabled).toBe(true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
+    expect(screen.getByRole("menuitem", { name: "Edit budget" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("keeps a category outside the spending list and every threshold when saving", async () => {
@@ -164,7 +169,8 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget });
     vi.mocked(saveBudget).mockResolvedValue({ month: "2026-11", budget });
     render(<BudgetSection categories={categories} />);
-    await user.click(await screen.findByRole("button", { name: "Edit Budget" }));
+    await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
 
     const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
     await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
@@ -185,9 +191,10 @@ describe("BudgetSection", () => {
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget });
     vi.mocked(deleteBudget).mockResolvedValue();
     render(<BudgetSection categories={categories} />);
-    await screen.findByText("spent of ₹50,000.00");
+    await screen.findByText("of ₹50,000 · ₹42,000 spent");
 
-    await user.click(screen.getByRole("button", { name: "Remove Budget" }));
+    await user.click(screen.getByRole("button", { name: "More actions for the November 2026 budget" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove budget" }));
     const dialog = screen.getByRole("dialog", { name: "Remove Budget" });
     expect(deleteBudget).not.toHaveBeenCalled();
 

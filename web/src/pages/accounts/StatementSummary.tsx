@@ -1,4 +1,5 @@
 import type { Statement, StatementImportError, StatementRow } from "../../api/statements";
+import { Money } from "../../components/Money";
 import { formatMinor } from "../../lib/money";
 import { periodText } from "./format";
 import { ReconciliationWarning } from "./ReconciliationWarning";
@@ -16,22 +17,38 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
   const difference = statement.reconciliation_diff_minor;
   const needsCheck = (difference !== null && difference !== 0) || importErrors.length > 0;
   return (
-    <section className="card accounts-section" aria-labelledby="summary-heading">
-      <h2 id="summary-heading" className="section-title">
-        Summary
-      </h2>
-      <dl className="summary-list">
-        <SummaryItem label="File" value={statement.original_filename} />
-        <SummaryItem label="Period" value={periodText(statement.statement_start_date, statement.statement_end_date)} />
-        <SummaryItem label="Opening balance" value={formatMinor(statement.opening_balance_minor)} />
-        <SummaryItem label="Closing balance" value={formatMinor(statement.closing_balance_minor)} />
-        <SummaryItem
-          label="Rows"
-          value={`${rows.length} in total, ${pending} pending, ${duplicates} duplicate, ${rejected} rejected`}
-        />
-        <SummaryItem label="Reconciliation" value={reconciliationText(difference)} />
-      </dl>
-      {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
+    <section className="accounts-block" aria-labelledby="summary-heading">
+      <div className="accounts-block-head">
+        <h2 id="summary-heading" className="section-title">
+          Summary
+        </h2>
+      </div>
+      <div className="panel">
+        <dl className="summary-metrics">
+          <div className="summary-metric">
+            <dt className="caption">Opening balance</dt>
+            <dd className="metric">
+              <Money minor={statement.opening_balance_minor} />
+            </dd>
+          </div>
+          <div className="summary-metric">
+            <dt className="caption">Closing balance</dt>
+            <dd className="metric">
+              <Money minor={statement.closing_balance_minor} />
+            </dd>
+          </div>
+        </dl>
+        <dl className="summary-list">
+          <SummaryItem label="File" value={statement.original_filename} />
+          <SummaryItem label="Period" value={periodText(statement.statement_start_date, statement.statement_end_date)} />
+          <SummaryItem
+            label="Rows"
+            value={`${rows.length} in total, ${pending} pending, ${duplicates} duplicate, ${rejected} rejected`}
+          />
+          <SummaryItem label="Reconciliation" value={reconciliationText(difference)} />
+        </dl>
+        {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
+      </div>
     </section>
   );
 }
@@ -49,7 +66,7 @@ function reconciliationText(difference: number | null): string {
 function SummaryItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="summary-item">
-      <dt>{label}</dt>
+      <dt className="caption">{label}</dt>
       <dd>{value}</dd>
     </div>
   );

@@ -1,5 +1,5 @@
 import type { Account, UserAccountSubtype } from "../../api/types";
-import { formatMinor } from "../../lib/money";
+import { formatMinor, formatWholeRupees } from "../../lib/money";
 
 export const SUBTYPE_LABELS: Record<UserAccountSubtype, string> = {
   BANK_SAVINGS: "Savings account",
@@ -23,11 +23,11 @@ interface SubtypeGroup {
 }
 
 const SUBTYPE_GROUPS: readonly SubtypeGroup[] = [
-  { title: "Bank & Cash", subtypes: ["BANK_SAVINGS", "BANK_CURRENT", "CASH", "WALLET"] },
+  { title: "Bank & cash", subtypes: ["BANK_SAVINGS", "BANK_CURRENT", "CASH", "WALLET"] },
   { title: "Cards", subtypes: ["CREDIT_CARD"] },
   { title: "Loans", subtypes: ["LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"] },
   {
-    title: "Investments & Other",
+    title: "Investments & other",
     subtypes: ["INVESTMENT_DEMAT", "INVESTMENT_MF", "FIXED_DEPOSIT", "PF_EPF_PPF", "PHYSICAL_ASSET"],
   },
 ];
@@ -83,9 +83,16 @@ export function assetAccounts(accounts: readonly Account[]): Account[] {
 }
 
 export interface Utilisation {
+  // Owed as a share of the limit, rounded; it can pass 100.
+  percent: number;
   barPercent: number;
   text: string;
+  // The bar colour: accent, then warning from 30%, then negative from 75%.
+  tone: "accent" | "warning" | "negative";
 }
+
+const UTILISATION_WARN_PERCENT = 30;
+const UTILISATION_HIGH_PERCENT = 75;
 
 // Card utilisation: owed as a share of the credit limit. The text carries the number; the bar is decoration.
 export function utilisationFor(account: Account): Utilisation | null {
@@ -95,8 +102,29 @@ export function utilisationFor(account: Account): Utilisation | null {
   }
   const owed = Math.abs(account.current_balance_minor);
   const percent = Math.round((owed * 100) / limit);
+  const tone = percent >= UTILISATION_HIGH_PERCENT ? "negative" : percent >= UTILISATION_WARN_PERCENT ? "warning" : "accent";
   return {
+    percent,
     barPercent: Math.min(Math.max(percent, 0), 100),
-    text: `${percent}% of ${formatMinor(limit)} limit`,
+    text: `${percent}% of ${formatWholeRupees(limit)} limit`,
+    tone,
   };
+}
+
+export interface GroupTotal {
+  minor: number;
+  // True when every account in the group is a liability, so the total reads as an amount owed.
+  owed: boolean;
+}
+
+// The group total shown beside its title: balances for assets, amounts owed for liabilities.
+export function groupTotal(accounts: readonly Account[]): GroupTotal {
+  const minor = accounts.reduce((sum, account) => sum + (isOwed(account) ? Math.abs(account.current_balance_minor) : account.current_balance_minor), 0);
+  return { minor, owed: accounts.length > 0 && accounts.every(isOwed) };
+}
+
+// First letter of the institution, or of the account name when there is none: the institution chip.
+export function institutionInitial(account: Account): string {
+  const source = (account.institution ?? "").trim() || account.name.trim();
+  return source.charAt(0).toUpperCase() || "?";
 }

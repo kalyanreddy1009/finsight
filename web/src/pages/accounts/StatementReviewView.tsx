@@ -4,6 +4,7 @@ import { getStatementReview } from "../../api/statements";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { CommitPanel } from "./CommitPanel";
 import { LoadError } from "../../components/LoadError";
+import { PageHeader } from "../../components/PageHeader";
 import { StatementRows } from "./StatementRows";
 import { StatementSummary } from "./StatementSummary";
 import { useLoader } from "../../hooks/useLoader";
@@ -22,14 +23,16 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
   const categoryList = categories.state.status === "ready" ? categories.state.data : [];
   return (
     <div className="accounts-page">
-      <header className="page-header">
-        <Link className="btn btn-plain" to=".">
-          Back to Accounts
-        </Link>
-        <h1 className="title">Statement review</h1>
-      </header>
+      <PageHeader
+        title="Statement review"
+        meta={
+          <Link className="back-link" to=".">
+            Back to Accounts
+          </Link>
+        }
+      />
       {state.status === "loading" ? (
-        <p className="empty-state" role="status">
+        <p className="caption" role="status">
           Loading statement…
         </p>
       ) : null}

@@ -14,16 +14,16 @@ const GROUPS: ReadonlyArray<{ type: Category["category_type"]; title: string; em
 
 export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps) {
   return (
-    <section className="plan-section" aria-labelledby="categories-heading">
-      <div className="plan-section-header">
-        <h2 id="categories-heading" className="plan-section-title">
+    <section className="plan-block" aria-labelledby="categories-heading">
+      <div className="plan-block-head">
+        <h2 id="categories-heading" className="section-title">
           Categories
         </h2>
-        <Button onClick={onAdd}>
-          Add Category
+        <Button className="plan-btn-sm" onClick={onAdd}>
+          Add category
         </Button>
       </div>
-      <div className="plan-groups">
+      <div className="panel plan-groups">
         {GROUPS.map((group) => {
           const items = categories.filter((category) => category.category_type === group.type);
           return (
@@ -32,9 +32,9 @@ export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps)
                 {group.title}
               </h3>
               {items.length === 0 ? (
-                <p className="empty-state">{group.empty}</p>
+                <p className="caption">{group.empty}</p>
               ) : (
-                <ul className="row-list">
+                <ul className="plan-rows">
                   {items.map((category) => (
                     <CategoryRow key={category.id} category={category} />
                   ))}
@@ -51,7 +51,7 @@ export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps)
 function CategoryRow({ category }: { category: Category }) {
   const meta = categoryMetaFor(category);
   return (
-    <li className="row plan-category-row">
+    <li className="plan-category-row">
       <span className="row-title plan-category-name">{category.name}</span>
       {meta.length > 0 ? (
         <div className="plan-tags">

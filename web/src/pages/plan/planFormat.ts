@@ -5,6 +5,9 @@ import { formatMinor } from "../../lib/money";
 import { isIsoDate } from "../accounts/format";
 
 const DUE_DATE_FORMAT = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const SHORT_DATE_FORMAT = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
+const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric" });
+const MS_PER_DAY = 86_400_000;
 const MONTH_FORMAT = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" });
 const NEAR_LIMIT_WORDS = "Near limit";
 const OVER_LIMIT_WORDS = "Over limit";
@@ -28,6 +31,37 @@ export function formatPlanDate(iso: string): string {
   }
   const [year = 0, month = 1, day = 1] = iso.split("-").map(Number);
   return DUE_DATE_FORMAT.format(new Date(year, month - 1, day));
+}
+
+function parseIsoParts(iso: string): [number, number, number] {
+  const [year = 0, month = 1, day = 1] = iso.split("-").map(Number);
+  return [year, month, day];
+}
+
+// "2026-12-05" becomes "5 Dec" (the date chip on a bill row).
+export function formatShortDate(iso: string): string {
+  if (!isIsoDate(iso)) {
+    return iso;
+  }
+  const [year, month, day] = parseIsoParts(iso);
+  return SHORT_DATE_FORMAT.format(new Date(year, month - 1, day));
+}
+
+// "2027-03-31" becomes "Mar 2027" (a goal's "by Mar 2027").
+export function formatMonthYear(iso: string): string {
+  if (!isIsoDate(iso)) {
+    return iso;
+  }
+  const [year, month, day] = parseIsoParts(iso);
+  return MONTH_YEAR_FORMAT.format(new Date(year, month - 1, day));
+}
+
+// Whole calendar days from `today` to the ISO date; negative once it has passed. Calendar dates only, no timezone shift.
+export function daysUntil(iso: string, today: Date): number {
+  const [year, month, day] = parseIsoParts(iso);
+  const due = Date.UTC(year, month - 1, day);
+  const start = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((due - start) / MS_PER_DAY);
 }
 
 function parseMonthKey(key: string): [number, number] {

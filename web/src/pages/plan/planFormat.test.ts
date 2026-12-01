@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { fyForDate, fyLabel, fyOptions } from "./taxForm";
 import {
   budgetLineFor,
+  daysUntil,
+  formatMonthYear,
+  formatShortDate,
   formatPlanDate,
   frequencyLabel,
   limitStatusFor,
@@ -107,5 +110,20 @@ describe("budget summary line", () => {
   it("handles a zero limit without dividing", () => {
     expect(budgetLineFor(0, 0)).toBe("0% used · ₹0.00 left");
     expect(budgetLineFor(100, 0)).toBe("100% used · ₹1.00 over");
+  });
+});
+
+describe("short dates", () => {
+  it("formats the chip date and the goal month without a year or day", () => {
+    expect(formatShortDate("2026-12-05")).toBe("5 Dec");
+    expect(formatMonthYear("2027-03-31")).toBe("Mar 2027");
+    expect(formatShortDate("garbage")).toBe("garbage");
+  });
+
+  it("counts calendar days from today, negative once past", () => {
+    const today = new Date(2026, 11, 1, 23, 30);
+    expect(daysUntil("2026-12-01", today)).toBe(0);
+    expect(daysUntil("2026-12-04", today)).toBe(3);
+    expect(daysUntil("2026-11-29", today)).toBe(-2);
   });
 });

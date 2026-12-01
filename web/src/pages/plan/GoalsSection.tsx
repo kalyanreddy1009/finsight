@@ -43,49 +43,57 @@ export function GoalsSection() {
   }
 
   return (
-    <section className="plan-section" aria-labelledby="goals-heading">
-      <div className="plan-section-header">
-        <h2 id="goals-heading" className="plan-section-title">
+    <section className="plan-block" aria-labelledby="goals-heading">
+      <div className="plan-block-head">
+        <h2 id="goals-heading" className="section-title">
           Goals
         </h2>
-        {hasGoals ? <Button onClick={() => setDialog({ goal: null })}>Add Goal</Button> : null}
+        {hasGoals ? (
+          <Button className="plan-btn-sm" onClick={() => setDialog({ goal: null })}>
+            Add goal
+          </Button>
+        ) : null}
       </div>
-      <p className="secondary-text">Money set aside for active goals is held back from Safe to Spend.</p>
-      {state.status === "loading" ? (
-        <p className="empty-state" role="status">
-          Loading goals…
-        </p>
-      ) : null}
-      {state.status === "error" ? (
-        <LoadError message="Could not load your goals. Check your connection and try again." onRetry={loader.reload} />
-      ) : null}
-      {state.status === "ready" && state.data.length === 0 ? (
-        <div className="empty-block">
-          <p className="empty-state">No goals yet. Add a goal to start setting money aside for it.</p>
-          <Button onClick={() => setDialog({ goal: null })}>Add Goal</Button>
-        </div>
-      ) : null}
-      {state.status === "ready" && state.data.length > 0 ? (
-        <ul className="row-list">
-          {state.data.map((goal) => (
-            <GoalRow
-              key={goal.id}
-              goal={goal}
-              busy={busyId === goal.id}
-              confirming={confirmId === goal.id}
-              onEdit={() => setDialog({ goal })}
-              onAskDelete={() => setConfirmId(goal.id)}
-              onCancelDelete={() => setConfirmId(null)}
-              onDelete={() => void handleDelete(goal)}
-            />
-          ))}
-        </ul>
-      ) : null}
-      {actionError ? (
-        <p className="field-error" role="alert">
-          {actionError}
-        </p>
-      ) : null}
+      <div className="panel">
+        <p className="caption">Money set aside for active goals is held back from Safe to Spend.</p>
+        {state.status === "loading" ? (
+          <p className="empty-state" role="status">
+            Loading goals…
+          </p>
+        ) : null}
+        {state.status === "error" ? (
+          <LoadError message="Could not load your goals. Check your connection and try again." onRetry={loader.reload} />
+        ) : null}
+        {state.status === "ready" && state.data.length === 0 ? (
+          <div className="plan-empty">
+            <p className="caption">No goals yet. Add a goal to start setting money aside for it.</p>
+            <Button className="plan-btn-sm" onClick={() => setDialog({ goal: null })}>
+              Add goal
+            </Button>
+          </div>
+        ) : null}
+        {state.status === "ready" && state.data.length > 0 ? (
+          <ul className="plan-rows">
+            {state.data.map((goal) => (
+              <GoalRow
+                key={goal.id}
+                goal={goal}
+                busy={busyId === goal.id}
+                confirming={confirmId === goal.id}
+                onEdit={() => setDialog({ goal })}
+                onAskDelete={() => setConfirmId(goal.id)}
+                onCancelDelete={() => setConfirmId(null)}
+                onDelete={() => void handleDelete(goal)}
+              />
+            ))}
+          </ul>
+        ) : null}
+        {actionError ? (
+          <p className="field-error" role="alert">
+            {actionError}
+          </p>
+        ) : null}
+      </div>
       <GoalDialog
         open={dialog !== null}
         goal={dialog?.goal ?? null}

@@ -1,69 +1,60 @@
-/* Plan tab: category groups, budget, bills and goals. Sizes are rem; colors come from tokens.
-   Section cards are the shared glass recipe (base.css); section labels are the shared eyebrow. */
+/* Plan (UI v3, docs/ui-v3-spec.md section 6): four calm blocks, each a section title with its action and one glass
+   panel (.panel, base.css). Colours come from tokens; only transform and opacity animate. */
 
 .plan-page {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
+  gap: var(--s-6);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-/* A header that holds a labelled field (the tax year selector) centres the eyebrow on the field, so the
-   title and the selector share one row. */
-.plan-section-header:has(.field) {
-  align-items: center;
+/* The categories root stays mounted across loading, error and loaded; it adds no gap of its own. */
+.plan-categories {
+  display: contents;
 }
 
-.plan-section-header:has(.field) > * {
-  min-height: 0;
-}
-
-.plan-group {
+.plan-block {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--s-3);
+  min-width: 0;
 }
 
-.plan-group-title {
-  margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.plan-category-row {
-  min-height: 2.75rem;
-}
-
-/* Month switcher: two icon buttons either side of the month, always on one row. */
-.plan-month-nav {
+.plan-block-head {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 2.75rem;
+  min-width: 0;
 }
 
-.btn.plan-month-step {
+/* Small buttons keep the 44px target; only the type and padding shrink. */
+.btn.plan-btn-sm {
+  padding-inline: var(--s-4);
+  font-size: 0.875rem;
+}
+
+.btn.plan-icon-btn {
   flex: none;
   width: 2.75rem;
-  height: 2.75rem;
-  min-width: 2.75rem;
   padding: 0;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-chip);
 }
 
-.plan-month-icon {
+.plan-icon {
   width: 1.25rem;
   height: 1.25rem;
 }
 
-@media (hover: hover) {
-  .btn.plan-month-step:hover:not(:disabled) {
-    background: var(--glass-fill);
-  }
+.plan-month-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s-1);
 }
 
 .plan-month-name {
@@ -73,53 +64,62 @@
   white-space: nowrap;
 }
 
-.plan-budget {
+/* Empty block: one caption and its action on a single wrapping line. */
+.plan-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+/* Lists: rows separated by hairlines. */
+.plan-rows {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   min-width: 0;
 }
 
-/* Headline: the spent amount large, the limit in secondary text on the same baseline. */
-.plan-amount-line {
+.plan-rows > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.plan-group {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.plan-group-title {
   margin: 0;
-  font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum";
-  font-variant-numeric: tabular-nums;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: var(--text-2);
 }
 
-.plan-amount-spent {
-  font-size: 1.75rem;
-  line-height: 2.125rem;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-}
-
-.plan-amount-of {
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  color: var(--text-secondary);
-}
-
+/* Progress: an 8px track (6px in compact rows) with a rounded fill that carries a faint vertical gradient of its
+   colour. The fill is scaled from its leading edge (transform only) and reveals once on mount; its inline
+   transform is the final state. */
 .plan-progress {
+  --plan-fill: var(--accent);
   width: 100%;
-  height: 6px;
+  height: 8px;
   overflow: hidden;
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
+  border-radius: var(--r-chip);
+  background: var(--surface-3);
 }
 
-/* The fill is scaled from its leading edge; its inline transform is the final state. The reveal runs once on mount.
-   The fill scales with transform only (never width). */
-.plan-progress .plan-progress-fill {
+.plan-progress.is-sm {
+  height: 6px;
+}
+
+.plan-progress-fill {
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(to right, var(--neon), rgba(92,200,255,.55));
+  background: linear-gradient(to bottom, var(--plan-fill), color-mix(in srgb, var(--plan-fill) 78%, black));
   transform-origin: left center;
   animation: plan-progress-reveal var(--dur-3) var(--ease-out);
 }
@@ -130,135 +130,304 @@
   }
 }
 
-/* Over budget: the fill takes the negative signal; "over budget" / "Over limit" text carries the meaning too. */
-.plan-progress.is-over .plan-progress-fill {
-  background: var(--negative);
+.plan-progress.is-warn {
+  --plan-fill: var(--warning);
 }
 
-/* Budget, tax, goal and bill rows: line 1 is the name and figures; the bar (where there is one) is full width;
-   then a joined meta line and the actions. */
-.plan-budget-row .row-main {
-  flex: 1 1 auto;
+.plan-progress.is-over {
+  --plan-fill: var(--negative);
 }
 
-.plan-budget-line {
+/* Budget: the figure people act on is large and heavy. */
+.plan-budget {
   display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.plan-budget-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.plan-budget-text {
+  min-width: 0;
+}
+
+.plan-budget-figure {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 2.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.plan-budget-figure.is-over {
+  color: var(--negative);
+}
+
+.plan-budget-word {
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.plan-budget-figure.is-over .plan-budget-word {
+  color: inherit;
+}
+
+.plan-budget-rows {
+  margin-top: var(--s-1);
+}
+
+/* A line with a title block, figures and a bar beneath: budget categories, goals and tax rows. */
+.plan-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-3) 0;
+}
+
+.plan-line:first-child {
+  padding-top: 0;
+}
+
+.plan-line:last-child {
+  padding-bottom: 0;
+}
+
+.plan-line-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.plan-line-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan-line-figures {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  min-width: 0;
+  justify-content: flex-end;
+  gap: var(--s-1) var(--s-3);
+  text-align: end;
 }
 
-.plan-budget-line > .row-title {
+.plan-line-head > .row-title {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.plan-budget-figures {
-  margin-inline-start: auto;
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  color: var(--text-secondary);
+/* The words next to a limit: colour is never the only signal. */
+.plan-status {
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.plan-status.is-over {
+  color: var(--negative);
+}
+
+/* Tags: a quiet pill on --surface-2. */
+.plan-tag {
+  align-self: flex-start;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-chip);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* Bills: date chip | name and caption | amount | Mark paid | menu. */
+.plan-bill {
+  display: grid;
+  grid-template-columns: 4.25rem minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  column-gap: var(--s-3);
+  min-height: 3.5rem;
+  padding: var(--s-2) 0;
+}
+
+.plan-bill:first-child {
+  padding-top: 0;
+}
+
+.plan-bill:last-child {
+  padding-bottom: 0;
+}
+
+.plan-date-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-chip);
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+  color: var(--text-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-.plan-status {
+.plan-date-chip.is-soon {
+  color: var(--warning);
+}
+
+.plan-bill-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan-bill-meta,
+.plan-goal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-2);
   margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-  color: var(--negative-text);
 }
 
-/* Neutral pill, the same shape as .tx-badge. Text on --well is contrast-tested. */
-.plan-tag {
-  /* Keeps the pill at its text width inside column rows (Bills, Goals). */
-  align-self: flex-start;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-/* Price creep on a bill: the words "Up 12%" carry the meaning; --warning on --well is contrast-tested. */
-.plan-price-badge {
-  align-self: center;
-  margin-inline-start: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
-  font-size: 0.75rem;
-  line-height: 1rem;
+/* Price creep: "Up 18%" in the warning colour with an up arrow, so it reads without colour too. */
+.plan-creep {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-weight: 600;
   color: var(--warning);
   white-space: nowrap;
 }
 
-/* Categories: Spending and Income side by side from 48rem, stacked below. */
-.plan-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
+.plan-creep-icon {
+  width: 0.75rem;
+  height: 0.75rem;
 }
 
-.plan-category-name {
-  flex: 1 1 auto;
-  min-width: 0;
+.plan-bill-amount {
+  font-weight: 600;
+  text-align: end;
+  white-space: nowrap;
 }
 
-.plan-tags {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-1);
-  min-width: 0;
+.plan-bill-menu {
+  display: inline-flex;
+  justify-content: center;
 }
 
-.plan-row-actions {
+.plan-bill-confirm {
+  grid-column: 1 / -1;
+  padding-top: var(--s-2);
+}
+
+/* Narrow: the amount moves under the name, Mark paid stays visible, the menu stays. */
+@media (max-width: 47.99rem) {
+  .plan-bill {
+    grid-template-columns: 3.75rem minmax(0, 1fr) auto;
+    grid-template-areas:
+      "chip main menu"
+      "chip amount pay";
+    row-gap: var(--s-1);
+  }
+
+  .plan-bill > .plan-date-chip {
+    grid-area: chip;
+    align-self: start;
+    margin-top: 2px;
+  }
+
+  .plan-bill > .plan-bill-main {
+    grid-area: main;
+  }
+
+  .plan-bill > .plan-bill-amount {
+    grid-area: amount;
+    text-align: start;
+  }
+
+  .plan-bill > .plan-bill-pay {
+    grid-area: pay;
+    justify-self: end;
+  }
+
+  .plan-bill > .plan-bill-menu {
+    grid-area: menu;
+    align-self: start;
+  }
+}
+
+/* Goals: a done check in the positive colour next to the word. */
+.plan-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-weight: 600;
+  color: var(--positive);
+}
+
+.plan-done-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/* Delete confirmation, in place. */
+.plan-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2);
+  gap: var(--s-2) var(--s-3);
 }
 
-.plan-row-actions > .btn {
-  min-height: 2.75rem;
-}
-
-.plan-confirm {
+.plan-confirm-actions {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
 }
 
 .plan-danger {
-  color: var(--negative-text);
+  color: var(--negative);
 }
 
-.plan-fieldset {
+/* Tax. */
+.plan-tax-summary {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-3);
   min-width: 0;
-  margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-inset);
-  background: var(--inset-fill);
 }
 
-.plan-fieldset legend {
-  padding: 0 var(--space-1);
+.plan-tax-total {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.plan-tax-total-amount,
+.plan-tax-amount {
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .plan-fy-select {
@@ -270,16 +439,16 @@
   .plan-fy-select .field {
     flex-direction: row;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--s-2);
   }
 }
 
-/* Below 40rem the header stacks: the eyebrow on its own row, then the label and select on one row. */
+/* Below 40rem the label and select take the full row under the title. */
 @media (max-width: 39.999rem) {
-  .plan-section-header:has(.plan-fy-select) {
+  .plan-block-head:has(.plan-fy-select) {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--space-2);
+    gap: var(--s-2);
   }
 
   .plan-fy-select {
@@ -289,7 +458,7 @@
   .plan-fy-select .field {
     flex-direction: row;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--s-3);
   }
 
   .plan-fy-select .field > label {
@@ -303,73 +472,63 @@
   }
 }
 
-/* Goal rows: below 40rem the name and the amount are two left-aligned lines, the bar below. */
-@media (max-width: 39.999rem) {
-  .plan-budget-line > .plan-goal-amount {
-    flex-basis: 100%;
-    margin-inline-start: 0;
-    white-space: normal;
-  }
+/* Categories: Spending and Income side by side from 48rem, stacked below. */
+.plan-groups {
+  gap: var(--s-5);
 }
 
-/* Tax summary: the period on the left, the total on the right; stacked into two lines below 30rem. */
-.plan-tax-summary {
+.plan-category-row {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 2.75rem;
+  padding: var(--s-2) 0;
+}
+
+.plan-category-name {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.plan-tax-total {
+.plan-tags {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.plan-tax-total-amount {
-  font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum";
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-@media (min-width: 30rem) {
-  .plan-tax-summary {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-3);
-  }
-}
-
-/* A tax row with no limit: the amount sits on the trailing edge of line 1, in primary text. */
-.plan-tax-amount {
-  margin-inline-start: auto;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums lining-nums;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-1);
+  min-width: 0;
 }
 
 @media (min-width: 48rem) {
   .plan-groups {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--section-gap);
+    column-gap: var(--s-6);
     align-items: start;
   }
 }
 
-/* Reduced motion: no press scale; the press shows as a fade instead. Sits last so it wins. */
-@media (prefers-reduced-motion: reduce) {
-  .btn.plan-month-step:active:not(:disabled) {
-    transform: none;
-    opacity: 0.7;
-  }
+/* Budget dialog: the per-category limits group. */
+.plan-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+}
 
-  /* Progress bars render their final state at once. */
-  .plan-progress .plan-progress-fill {
+.plan-fieldset legend {
+  padding: 0 var(--s-1);
+  font-weight: 600;
+}
+
+/* Reduced motion: the bars show their final state at once. */
+@media (prefers-reduced-motion: reduce) {
+  .plan-progress-fill {
     animation: none;
   }
 }

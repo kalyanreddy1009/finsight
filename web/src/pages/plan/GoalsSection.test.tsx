@@ -5,6 +5,7 @@ import { createGoal, deleteGoal, listGoals, updateGoal, type Goal } from "../../
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { GoalsSection } from "./GoalsSection";
+import { chooseMenuAction } from "./testMoney";
 
 vi.mock("../../api/goals", () => ({
   listGoals: vi.fn(),
@@ -52,10 +53,7 @@ describe("GoalsSection", () => {
     expect(await screen.findByText("Emergency fund")).toBeTruthy();
     expect(screen.getByText("Money set aside for active goals is held back from Safe to Spend.")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByText("₹15,000.00 of ₹3,00,000.00")).toBeTruthy();
-    expect(within(rowOf("Emergency fund")).getByText("Priority 1 · Target 31 Mar 2027")).toBeTruthy();
-    // Figures share the name's line, as in the Budget and Tax rows.
-    const figures = within(rowOf("Emergency fund")).getByText("₹15,000.00 of ₹3,00,000.00");
-    expect(figures.parentElement).toBe(screen.getByText("Emergency fund").parentElement);
+    expect(within(rowOf("Emergency fund")).getByText("Priority 1 · by Mar 2027")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByRole("progressbar", { name: "Emergency fund set aside" })).toBeTruthy();
     expect(within(rowOf("Holiday")).getByText("Paused")).toBeTruthy();
   });
@@ -76,7 +74,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
     await screen.findByText("Emergency fund");
 
-    await user.click(within(rowOf("Emergency fund")).getByRole("button", { name: "Edit" }));
+    await chooseMenuAction(user, rowOf("Emergency fund"), "Emergency fund", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Goal" });
     const priority = within(dialog).getByLabelText("Priority (1 to 99)") as HTMLInputElement;
     expect(priority.value).toBe("1");
@@ -99,7 +97,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
 
     expect(await screen.findByText("No goals yet. Add a goal to start setting money aside for it.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add Goal" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add goal" })).toBeTruthy();
   });
 
   it("shows an error with a retry", async () => {
@@ -117,7 +115,7 @@ describe("GoalsSection", () => {
     vi.mocked(listGoals).mockResolvedValue([]);
     vi.mocked(createGoal).mockResolvedValue(goalFixture({ id: "g3", name: "Car" }));
     render(<GoalsSection />);
-    await user.click(await screen.findByRole("button", { name: "Add Goal" }));
+    await user.click(await screen.findByRole("button", { name: "Add goal" }));
 
     const dialog = screen.getByRole("dialog", { name: "Add Goal" });
     await user.type(within(dialog).getByLabelText("Name"), "Car");
@@ -141,7 +139,7 @@ describe("GoalsSection", () => {
     const user = userEvent.setup();
     vi.mocked(listGoals).mockResolvedValue([]);
     render(<GoalsSection />);
-    await user.click(await screen.findByRole("button", { name: "Add Goal" }));
+    await user.click(await screen.findByRole("button", { name: "Add goal" }));
 
     const dialog = screen.getByRole("dialog", { name: "Add Goal" });
     await user.type(within(dialog).getByLabelText("Name"), "Car");
@@ -160,7 +158,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
     await screen.findByText("Emergency fund");
 
-    await user.click(within(rowOf("Emergency fund")).getByRole("button", { name: "Edit" }));
+    await chooseMenuAction(user, rowOf("Emergency fund"), "Emergency fund", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Goal" });
     expect((within(dialog).getByLabelText("Target amount (₹)") as HTMLInputElement).value).toBe("300000.00");
     fireEvent.change(within(dialog).getByLabelText("Target date"), { target: { value: "" } });
@@ -187,7 +185,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
     await screen.findByText("Holiday");
 
-    await user.click(within(rowOf("Holiday")).getByRole("button", { name: "Delete" }));
+    await chooseMenuAction(user, rowOf("Holiday"), "Holiday", "Delete");
     expect(deleteGoal).not.toHaveBeenCalled();
     await user.click(within(rowOf("Holiday")).getByRole("button", { name: "Confirm Delete" }));
 

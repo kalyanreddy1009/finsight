@@ -5,6 +5,7 @@ import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { AccountsSection } from "./AccountsSection";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { LoadError } from "../../components/LoadError";
+import { PageHeader } from "../../components/PageHeader";
 import { SplitsSection } from "./SplitsSection";
 import { StatementsSection } from "./StatementsSection";
 import { useLoader } from "../../hooks/useLoader";
@@ -16,12 +17,14 @@ export function AccountsOverview() {
   const state = accounts.state;
   return (
     <div className="accounts-page" data-enter>
-      <header className="page-header">
-        <h1 className="large-title">Accounts</h1>
-        <Button variant="primary" onClick={() => setAddOpen(true)}>
-          Add Account
-        </Button>
-      </header>
+      <PageHeader
+        title="Accounts"
+        actions={
+          <Button variant="primary" onClick={() => setAddOpen(true)}>
+            Add account
+          </Button>
+        }
+      />
       {state.status === "loading" ? <OverviewSkeleton /> : null}
       {state.status === "error" ? (
         <LoadError message="Could not load your accounts. Check your connection and try again." onRetry={accounts.reload} />
@@ -51,7 +54,7 @@ function OverviewSkeleton() {
       <p className="visually-hidden" role="status">
         Loading your accounts
       </p>
-      <div className="card skeleton-card" aria-hidden="true">
+      <div className="panel skeleton-card" aria-hidden="true">
         <div className="skeleton skeleton-line" />
         <div className="skeleton skeleton-line" />
       </div>

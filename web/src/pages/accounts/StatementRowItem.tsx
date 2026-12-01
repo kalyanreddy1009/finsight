@@ -1,7 +1,7 @@
 import type { StatementRow } from "../../api/statements";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
-import { formatMinor } from "../../lib/money";
+import { Money } from "../../components/Money";
 import { formatIsoDate } from "./format";
 import { SelectField } from "../../components/SelectField";
 import { ROW_STATUS_LABELS, rowActionsFor } from "./rowStatus";
@@ -31,9 +31,12 @@ export function StatementRowItem({ row, categories, readOnly, actions }: Stateme
     <li className="stmt-row">
       <div className="stmt-main">
         <span className="row-title">{row.clean_description}</span>
-        <span className="secondary-text">{formatIsoDate(row.tx_date)}</span>
+        <span className="caption">{formatIsoDate(row.tx_date)}</span>
       </div>
-      <span className="row-amount">{`${directionLabel} ${formatMinor(row.amount_minor)}`}</span>
+      <span className={row.direction === "CREDIT" ? "stmt-amount is-in" : "stmt-amount"}>
+        <span className="caption">{directionLabel} </span>
+        <Money minor={row.amount_minor} />
+      </span>
       <div className="stmt-meta">
         <span className="status-text">{ROW_STATUS_LABELS[row.row_status]}</span>
         {/* A suggested id missing from the loaded categories shows the placeholder, not a wrong option. */}
@@ -60,7 +63,7 @@ export function StatementRowItem({ row, categories, readOnly, actions }: Stateme
       {buttons.length > 0 ? (
         <div className="row-actions">
           {buttons.map((action) => (
-            <Button key={action.label} variant="secondary" onClick={() => void actions.setStatus(row, action.target)}>
+            <Button key={action.label} variant="secondary" className="accounts-btn-sm" onClick={() => void actions.setStatus(row, action.target)}>
               {action.label}
             </Button>
           ))}

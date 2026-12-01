@@ -7,6 +7,7 @@ import { ApiError } from "../../api/client";
 import { listSplits, settleSplit, type Split } from "../../api/splits";
 import { listStatements, uploadStatement } from "../../api/statements";
 import type { Account } from "../../api/types";
+import { moneyText } from "../plan/testMoney";
 import { AccountsPage } from "./AccountsPage";
 
 vi.mock("../../api/accounts", () => ({ listAccounts: vi.fn(), createAccount: vi.fn() }));
@@ -112,25 +113,44 @@ beforeEach(() => {
   vi.mocked(listStatements).mockResolvedValue([]);
 });
 
+// Matches an account balance cell by its full text, e.g. "₹12,000.00 owed" (Money splits the paise into a child span).
+function balanceOf(text: string): (content: string, element: Element | null) => boolean {
+  return (_content, element) => element !== null && element.classList.contains("account-balance") && element.textContent === text;
+}
+
 describe("account list", () => {
   it("groups accounts by subtype and shows liabilities as owed", async () => {
     renderPage();
 
-    expect(await screen.findByRole("heading", { name: "Bank & Cash" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Bank & cash" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Cards" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Loans" })).toBeTruthy();
-    expect(screen.getByText("₹12,000.00 owed")).toBeTruthy();
-    expect(screen.getByText("₹16,000.00 owed")).toBeTruthy();
-    expect(screen.getByText("32% of ₹50,000.00 limit")).toBeTruthy();
+    expect(screen.getByText(balanceOf("₹12,000.00 owed"))).toBeTruthy();
+    expect(screen.getByText(balanceOf("₹16,000.00 owed"))).toBeTruthy();
+    expect(screen.getByText("32% of ₹50,000 limit")).toBeTruthy();
+    // 32% of the limit is past the 30% mark, so the bar warns; the words carry the number too.
+    expect(document.querySelector(".util-track.is-warning")).not.toBeNull();
     expect(screen.queryByText(/−/)).toBeNull();
   });
 
-  it("shows the empty state with an Add Account button", async () => {
+  it("shows the empty state with an Add account button", async () => {
     vi.mocked(listAccounts).mockResolvedValue([]);
     renderPage();
 
     expect(await screen.findByText("No accounts yet")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Add Account" }).length).toBe(2);
+    expect(screen.getAllByRole("button", { name: "Add account" }).length).toBe(2);
+  });
+});
+
+describe("group totals", () => {
+  it("shows the total of each group next to its title, as owed for liabilities", async () => {
+    renderPage();
+
+    const cards = (await screen.findByRole("heading", { name: "Cards" })).closest("section") as HTMLElement;
+    expect(within(cards).getByText(moneyText("₹16,000"))).toBeTruthy();
+    expect(cards.querySelector(".accounts-total")?.textContent).toBe("₹16,000 owed");
+    const bank = screen.getByRole("heading", { name: "Bank & cash" }).closest("section") as HTMLElement;
+    expect(bank.querySelector(".accounts-total")?.textContent).toBe("₹25,000");
   });
 });
 
@@ -140,8 +160,8 @@ describe("add account", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByRole("heading", { name: "Bank & Cash" });
-    await user.click(screen.getByRole("button", { name: "Add Account" }));
+    await screen.findByRole("heading", { name: "Bank & cash" });
+    await user.click(screen.getByRole("button", { name: "Add account" }));
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Account name"), "Goa Trip Cash");
     await user.selectOptions(within(dialog).getByLabelText("Account type"), "CASH");
@@ -205,9 +225,36 @@ describe("owed to you", () => {
   });
 });
 
+describe("statements", () => {
+  it("lists each statement with its period, a status chip and a review link", async () => {
+    vi.mocked(listStatements).mockResolvedValue([
+      {
+        id: "st-1",
+        account_id: "a1",
+        statement_kind: "CSV",
+        original_filename: "may.csv",
+        statement_start_date: "2026-05-01",
+        statement_end_date: "2026-05-31",
+        opening_balance_minor: 0,
+        closing_balance_minor: 0,
+        reconciliation_diff_minor: 0,
+        processing_status: "REVIEW_REQUIRED",
+        uploaded_at: "2026-06-01T00:00:00Z",
+        approved_at: null,
+      },
+    ]);
+    renderPage();
+
+    const row = (await screen.findByText("may.csv")).closest("li") as HTMLElement;
+    expect(within(row).getByText("1 May 2026 to 31 May 2026")).toBeTruthy();
+    expect(within(row).getByText("Ready to review").classList.contains("status-text")).toBe(true);
+    expect(within(row).getByRole("link", { name: "Review may.csv" }).getAttribute("href")).toContain("statement=st-1");
+  });
+});
+
 describe("statement upload", () => {
   async function chooseFile(user: ReturnType<typeof userEvent.setup>, name: string) {
-    await user.click(await screen.findByRole("button", { name: "Upload Statement" }));
+    await user.click(await screen.findByRole("button", { name: "Upload statement" }));
     const dialog = screen.getByRole("dialog");
     const input = within(dialog).getByLabelText(/Statement file/);
     await user.upload(input, new File(["date,amount"], name, { type: "text/csv" }));
@@ -247,7 +294,7 @@ describe("statement upload", () => {
   it("offers only CSV and marks PDF kinds as disabled", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "Upload Statement" }));
+    await user.click(await screen.findByRole("button", { name: "Upload statement" }));
     const dialog = screen.getByRole("dialog");
     const kind = within(dialog).getByLabelText("Statement type") as HTMLSelectElement;
     const pdf = within(kind).getByRole("option", { name: "Bank statement (PDF)" }) as HTMLOptionElement;
