@@ -8,22 +8,40 @@ const MONTH_FORMAT = new Intl.DateTimeFormat("en-IN", { month: "short", timeZone
 
 export const NO_HIGHLIGHTS_MESSAGE = "Nothing stands out yet. Highlights appear once there is a month of spending to look at.";
 
-// Largest spend first. The server order is not relied on.
-export function topCategories(categories: readonly CategoryInsight[], limit: number = TOP_CATEGORY_COUNT): CategoryInsight[] {
-  return [...categories].sort((a, b) => b.spent_minor - a.spent_minor).slice(0, limit);
+export interface CategoryRow {
+  key: string;
+  name: string;
+  spentMinor: number;
+  shareBp: number;
+}
+
+const OTHER_LABEL = "Other";
+
+export const NO_SPENDING_MESSAGE = "No spending yet this month.";
+
+// The top rows by spend (the server order is not relied on); anything beyond the limit is folded into one "Other"
+// row so the shares still add up.
+export function categoryRows(categories: readonly CategoryInsight[], limit: number = TOP_CATEGORY_COUNT): CategoryRow[] {
+  const ranked = [...categories].filter((c) => c.spent_minor > 0).sort((a, b) => b.spent_minor - a.spent_minor);
+  const rows = ranked
+    .slice(0, limit)
+    .map((c) => ({ key: c.category_id ?? c.name, name: c.name, spentMinor: c.spent_minor, shareBp: c.share_bp }));
+  const rest = ranked.slice(limit);
+  if (rest.length === 0) return rows;
+  return [
+    ...rows,
+    {
+      key: "other-rest",
+      name: OTHER_LABEL,
+      spentMinor: rest.reduce((sum, c) => sum + c.spent_minor, 0),
+      shareBp: rest.reduce((sum, c) => sum + c.share_bp, 0),
+    },
+  ];
 }
 
 // 3600 bp -> "36%", 1250 bp -> "12.5%".
 export function percentText(shareBp: number): string {
   return `${Number((shareBp / BP_PER_PERCENT).toFixed(1))}%`;
-}
-
-export function categoryTakeaway(categories: readonly CategoryInsight[]): string {
-  const [largest] = topCategories(categories, 1);
-  if (largest === undefined || largest.spent_minor <= 0) {
-    return "No spending has been recorded this month yet.";
-  }
-  return `${largest.name} is your largest category this month.`;
 }
 
 export function trendTakeaway(summary: Pick<InsightsSummary, "expense_minor" | "previous_expense_minor">): string {
