@@ -5,7 +5,7 @@ interface BrandMarkProps {
 }
 
 // The FinSight mark: a lens ring that opens at the top right, with a rising line leaving through
-// the opening and ending in a spark. Ring and line take the text color; the spark takes --glint.
+// the opening and ending in a spark. Ring and line take the text color; the spark takes --accent.
 export function BrandMark({ className, title }: BrandMarkProps) {
   return (
     <svg

@@ -13,8 +13,8 @@ export function AuthLayout({ title, intro, children }: AuthLayoutProps) {
     <main className="auth-page">
       <BrandLockup className="auth-brand" />
       <div className="auth-card">
-        <h1 className="title2">{title}</h1>
-        <p className="footnote">{intro}</p>
+        <h1 className="page-title">{title}</h1>
+        <p className="caption">{intro}</p>
         {children}
       </div>
     </main>

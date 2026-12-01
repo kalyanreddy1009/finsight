@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { listCategories } from "../../api/categories";
 import { LoadError } from "../../components/LoadError";
+import { PageHeader } from "../../components/PageHeader";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useLoader } from "../../hooks/useLoader";
 import "../../styles/plan.css";
@@ -20,16 +21,13 @@ export function PlanPage() {
   const loadedCategories = state.status === "ready" ? state.data : null;
   return (
     <div className="plan-page" data-enter>
-      <header className="plan-header">
-        <h1 className="large-title">Plan</h1>
-      </header>
+      <PageHeader title="Plan" />
       <BudgetSection categories={loadedCategories} />
       <BillsSection categories={loadedCategories} />
       <GoalsSection />
-      <TaxSection />
       <div className="plan-categories">
         {state.status === "loading" ? (
-          <p className="empty-state" role="status">
+          <p className="caption" role="status">
             Loading categories…
           </p>
         ) : null}
@@ -40,6 +38,7 @@ export function PlanPage() {
           <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} />
         ) : null}
       </div>
+      <TaxSection />
       <AddCategoryDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}

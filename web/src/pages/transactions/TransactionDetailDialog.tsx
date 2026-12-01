@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Category, Transaction } from "../../api/types";
-import { formatMinor } from "../../lib/money";
+import { Money } from "../../components/Money";
+import { displayName } from "../../lib/displayName";
 import { ReverseSection } from "./ReverseSection";
 import { TransactionEditForm } from "./TransactionEditForm";
 import { Dialog } from "../../components/Dialog";
@@ -10,7 +11,6 @@ import {
   isMoneyIn,
   isSplitExpense,
   otherAccountName,
-  signedAmountText,
   statusLabel,
   transactionTypeLabel,
 } from "./transactionLabels";
@@ -72,13 +72,14 @@ function TransactionDetailBody({
     return (
       <div className="tx-dialog-body">
         <TransactionFacts transaction={transaction} />
-        <p className="card notice">This transaction was reversed, so it can no longer be changed.</p>
+        <p className="panel tx-notice">This transaction was reversed, so it can no longer be changed.</p>
       </div>
     );
   }
   return (
     <div className="tx-dialog-body">
       <TransactionFacts transaction={transaction} />
+      <h3 className="section-title">Edit</h3>
       <TransactionEditForm
         transaction={transaction}
         categories={categories}
@@ -90,15 +91,15 @@ function TransactionDetailBody({
   );
 }
 
-const MONEY_FACTS: ReadonlySet<string> = new Set(["Amount", "Your share"]);
-
 function TransactionFacts({ transaction }: { transaction: Transaction }) {
-  const facts: Array<[string, string]> = [
+  const moneyIn = isMoneyIn(transaction);
+  const title = displayTitle(transaction);
+  const facts: Array<[string, ReactNode]> = [
     ["Date", formatDateHeading(transaction.transaction_date)],
-    ["Description", displayTitle(transaction)],
+    ["Description", displayName(title)],
     ["Original description", transaction.description ?? "Not recorded"],
-    ["Amount", signedAmountText(transaction)],
-    ["Direction", isMoneyIn(transaction) ? "Money in" : "Money out"],
+    ["Amount", <Money key="amount" minor={moneyIn ? transaction.amount_minor : -transaction.amount_minor} sign />],
+    ["Direction", moneyIn ? "Money in" : "Money out"],
     ["Account", transaction.account_name],
     ["Type", transactionTypeLabel(transaction.transaction_type)],
     ["Status", statusLabel(transaction.review_status)],
@@ -109,16 +110,21 @@ function TransactionFacts({ transaction }: { transaction: Transaction }) {
     facts.splice(facts.findIndex(([label]) => label === "Account") + 1, 0, ["Other account", otherAccount]);
   }
   if (isSplitExpense(transaction)) {
-    facts.splice(5, 0, ["Your share", formatMinor(transaction.user_share_minor)]);
+    facts.splice(5, 0, ["Your share", <Money key="share" minor={transaction.user_share_minor} />]);
   }
   return (
-    <dl className="tx-details">
-      {facts.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd className={MONEY_FACTS.has(label) ? "num" : undefined}>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <section className="tx-facts" aria-labelledby="tx-details-heading">
+      <h3 id="tx-details-heading" className="section-title">
+        Details
+      </h3>
+      <dl className="panel tx-details">
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt className="caption">{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }

@@ -1,67 +1,175 @@
-/* Accounts tab: account groups, dialogs and statement review. Colors and sizes come from tokens.
-   Section cards are the shared glass recipe (base.css); section labels are the shared eyebrow. */
+/* Accounts (UI v3, docs/ui-v3-spec.md section 7): each group is a section title with its total, then one glass panel
+   (.panel, base.css). Colours come from tokens; only transform and opacity animate. */
 
 .accounts-page {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
+  gap: var(--s-6);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.group-title {
-  margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.account-group {
+.accounts-block {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--s-3);
+  min-width: 0;
 }
 
-.row-title {
-  font-size: 1.0625rem;
-  line-height: 1.375rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+.accounts-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 2.75rem;
 }
 
-.secondary-text {
+.accounts-total {
+  margin: 0;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.btn.accounts-btn-sm {
+  padding-inline: var(--s-4);
+  font-size: 0.875rem;
+}
+
+.accounts-empty {
+  align-items: flex-start;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--accent);
+}
+
+/* Lists inside a panel: hairlines between rows. */
+.accounts-rows,
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.accounts-rows {
+  gap: 0;
+}
+
+.accounts-rows > li + li,
+.accounts-list > li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* Account row: institution chip | name and type | balance, with the card bar under the whole row. */
+.account-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--s-3);
+  row-gap: var(--s-2);
+  min-height: 3.5rem;
+  padding: var(--s-2) 0;
+}
+
+.account-row:first-child {
+  padding-top: 0;
+}
+
+.account-row:last-child {
+  padding-bottom: 0;
+}
+
+.account-chip {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--r-chip);
+  background: var(--surface-2);
   font-size: 0.8125rem;
   line-height: 1.125rem;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.status-text {
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
-.warning-text {
+.account-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-balance {
   font-weight: 600;
-  color: var(--warning);
+  text-align: end;
+  white-space: nowrap;
 }
 
+.account-owed {
+  font-weight: 450;
+}
+
+/* Card utilisation: a 4px bar, accent then warning from 30% then negative from 75%. The caption carries the number. */
 .util-track {
-  height: 0.5rem;
-  margin-top: var(--space-1);
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
+  --util-fill: var(--accent);
+  grid-column: 2 / -1;
+  height: 4px;
   overflow: hidden;
+  border-radius: var(--r-chip);
+  background: var(--surface-3);
+}
+
+.util-track.is-warning {
+  --util-fill: var(--warning);
+}
+
+.util-track.is-negative {
+  --util-fill: var(--negative);
 }
 
 .util-fill {
+  width: 100%;
   height: 100%;
-  border-radius: var(--r-pill);
-  background: linear-gradient(to right, var(--neon), rgba(92,200,255,.55));
+  border-radius: inherit;
+  background: linear-gradient(to bottom, var(--util-fill), color-mix(in srgb, var(--util-fill) 78%, black));
+  transform-origin: left center;
+  animation: util-reveal var(--dur-3) var(--ease-out);
+}
+
+@keyframes util-reveal {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Owed to you and statements: a row with its title block and trailing controls. */
+.split-row,
+.statement-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  min-height: 3.5rem;
+  padding: var(--s-3) 0;
+}
+
+.split-row:first-child,
+.statement-row:first-child {
+  padding-top: 0;
+}
+
+.split-row:last-child,
+.statement-row:last-child {
+  padding-bottom: 0;
+}
+
+.statement-row .account-main {
+  flex: 1 1 12rem;
 }
 
 .split-end,
@@ -70,72 +178,116 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--s-2) var(--s-3);
 }
 
 .split-end {
   justify-content: flex-end;
 }
 
+/* Status chip: the words carry the state; the pill is a neutral well. */
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-chip);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.accounts-warning {
+  font-weight: 600;
+  color: var(--warning);
+}
+
+/* Statement review. */
 .stmt-row {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-3) 0;
+  gap: var(--s-2);
+  min-height: 3.5rem;
+  padding: var(--s-3) 0;
 }
 
-.stmt-row + .stmt-row {
-  border-top: 1px solid var(--border);
+.stmt-row:first-child {
+  padding-top: 0;
+}
+
+.stmt-row:last-child {
+  padding-bottom: 0;
 }
 
 .stmt-main {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.stmt-amount {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stmt-amount.is-in {
+  color: var(--positive);
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+  margin: 0;
+}
+
+.summary-metric dd {
+  margin: 0;
 }
 
 .summary-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--s-3);
   margin: 0;
 }
 
 .summary-item {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-}
-
-.summary-item dt {
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
+  gap: 2px;
 }
 
 .summary-item dd {
   margin: 0;
-  font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum";
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 550;
 }
 
 .stmt-warning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
   border: 1px solid var(--warning);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
 }
 
 .error-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--s-1);
   margin: 0;
-  padding-inline-start: var(--card-pad);
+  padding-inline-start: var(--s-5);
 }
 
-@media (min-width: 600px) {
+@media (min-width: 37.5rem) {
   .summary-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -148,5 +300,11 @@
 
   .stmt-main {
     flex: 1 1 14rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .util-fill {
+    animation: none;
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RUPEES, formatMinor, parseRupeesToMinor } from "./money";
+import { MAX_RUPEES, formatMinor, formatWholeRupees, parseRupeesToMinor, splitMinor } from "./money";
 
 describe("parseRupeesToMinor", () => {
   it.each([
@@ -77,5 +77,35 @@ describe("formatMinor", () => {
     const minor = 987654321;
     const text = formatMinor(minor).replace("−", "").replace("₹", "");
     expect(parseRupeesToMinor(text)).toBe(minor);
+  });
+});
+
+describe("formatWholeRupees", () => {
+  it("drops paise without rounding up, so a safe-to-spend figure is never overstated", () => {
+    expect(formatWholeRupees(2065526)).toBe("₹20,655");
+    expect(formatWholeRupees(64031320)).toBe("₹6,40,313");
+    expect(formatWholeRupees(99)).toBe("₹0");
+  });
+
+  it("shows zero without a sign when the amount is under one rupee", () => {
+    expect(formatWholeRupees(-50)).toBe(formatWholeRupees(0));
+    expect(formatWholeRupees(50, { sign: true })).toBe(formatWholeRupees(0));
+  });
+
+  it("keeps the minus sign and the optional plus sign", () => {
+    expect(formatWholeRupees(-2650000)).toBe("−₹26,500");
+    expect(formatWholeRupees(-150)).toBe("−₹1");
+    expect(formatWholeRupees(150000, { sign: true })).toBe("+₹1,500");
+  });
+
+  it("rejects values that are not safe integers", () => {
+    expect(() => formatWholeRupees(0.5)).toThrow(RangeError);
+  });
+});
+
+describe("splitMinor", () => {
+  it("splits a formatted amount into the rupee part and the paise part", () => {
+    expect(splitMinor(64031320)).toEqual({ whole: "₹6,40,313", paise: ".20" });
+    expect(splitMinor(-65912, { sign: true })).toEqual({ whole: "−₹659", paise: ".12" });
   });
 });

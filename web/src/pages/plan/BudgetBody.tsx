@@ -53,12 +53,13 @@ export function BudgetBody({ month, categories }: BudgetBodyProps) {
       ) : (
         <BudgetSummary
           budget={budget}
+          monthName={monthName}
           canEdit={canEdit}
           onEdit={() => setDialog("edit")}
           onRemove={() => setDialog("remove")}
         />
       )}
-      {canEdit ? null : <p className="field-hint">Categories are still loading.</p>}
+      {canEdit ? null : <p className="caption is-quiet">Categories are still loading.</p>}
       <BudgetDialog
         open={dialog === "edit"}
         month={month}
@@ -80,10 +81,10 @@ export function BudgetBody({ month, categories }: BudgetBodyProps) {
 
 function EmptyBudget({ monthName, canEdit, onSet }: { monthName: string; canEdit: boolean; onSet: () => void }) {
   return (
-    <div className="empty-block">
-      <p className="empty-state">No budget for {monthName} yet. Set a total limit to see how much you have spent.</p>
-      <Button onClick={onSet} disabled={!canEdit}>
-        Set Budget
+    <div className="plan-empty">
+      <p className="caption">No budget for {monthName} yet.</p>
+      <Button className="plan-btn-sm" onClick={onSet} disabled={!canEdit}>
+        Set budget
       </Button>
     </div>
   );

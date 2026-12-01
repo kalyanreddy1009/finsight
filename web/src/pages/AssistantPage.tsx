@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { PageHeader } from "../components/PageHeader";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import "../styles/assistant.css";
 import { ChatPanel } from "./assistant/ChatPanel";
-import { StatusCard } from "./assistant/StatusCard";
-import { ThisMonthCard } from "./assistant/ThisMonthCard";
+import { PRIVACY_LINE, StatusCard } from "./assistant/StatusCard";
+import { StatusPill } from "./assistant/StatusPill";
 import { useAiStatus } from "./assistant/useAiStatus";
 
 export function AssistantPage() {
@@ -16,14 +17,18 @@ export function AssistantPage() {
   const aiBusy = chatBusy || summaryBusy;
 
   return (
-    <div className="assistant-page" data-enter>
-      <header className="assistant-header">
-        <p className="eyebrow">Private · On this device</p>
-        <h1 className="large-title">Assistant</h1>
-      </header>
-      <StatusCard state={state} onCheck={check} />
-      <ThisMonthCard aiReady={ready} aiBusy={aiBusy} onBusyChange={setSummaryBusy} onAiProblem={check} />
-      <ChatPanel enabled={ready} aiBusy={aiBusy} onBusyChange={setChatBusy} onAiProblem={check} />
+    <div className="assistant">
+      <PageHeader title="Assistant" meta={PRIVACY_LINE} actions={<StatusPill state={state} />} />
+      <div className="assistant-column">
+        <StatusCard state={state} onCheck={check} />
+        <ChatPanel
+          enabled={ready}
+          aiBusy={aiBusy}
+          onChatBusyChange={setChatBusy}
+          onSummaryBusyChange={setSummaryBusy}
+          onAiProblem={check}
+        />
+      </div>
     </div>
   );
 }

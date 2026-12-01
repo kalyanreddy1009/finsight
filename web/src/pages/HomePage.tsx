@@ -1,23 +1,28 @@
 import type { DashboardSummary } from "../api/types";
+import { PageHeader } from "../components/PageHeader";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { HomeLoadError, HomeSkeleton } from "./home/HomeStates";
 import { InsightsSection } from "./home/InsightsSection";
+import { Runway } from "./home/Runway";
+import { ThisMonth } from "./home/ThisMonth";
 import { ReviewRow, UpcomingBills } from "./home/UpcomingBills";
-import { KpiTiles } from "./home/KpiTiles";
-import { SafeToSpend } from "./home/SafeToSpend";
 import { useDashboardSummary } from "./home/useDashboardSummary";
 
 const TODAY_FORMAT = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long" });
+
+// "Tuesday, 1 December": en-IN puts no comma after the weekday.
+function todayLabel(): string {
+  const parts = TODAY_FORMAT.formatToParts(new Date());
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("weekday")}, ${get("day")} ${get("month")}`;
+}
 
 export function HomePage() {
   useDocumentTitle("Home");
   const { state, reload } = useDashboardSummary();
   return (
     <div className="home">
-      <header className="home-header">
-        <h1 className="large-title">Home</h1>
-        <p className="footnote home-date">{TODAY_FORMAT.format(new Date())}</p>
-      </header>
+      <PageHeader title="Home" meta={todayLabel()} />
       {state.status === "loading" ? <HomeSkeleton /> : null}
       {state.status === "error" ? <HomeLoadError onRetry={reload} /> : null}
       {state.status === "ready" ? <HomeContent summary={state.summary} /> : null}
@@ -26,18 +31,19 @@ export function HomePage() {
 }
 
 function HomeContent({ summary }: { summary: DashboardSummary }) {
-  // home.css lays these tiles out as the bento grid; data-enter opts them into the entrance.
   return (
-    <div className="home-content" data-enter>
-      <SafeToSpend safe={summary.safe_to_spend} />
-      <KpiTiles
-        netWorthMinor={summary.net_worth_minor}
-        monthExpenseMinor={summary.month_expense_minor}
-        monthIncomeMinor={summary.month_income_minor}
-      />
-      <InsightsSection />
-      <UpcomingBills bills={summary.upcoming_bills} />
+    <>
       <ReviewRow pendingCount={summary.pending_review_count} />
-    </div>
+      <div className="home-grid">
+        <Runway safe={summary.safe_to_spend} asOf={summary.as_of} bills={summary.upcoming_bills} />
+        <ThisMonth
+          netWorthMinor={summary.net_worth_minor}
+          monthExpenseMinor={summary.month_expense_minor}
+          monthIncomeMinor={summary.month_income_minor}
+        />
+        <UpcomingBills bills={summary.upcoming_bills} asOf={summary.as_of} />
+        <InsightsSection />
+      </div>
+    </>
   );
 }

@@ -1,7 +1,7 @@
-/* Ambient background (UI v2): a fixed, static, decorative plane on --ink, lit softly from above. body::before holds
-   three radial fields: blue top-centre, violet top-right, teal bottom-left. Pseudo-elements are not in the
-   accessibility tree and take no pointer events. No animation, no transition, no JS.
-   The stop colours are read by contrast.test.ts, so text is checked over each field at its peak alpha. */
+/* Ambient backdrop (UI v3, HushScreen frosted mode): fixed and static. Five large colour fields (tokens --amb-*)
+   on --bg under a dark scrim, standing in for HushScreen's blurred artwork. The glass frames above it are
+   translucent white, so they pick this light up without a backdrop-filter. No animation, no pointer events.
+   contrast.test.ts composites every text token over each field at its peak with the scrim. */
 
 body::before {
   content: "";
@@ -9,15 +9,19 @@ body::before {
   inset: 0;
   z-index: -2;
   pointer-events: none;
+  background-color: var(--bg);
   background-image:
-    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(56,132,255,.20), transparent 70%),
-    radial-gradient(ellipse 45% 40% at 95% 5%, rgba(124,92,255,.12), transparent 70%),
-    radial-gradient(ellipse 50% 45% at 0% 100%, rgba(20,184,166,.07), transparent 70%);
+    linear-gradient(var(--amb-scrim), var(--amb-scrim)),
+    radial-gradient(ellipse 70% 60% at 55% 55%, var(--amb-centre), transparent 75%),
+    radial-gradient(ellipse 95% 80% at 18% -10%, var(--amb-blue), transparent 72%),
+    radial-gradient(ellipse 80% 75% at 95% 15%, var(--amb-violet), transparent 72%),
+    radial-gradient(ellipse 85% 75% at 0% 110%, var(--amb-teal), transparent 72%),
+    radial-gradient(ellipse 85% 75% at 90% 105%, var(--amb-indigo), transparent 72%);
 }
 
-/* Reduced transparency and increased contrast: no ambient fields; the page is the flat ink base. */
+/* Reduced transparency and increased contrast: the flat page colour only. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   body::before {
-    display: none;
+    background-image: none;
   }
 }

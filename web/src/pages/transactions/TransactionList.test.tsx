@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TransactionList } from "./TransactionList";
 import type { TransactionListView } from "./useTransactionList";
 import { makeTransaction } from "./testFixtures";
@@ -21,11 +21,30 @@ function view(overrides: Partial<TransactionListView> = {}): TransactionListView
 function renderList(listView: TransactionListView, filtersActive = false) {
   const onSelect = vi.fn();
   const onAdd = vi.fn();
-  render(<TransactionList view={listView} filtersActive={filtersActive} onSelect={onSelect} onAdd={onAdd} />);
-  return { onSelect, onAdd };
+  const onClearFilters = vi.fn();
+  render(
+    <TransactionList
+      view={listView}
+      filtersActive={filtersActive}
+      onSelect={onSelect}
+      onAdd={onAdd}
+      onClearFilters={onClearFilters}
+    />,
+  );
+  return { onSelect, onAdd, onClearFilters };
 }
 
 describe("TransactionList", () => {
+  // Day headings omit the year only for the current year, so pin the clock to the fixtures' year.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T09:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("groups rows under date headings and marks money out and in with a sign and hidden text", () => {
     renderList(
       view({
@@ -37,17 +56,56 @@ describe("TransactionList", () => {
       }),
     );
 
-    expect(screen.getByRole("heading", { name: "12 November 2026" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "10 November 2026" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Thu, 12 Nov" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Tue, 10 Nov" })).toBeTruthy();
 
     const out = screen.getByRole("button", { name: /Swiggy/ });
     expect(out.textContent).toContain("−₹450.00");
     expect(within(out).getByText("out")).toBeTruthy();
 
-    const incoming = screen.getByRole("button", { name: /SALARY NOV/ });
+    const incoming = screen.getByRole("button", { name: /Salary Nov/ });
     expect(incoming.textContent).toContain("+₹10,000.00");
     expect(within(incoming).getByText("in")).toBeTruthy();
     expect(incoming.textContent).toContain("No category");
+  });
+
+  it("shows each day's net in whole rupees: a minus for spending, a plus for an income day", () => {
+    renderList(
+      view({
+        items: [
+          makeTransaction({ id: "a", transaction_date: "2026-11-29", amount_minor: 450000, direction: "DEBIT" }),
+          makeTransaction({ id: "b", transaction_date: "2026-11-29", amount_minor: 56950, direction: "DEBIT" }),
+          makeTransaction({ id: "c", transaction_date: "2026-11-28", transaction_type: "INCOME", amount_minor: 2100000, direction: "CREDIT" }),
+        ],
+      }),
+    );
+
+    const spendDay = screen.getByRole("region", { name: "Sun, 29 Nov" });
+    expect(spendDay.querySelector(".tx-day-net")?.textContent).toBe("Day total −₹5,069");
+    const incomeDay = screen.getByRole("region", { name: "Sat, 28 Nov" });
+    expect(incomeDay.querySelector(".tx-day-net--in")?.textContent).toBe("Day total +₹21,000");
+  });
+
+  it("leaves transfers and reversed rows out of the day net", () => {
+    renderList(
+      view({
+        items: [
+          makeTransaction({ id: "a", amount_minor: 10000, direction: "DEBIT" }),
+          makeTransaction({ id: "b", transaction_type: "TRANSFER", amount_minor: 500000, direction: "DEBIT" }),
+          makeTransaction({ id: "c", review_status: "SUPERSEDED", amount_minor: 700000, direction: "DEBIT" }),
+        ],
+      }),
+    );
+
+    expect(screen.getByRole("region", { name: "Thu, 12 Nov" }).querySelector(".tx-day-net")?.textContent).toBe(
+      "Day total −₹100",
+    );
+  });
+
+  it("adds the year to a day heading outside the current year", () => {
+    renderList(view({ items: [makeTransaction({ transaction_date: "2025-12-30" })] }));
+
+    expect(screen.getByRole("heading", { name: "Tue, 30 Dec 2025" })).toBeTruthy();
   });
 
   it("labels a reversed row and strikes it through", () => {
@@ -55,11 +113,11 @@ describe("TransactionList", () => {
 
     const row = screen.getByRole("button", { name: /Rent/ });
 
-    expect(within(row).getByText("Reversed")).toBeTruthy();
+    expect(within(row).getByText("Reversed · Food · HDFC Savings")).toBeTruthy();
     expect(row.className).toContain("tx-row--reversed");
   });
 
-  it("shows Provisional and Needs Review text badges", () => {
+  it("shows Provisional and Needs review in the caption", () => {
     renderList(
       view({
         items: [
@@ -69,8 +127,8 @@ describe("TransactionList", () => {
       }),
     );
 
-    expect(within(screen.getByRole("button", { name: /Hotel/ })).getByText("Provisional")).toBeTruthy();
-    expect(within(screen.getByRole("button", { name: /Cab/ })).getByText("Needs Review")).toBeTruthy();
+    expect(within(screen.getByRole("button", { name: /Hotel/ })).getByText("Provisional · Food · HDFC Savings")).toBeTruthy();
+    expect(within(screen.getByRole("button", { name: /Cab/ })).getByText("Needs review · Food · HDFC Savings")).toBeTruthy();
   });
 
   it("calls onSelect with the row's transaction", async () => {
@@ -110,21 +168,25 @@ describe("TransactionList", () => {
     expect(document.activeElement).toBe(busy);
   });
 
-  it("shows the empty state with an Add Expense button", async () => {
+  it("shows the empty state with an Add expense button", async () => {
     const user = userEvent.setup();
     const { onAdd } = renderList(view({ items: [] }));
 
     expect(screen.getByText("No transactions yet")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a filtered empty message without the add button", () => {
-    renderList(view({ items: [] }), true);
+  it("shows a filtered empty message with Clear filters instead of the add button", async () => {
+    const user = userEvent.setup();
+    const { onClearFilters } = renderList(view({ items: [] }), true);
 
-    expect(screen.queryByRole("button", { name: "Add Expense" })).toBeNull();
-    expect(screen.getByText(/No transactions match these filters/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
+    expect(screen.getByText("No transactions match these filters.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 
   it("shows an inline error with Try Again that reloads", async () => {

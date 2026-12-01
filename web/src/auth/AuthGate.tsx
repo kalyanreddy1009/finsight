@@ -18,8 +18,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return (
         <main className="auth-page">
           <div className="auth-card">
-            <h1 className="title2">FinSight is not reachable</h1>
-            <p className="footnote">Check that the FinSight server is running, then try again.</p>
+            <h1 className="page-title">FinSight is not reachable</h1>
+            <p className="caption">Check that the FinSight server is running, then try again.</p>
             <Button variant="primary" onClick={retry}>
               Try Again
             </Button>
@@ -29,7 +29,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     case "loading":
       return (
         <main className="auth-page" aria-busy="true">
-          <p className="footnote" role="status">
+          <p className="caption" role="status">
             Loading FinSight
           </p>
         </main>

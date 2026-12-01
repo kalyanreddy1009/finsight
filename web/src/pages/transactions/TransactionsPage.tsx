@@ -2,8 +2,10 @@ import { useCallback, useState } from "react";
 import type { Transaction } from "../../api/types";
 import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
+import { PageHeader } from "../../components/PageHeader";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import "../../styles/transactions.css";
+import { summaryText } from "./ledgerTotals";
 import { MerchantReviewSection } from "./MerchantReviewSection";
 import { QuickAddDialog } from "./QuickAddDialog";
 import { TransactionDetailDialog } from "./TransactionDetailDialog";
@@ -38,26 +40,41 @@ export function TransactionsPage() {
     reloadList();
   }, [reloadList]);
 
+  const clearFilters = useCallback(() => setFilters({ q: "", accountId: "", categoryId: "", needsReview: false }), [setFilters]);
+
   const filtersActive = filters.q.trim() !== "" || filters.accountId !== "" || filters.categoryId !== "" || filters.needsReview;
 
   return (
     <div className="tx-page" data-enter>
-      <header className="tx-header">
-        <h1 className="large-title">Transactions</h1>
-        <Button variant="primary" onClick={openAdd}>
-          Add Expense
-        </Button>
-      </header>
+      <PageHeader
+        title="Transactions"
+        actions={
+          <Button variant="primary" onClick={openAdd}>
+            Add expense
+          </Button>
+        }
+        toolbar={
+          <TransactionFilters
+            filters={filters}
+            accounts={references.accounts}
+            categories={references.categories}
+            onChange={setFilters}
+          />
+        }
+      />
       {references.status === "error" ? (
         <LoadError message="Accounts and categories could not be loaded." onRetry={reloadReferences} />
       ) : null}
-      <TransactionFilters
-        filters={filters}
-        accounts={references.accounts}
-        categories={references.categories}
-        onChange={setFilters}
+      {list.status === "ready" && list.items.length > 0 ? (
+        <p className="caption tx-summary">{summaryText(list.items, list.nextCursor !== null)}</p>
+      ) : null}
+      <TransactionList
+        view={list}
+        filtersActive={filtersActive}
+        onSelect={setSelected}
+        onAdd={openAdd}
+        onClearFilters={clearFilters}
       />
-      <TransactionList view={list} filtersActive={filtersActive} onSelect={setSelected} onAdd={openAdd} />
       <MerchantReviewSection onLinked={reloadList} />
       <QuickAddDialog
         open={addOpen}

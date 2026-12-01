@@ -28,6 +28,19 @@ vi.mock("../api/insights", () => ({
 
 const getSummaryMock = vi.mocked(getDashboardSummary);
 
+function bill(id: string, name: string, date: string) {
+  return {
+    id,
+    merchant_id: `m-${id}`,
+    merchant_name: name,
+    category_id: null,
+    expected_amount_minor: 180000,
+    frequency: "MONTHLY",
+    next_expected_date: date,
+    is_mandatory: true,
+  };
+}
+
 function summaryFixture(overrides: Partial<DashboardSummary> = {}): DashboardSummary {
   return {
     as_of: "2026-11-12",
@@ -46,18 +59,7 @@ function summaryFixture(overrides: Partial<DashboardSummary> = {}): DashboardSum
     net_worth_minor: 12345650,
     month_expense_minor: 250050,
     month_income_minor: 900000,
-    upcoming_bills: [
-      {
-        id: "rule-1",
-        merchant_id: "m-1",
-        merchant_name: "Electricity Board",
-        category_id: null,
-        expected_amount_minor: 180000,
-        frequency: "MONTHLY",
-        next_expected_date: "2026-11-15",
-        is_mandatory: true,
-      },
-    ],
+    upcoming_bills: [bill("rule-1", "Electricity Board", "2026-11-15")],
     pending_review_count: 3,
     ...overrides,
   };
@@ -75,7 +77,7 @@ describe("HomePage", () => {
   beforeEach(() => {
     getSummaryMock.mockReset();
     clearLoaderCache();
-    // The hero count-up runs in real time and is covered by its own tests; these tests check settled figures.
+    // Reduced motion: the Runway shows its final state at once; these tests check settled figures.
     window.matchMedia = vi.fn(() => ({
       matches: true,
       addEventListener: vi.fn(),
@@ -87,32 +89,31 @@ describe("HomePage", () => {
     delete (window as Partial<Window>).matchMedia;
   });
 
-  it("shows the safe-to-spend amounts, breakdown legend and stat rows from the summary", async () => {
+  it("shows the Home title with today's date as its meta line", async () => {
     getSummaryMock.mockResolvedValue(summaryFixture());
 
     renderHome();
 
-    expect(await screen.findByText("₹60,000.00", { selector: ".amount" })).toBeTruthy();
-    expect(screen.getByText("Safe to spend today: ₹4,000.00")).toBeTruthy();
-    expect(screen.getByText("−₹20,000.00")).toBeTruthy();
-    expect(screen.getByText("−₹15,000.00")).toBeTruthy();
-    expect(screen.getByText("−₹5,000.00")).toBeTruthy();
-    expect(screen.getByText("₹1,23,456.50")).toBeTruthy();
-    expect(screen.getByText("₹2,500.50")).toBeTruthy();
-    expect(screen.getByText("₹9,000.00")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeTruthy();
+    expect(document.querySelector(".page-header-meta")?.textContent).toMatch(/^[A-Z][a-z]+day, \d{1,2} [A-Z][a-z]+$/);
+    await screen.findByRole("group", { name: "Days left this month" });
   });
 
-  it("describes the breakdown bar as an image with a text summary", async () => {
+  it("answers the per-day question first and shows the This month figures", async () => {
     getSummaryMock.mockResolvedValue(summaryFixture());
 
-    renderHome();
+    const { container } = renderHome();
 
-    const bar = await screen.findByRole("img", { name: /Breakdown of liquid cash ₹1,00,000\.00/ });
-    expect(bar.getAttribute("aria-label")).toContain("card dues ₹20,000.00");
-    expect(bar.getAttribute("aria-label")).toContain("remaining ₹60,000.00");
+    expect(await screen.findByText(/You can spend ₹4,000 a day for the next 19 days; ₹60,000 is safe to spend until 30 November\./)).toBeTruthy();
+    expect(container.querySelector(".hero-figure")?.textContent).toBe("₹4,000 a day");
+    expect(container.querySelector(".runway-sub")?.textContent).toBe("₹60,000 safe until 30 Nov");
+    expect(screen.getByText("₹1,23,456")).toBeTruthy();
+    expect(screen.getByText("₹2,500")).toBeTruthy();
+    expect(screen.getByText("₹9,000")).toBeTruthy();
+    expect(screen.getByText("Cash ₹1,00,000 − card dues ₹20,000 − bills ₹15,000 − goals ₹5,000 = ₹60,000")).toBeTruthy();
   });
 
-  it("replaces the amount with a worded deficit state when commitments exceed cash", async () => {
+  it("replaces the per-day figure with a worded deficit state when commitments exceed cash", async () => {
     getSummaryMock.mockResolvedValue(
       summaryFixture({
         safe_to_spend: {
@@ -129,50 +130,70 @@ describe("HomePage", () => {
       }),
     );
 
-    renderHome();
+    const { container } = renderHome();
 
-    expect(await screen.findByText("Short by ₹5,000.00")).toBeTruthy();
-    expect(screen.queryByText(/Safe to spend today:/)).toBeNull();
-    expect(screen.getByRole("img", { name: /Short by ₹5,000\.00/ })).toBeTruthy();
+    expect(await screen.findByText(/You are ₹5,000 short this month/)).toBeTruthy();
+    expect(container.querySelector(".hero-figure")?.textContent).toBe("₹5,000 short this month");
+    expect(screen.queryByText(/a day/)).toBeNull();
   });
 
-  it("marks only bills due within three days as due soon", async () => {
-    const inDays = (days: number) => {
-      const date = new Date();
-      date.setDate(date.getDate() + days);
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    };
-    const bill = (id: string, days: number) => ({ ...summaryFixture().upcoming_bills[0]!, id, next_expected_date: inDays(days) });
-    getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: [bill("soon", 1), bill("later", 10)] }));
+  it("lists Coming up bills and marks only those due within three days of as-of as due soon", async () => {
+    getSummaryMock.mockResolvedValue(
+      summaryFixture({ upcoming_bills: [bill("soon", "Soon bill", "2026-11-13"), bill("later", "Later bill", "2026-11-22")] }),
+    );
 
     const { container } = renderHome();
 
-    await screen.findByRole("heading", { name: "Upcoming Bills" });
+    await screen.findByRole("heading", { name: "Coming up" });
     const rows = container.querySelectorAll(".bill-row");
     expect(rows).toHaveLength(2);
     expect(rows[0]?.classList.contains("is-due-soon")).toBe(true);
-    expect(within(rows[0] as HTMLElement).getByText("Due soon")).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).queryByText("Due soon")).toBeNull();
+    expect(within(rows[0] as HTMLElement).getByText("13 Nov")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText("Due soon:", { exact: false })).toBeTruthy();
+    expect(rows[0]?.querySelector(".bill-amount")?.textContent).toBe("−₹1,800.00");
+    expect(rows[1]?.classList.contains("is-due-soon")).toBe(false);
+    expect(within(rows[1] as HTMLElement).queryByText("Due soon:", { exact: false })).toBeNull();
   });
 
-  it("shows an empty bills state with a next step when no bills are due", async () => {
+  it("shows at most five bills and links All bills to the plan", async () => {
+    const bills = Array.from({ length: 7 }, (_, index) => bill(`b${index}`, `Bill ${index}`, `2026-11-${15 + index}`));
+    getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: bills }));
+
+    const { container } = renderHome();
+
+    await screen.findByRole("heading", { name: "Coming up" });
+    expect(container.querySelectorAll(".bill-row")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "All bills" }).getAttribute("href")).toBe("/plan");
+  });
+
+  it("shows a one-line empty state when no bills are due", async () => {
     getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: [] }));
 
     renderHome();
 
-    const section = (await screen.findByRole("heading", { name: "Upcoming Bills" })).closest("section");
+    const section = (await screen.findByRole("heading", { name: "Coming up" })).closest("section");
     expect(section).not.toBeNull();
-    expect(within(section as HTMLElement).getByText(/No bills are due/)).toBeTruthy();
-    expect(within(section as HTMLElement).getByRole("link", { name: "Open Transactions" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByText("No bills in the next 30 days.")).toBeTruthy();
+    expect(within(section as HTMLElement).queryByRole("list")).toBeNull();
   });
 
-  it("links the review row to transactions with the pending count", async () => {
+  it("links the inline review row to transactions with the pending count", async () => {
     getSummaryMock.mockResolvedValue(summaryFixture({ pending_review_count: 3 }));
 
     renderHome();
 
     const review = await screen.findByRole("link", { name: /3 transactions to review/ });
-    expect(review.getAttribute("href")).toBe("/transactions");
+    expect(review.getAttribute("href")).toBe("/transactions?review=1");
+  });
+
+  it("renders no review row when nothing is pending", async () => {
+    getSummaryMock.mockResolvedValue(summaryFixture({ pending_review_count: 0 }));
+
+    renderHome();
+
+    await screen.findByRole("group", { name: "Days left this month" });
+    expect(screen.queryByRole("link", { name: /to review/ })).toBeNull();
+    expect(screen.queryByText("Nothing to review")).toBeNull();
   });
 
   it("shows an error with a Try Again button that reloads the summary", async () => {
@@ -185,15 +206,16 @@ describe("HomePage", () => {
     expect(alert.textContent).toContain("Could not load your summary.");
     await user.click(within(alert).getByRole("button", { name: "Try Again" }));
 
-    expect(await screen.findByText("₹60,000.00", { selector: ".amount" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Days left this month" })).toBeTruthy();
     expect(getSummaryMock).toHaveBeenCalledTimes(2);
   });
 
   it("shows skeleton loading status before the summary arrives", () => {
     getSummaryMock.mockReturnValue(new Promise(() => undefined));
 
-    renderHome();
+    const { container } = renderHome();
 
     expect(screen.getByRole("status").textContent).toBe("Loading your summary");
+    expect(container.querySelector(".home-skeleton-runway")).not.toBeNull();
   });
 });

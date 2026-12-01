@@ -55,32 +55,36 @@ export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) 
   }
 
   return (
-    <section className="card accounts-section" aria-labelledby="commit-heading">
-      <h2 id="commit-heading" className="section-title">
-        Commit
-      </h2>
-      {result ? <CommitOutcomeText outcome={result} /> : null}
-      {!result && readOnly ? <p className="empty-state">This statement is already committed.</p> : null}
-      {readOnly || result !== null ? null : (
-        <>
-          {blocker ? <p className="empty-state">{blocker}</p> : null}
-          <div>
-            <Button
-              variant="primary"
-              disabled={blocker !== null}
-              aria-disabled={committing || undefined}
-              onClick={() => void handleCommit()}
-            >
-              {committing ? "Committing…" : "Commit Statement"}
-            </Button>
-          </div>
-        </>
-      )}
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+    <section className="accounts-block" aria-labelledby="commit-heading">
+      <div className="accounts-block-head">
+        <h2 id="commit-heading" className="section-title">
+          Commit
+        </h2>
+      </div>
+      <div className="panel">
+        {result ? <CommitOutcomeText outcome={result} /> : null}
+        {!result && readOnly ? <p className="caption">This statement is already committed.</p> : null}
+        {readOnly || result !== null ? null : (
+          <>
+            {blocker ? <p className="caption">{blocker}</p> : null}
+            <div>
+              <Button
+                variant="primary"
+                disabled={blocker !== null}
+                aria-disabled={committing || undefined}
+                onClick={() => void handleCommit()}
+              >
+                {committing ? "Committing…" : "Commit Statement"}
+              </Button>
+            </div>
+          </>
+        )}
+        {error ? (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -88,7 +92,7 @@ export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) 
 function CommitOutcomeText({ outcome }: { outcome: CommitResult }) {
   if (outcome.already_committed) {
     return (
-      <p className="status-text" role="status">
+      <p className="row-title" role="status">
         This statement was already committed.
       </p>
     );
@@ -96,9 +100,9 @@ function CommitOutcomeText({ outcome }: { outcome: CommitResult }) {
   const noun = outcome.committed_count === 1 ? "transaction" : "transactions";
   return (
     <div role="status">
-      <p className="status-text">{`Committed ${outcome.committed_count} ${noun}`}</p>
+      <p className="row-title">{`Committed ${outcome.committed_count} ${noun}`}</p>
       {outcome.snapshot_written ? null : (
-        <p className="warning-text">The ledger balance does not match this statement's closing balance.</p>
+        <p className="accounts-warning">The ledger balance does not match this statement's closing balance.</p>
       )}
     </div>
   );

@@ -1,17 +1,14 @@
-/* Motion that is shared across screens: the page entrance, the sliding selection indicator and the one-time
-   reveals of data marks. Press, hover and focus feedback live beside each control. CSS only; every rule animates
-   transform, opacity or clip-path (filter and plain colour tints of 150ms or less sit with the controls).
-   Under prefers-reduced-motion the global rule in base.css sets `animation: none !important` and limits
-   transitions to a 150ms opacity fade, so every mark below is simply shown at its final value. */
+/* Shared motion (UI v3): the page entrance, and the sliding selection indicator that the transactions kind switch
+   uses (hooks/useSlidingIndicator.ts). Press, hover and focus feedback live beside each control.
+   Only transform, opacity and clip-path animate. */
 
-/* Entrance (UI v2): data-enter on a real content root makes its children rise 8px and fade in over --dur-3.
-   Each child is staggered 50ms per step through its inline --i (style="--i: n"; 0 when unset). Skeletons, notices
-   and dialogs are skipped. fill-mode backwards holds the start state through the stagger delay and releases transform afterwards so press feedback works. It runs once per mount
-   of a child, so a data refresh (same elements, new values) does not replay it. */
+/* Entrance: data-enter on a content root makes its children rise 6px and fade in over 300ms. Skeletons, notices and
+   dialogs are skipped. The backwards fill holds the start state through the stagger delay and releases the transform
+   afterwards, so press feedback works. It runs once per mount of a child, so a data refresh does not replay it. */
 @keyframes enter-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
 
   to {
@@ -20,12 +17,6 @@
   }
 }
 
-[data-enter] > :not(dialog, .skeleton-stack, .notice) {
-  animation: enter-rise var(--dur-3) var(--ease-out) backwards;
-  animation-delay: calc(var(--i, 0) * 50ms);
-}
-
-/* Reduced motion: no transform; a 150ms opacity fade at most. Overrides the global 'animation: none' for entrances only. */
 @keyframes enter-fade {
   from {
     opacity: 0;
@@ -36,26 +27,20 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-enter] > :not(dialog, .skeleton-stack, .notice) {
-    animation: enter-fade 150ms var(--ease-out) both !important;
-  }
+[data-enter] > :not(dialog, .skeleton-stack, .notice) {
+  animation: enter-rise 300ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 40ms);
 }
 
-/* Sliding indicator (hooks/useSlidingIndicator.ts). The span fills its container. Its drop-shadow filter gives the
-   lozenge its shadow, following the clipped shape. Its ::before holds the fill and is clipped to the active
-   item with clip-path: inset(...) from the four insets the hook writes, so the pill keeps its true radius while
-   the clip transitions (clip-path on a small mark; no scale, so no distorted caps). Hidden until measured. The
-   first placement has no transition, so it never starts from the wrong position; a resize snaps and re-arms.
-   Interruptible: a new target retargets the running transition. Fill, radius and filter come from the
-   stylesheet of the control that owns the indicator (--ind-fill, --ind-radius, --ind-filter). */
+/* Sliding indicator: the span fills its container and its ::before is clipped to the active item with the four
+   insets the hook writes. The fill and radius come from the control that owns it (--ind-fill, --ind-radius).
+   Hidden until measured; the first placement has no transition. */
 .sliding-indicator {
   position: absolute;
   inset: 0;
   z-index: 0;
   opacity: 0;
   pointer-events: none;
-  filter: var(--ind-filter, none);
 }
 
 .sliding-indicator::before {
@@ -71,18 +56,17 @@
   opacity: 1;
 }
 
-[data-indicator="live"] > .sliding-indicator {
-  transition: opacity var(--t-fast) var(--ease-out);
-}
-
 [data-indicator="live"] > .sliding-indicator::before {
-  transition:
-    clip-path var(--t-spring) var(--ease-spring),
-    background-position var(--t-spring) var(--ease-spring),
-    background-size var(--t-spring) var(--ease-spring);
+  transition: clip-path 350ms var(--ease-spring);
 }
 
-/* One-time reveals of data marks: a clip-path wipe from the mark's origin, on mount only. `both` fill means the
-   mark rests at its full box; a value that changes later only changes the mark's own size, and the clip is
-   relative to that box, so nothing stale is left behind. Small marks only. */
-/* Chart reveals (breakdown, category bars, trend bars) live in charts.css. */
+/* Reduced motion: no transform; a 150ms opacity fade at most. Overrides the global 'animation: none' for entrances. */
+@media (prefers-reduced-motion: reduce) {
+  [data-enter] > :not(dialog, .skeleton-stack, .notice) {
+    animation: enter-fade 150ms var(--ease-out) both !important;
+  }
+
+  [data-indicator="live"] > .sliding-indicator::before {
+    transition: none;
+  }
+}

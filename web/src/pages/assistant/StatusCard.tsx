@@ -1,58 +1,49 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Button } from "../../components/Button";
 import type { AiState } from "./useAiStatus";
 
-export const PRIVACY_LINE = "Your data never leaves this device. The assistant reads your numbers; it cannot change them.";
+export const PRIVACY_LINE = "Private: runs on this device and only reads your numbers.";
 
 interface StatusCardProps {
   state: AiState;
   onCheck: () => void;
 }
 
+// Guidance for getting the local AI running. Nothing shows while it is checking or ready: the header pill says so.
 export function StatusCard({ state, onCheck }: StatusCardProps) {
+  if (state.kind === "loading" || state.kind === "ready") {
+    return null;
+  }
   return (
-    <section className="card" aria-labelledby="ai-status-heading">
-      <h2 id="ai-status-heading" className="eyebrow">
-        Local AI
-      </h2>
+    <section className="panel ai-notice" aria-labelledby="ai-status-heading">
       <StatusBody state={state} onCheck={onCheck} />
-      <p className="footnote">{PRIVACY_LINE}</p>
     </section>
   );
 }
 
 function StatusBody({ state, onCheck }: StatusCardProps) {
   switch (state.kind) {
-    case "loading":
-      return (
-        <p className="empty-state" role="status">
-          Checking the local AI…
-        </p>
-      );
-    case "ready":
-      return (
-        <StatusLine tone="ready" label="Ready">
-          Running locally with <span className="num">{state.model}</span>
-        </StatusLine>
-      );
     case "missing":
       return (
         <>
-          <StatusLine tone="warning" label="Model missing">
-            Ollama is running, but <span className="num">{state.model}</span> is not installed
-          </StatusLine>
+          <h2 id="ai-status-heading" className="section-title">
+            Install the assistant model
+          </h2>
+          <p>
+            Ollama is running, but <span className="num">{state.model}</span> is not installed. Run this command in a terminal.
+          </p>
           <CopyCommand command={`ollama pull ${state.model}`} />
           <Button className="ai-check-again" onClick={onCheck}>
-            Check Again
+            Check again
           </Button>
         </>
       );
     case "down":
       return (
         <>
-          <StatusLine tone="warning" label="Not running">
+          <h2 id="ai-status-heading" className="section-title">
             The local AI is not running
-          </StatusLine>
+          </h2>
           <ol className="ai-steps">
             <li>
               Install Ollama from <span className="num">ollama.com</span>.
@@ -68,34 +59,25 @@ function StatusBody({ state, onCheck }: StatusCardProps) {
             </li>
           </ol>
           <Button className="ai-check-again" onClick={onCheck}>
-            Check Again
+            Check again
           </Button>
         </>
       );
     case "error":
       return (
         <>
-          <StatusLine tone="warning" label="Unavailable">
-            {state.message}
-          </StatusLine>
+          <h2 id="ai-status-heading" className="section-title">
+            The assistant is unavailable
+          </h2>
+          <p>{state.message}</p>
           <Button className="ai-check-again" onClick={onCheck}>
-            Check Again
+            Check again
           </Button>
         </>
       );
+    default:
+      return null;
   }
-}
-
-function StatusLine({ tone, label, children }: { tone: "ready" | "warning"; label: string; children: ReactNode }) {
-  return (
-    <div className="ai-status-line">
-      <span className={`ai-pill ai-pill-${tone}`}>
-        <span className="dot" aria-hidden="true" />
-        {label}
-      </span>
-      <p className="headline">{children}</p>
-    </div>
-  );
 }
 
 // Shows the command in monospace with a button that copies it. Copying is a convenience only.
@@ -117,13 +99,13 @@ function CopyCommand({ command }: { command: string }) {
     <div className="ai-copy">
       <code className="ai-command">{command}</code>
       <Button variant="secondary" onClick={() => void copy()}>
-        {copied === "done" ? "Copied" : "Copy Command"}
+        {copied === "done" ? "Copied" : "Copy command"}
       </Button>
       <p className="visually-hidden" role="status">
         {copied === "done" ? "Command copied." : ""}
       </p>
       {copied === "failed" ? (
-        <p className="field-error" role="alert">
+        <p className="caption ai-copy-error" role="alert">
           Could not copy. Select the command and copy it by hand.
         </p>
       ) : null}

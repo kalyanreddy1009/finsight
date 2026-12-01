@@ -73,21 +73,21 @@ describe("PlanPage categories", () => {
     expect(within(groupOf("Income")).getByText("Salary")).toBeTruthy();
   });
 
-  it("shows Budget, Bills, Goals, Tax and Categories in that order", async () => {
+  it("shows Budget, Bills, Goals, Categories and Tax in that order", async () => {
     vi.mocked(listCategories).mockResolvedValue(categories);
     const { container } = render(<PlanPage />);
     await screen.findByText("Groceries");
     await screen.findByText("No tax-tagged transactions in this year. Set a tax section on a transaction to see it here.");
 
-    const headings = Array.from(container.querySelectorAll(".plan-section-title")).map((node) => node.textContent);
-    expect(headings).toEqual(["Budget", "Bills", "Goals", "Tax", "Categories"]);
+    const headings = Array.from(container.querySelectorAll(".section-title")).map((node) => node.textContent);
+    expect(headings).toEqual(["Budget", "Bills", "Goals", "Categories", "Tax"]);
   });
 
   it("uses the standard bordered button for Add Category, not the filled primary one", async () => {
     vi.mocked(listCategories).mockResolvedValue(categories);
     render(<PlanPage />);
 
-    const addCategory = await screen.findByRole("button", { name: "Add Category" });
+    const addCategory = await screen.findByRole("button", { name: "Add category" });
     expect(addCategory.classList.contains("btn-secondary")).toBe(true);
     expect(addCategory.classList.contains("btn-primary")).toBe(false);
   });
@@ -98,7 +98,7 @@ describe("PlanPage categories", () => {
     vi.mocked(createCategory).mockResolvedValue(categoryFixture({ id: "c9", name: "Gym" }));
     render(<PlanPage />);
 
-    await user.click(await screen.findByRole("button", { name: "Add Category" }));
+    await user.click(await screen.findByRole("button", { name: "Add category" }));
     const dialog = screen.getByRole("dialog", { name: "Add Category" });
     await user.type(within(dialog).getByLabelText("Name"), "  Gym  ");
     await user.click(within(dialog).getByLabelText("Essential spending"));
@@ -120,7 +120,7 @@ describe("PlanPage categories", () => {
     vi.mocked(listCategories).mockResolvedValue([]);
     render(<PlanPage />);
 
-    await user.click(await screen.findByRole("button", { name: "Add Category" }));
+    await user.click(await screen.findByRole("button", { name: "Add category" }));
     const dialog = screen.getByRole("dialog", { name: "Add Category" });
     await user.click(within(dialog).getByRole("button", { name: "Add Category" }));
 
@@ -147,7 +147,7 @@ describe("PlanPage categories", () => {
     vi.mocked(listCategories).mockResolvedValue([]);
     render(<PlanPage />);
 
-    await user.click(await screen.findByRole("button", { name: "Add Category" }));
+    await user.click(await screen.findByRole("button", { name: "Add category" }));
     const dialog = screen.getByRole("dialog", { name: "Add Category" });
     const essential = within(dialog).getByRole("switch", { name: "Essential spending" }) as HTMLInputElement;
     expect(essential.type).toBe("checkbox");

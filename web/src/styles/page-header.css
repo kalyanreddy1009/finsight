@@ -1,0 +1,65 @@
+/* Sticky page header (components/PageHeader.tsx, docs/ui-v3-spec.md §3). Transparent at rest; once content scrolls
+   under it, it becomes the frosted chrome layer with a hairline below. Only opacity of the backdrop layer changes. */
+
+.page-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin: 0 calc(var(--page-gutter) * -1) 0;
+  padding: var(--s-5) var(--page-gutter) var(--s-4);
+}
+
+/* The chrome sits on a pseudo-element so it can fade with opacity alone. */
+.page-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--chrome-fill);
+  border-bottom: 1px solid var(--chrome-edge);
+  -webkit-backdrop-filter: var(--chrome-filter);
+  backdrop-filter: var(--chrome-filter);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
+  pointer-events: none;
+}
+
+.page-header.is-scrolled::before {
+  opacity: 1;
+}
+
+.page-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+  min-height: 2.75rem;
+}
+
+.page-header-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.page-header-meta {
+  color: var(--text-2);
+}
+
+.page-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.page-header-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}

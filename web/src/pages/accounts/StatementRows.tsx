@@ -15,13 +15,14 @@ export function StatementRows({ rows, categories, readOnly, actions }: Statement
   const pending = rows.filter((row) => row.row_status === "PENDING_REVIEW").length;
   const approving = actions.progress !== null;
   return (
-    <section className="card accounts-section" aria-labelledby="rows-heading">
-      <div className="section-header">
+    <section className="accounts-block" aria-labelledby="rows-heading">
+      <div className="accounts-block-head">
         <h2 id="rows-heading" className="section-title">
           Transactions ({rows.length})
         </h2>
         {readOnly ? null : (
           <Button
+            className="accounts-btn-sm"
             onClick={() => void actions.approveAll(rows)}
             disabled={approving || pending === 0}
           >
@@ -29,21 +30,23 @@ export function StatementRows({ rows, categories, readOnly, actions }: Statement
           </Button>
         )}
       </div>
-      {actions.progress ? (
-        <p className="secondary-text" role="status">
-          Approved {actions.progress.done} of {actions.progress.total}…
-        </p>
-      ) : null}
-      {actions.error ? (
-        <p className="field-error" role="alert">
-          {actions.error}
-        </p>
-      ) : null}
-      <ul className="row-list">
-        {rows.map((row) => (
-          <StatementRowItem key={row.id} row={row} categories={categories} readOnly={readOnly} actions={actions} />
-        ))}
-      </ul>
+      <div className="panel">
+        {actions.progress ? (
+          <p className="caption" role="status">
+            Approved {actions.progress.done} of {actions.progress.total}…
+          </p>
+        ) : null}
+        {actions.error ? (
+          <p className="field-error" role="alert">
+            {actions.error}
+          </p>
+        ) : null}
+        <ul className="accounts-list">
+          {rows.map((row) => (
+            <StatementRowItem key={row.id} row={row} categories={categories} readOnly={readOnly} actions={actions} />
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
