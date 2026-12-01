@@ -6,6 +6,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/ambient.css";
 import "./styles/layout.css";
+import "./styles/page-header.css";
 import "./styles/controls.css";
 import "./styles/switch.css";
 import "./styles/content.css";
