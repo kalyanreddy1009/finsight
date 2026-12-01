@@ -92,7 +92,7 @@ def test_eval_command_runs_tools_mode_with_trajectories(tmp_path: Path) -> None:
     data_root = tmp_path / "data"
     out_root = tmp_path / "teacher"
 
-    argv = kernel.eval_command("edge", data_root=data_root, out_root=out_root)
+    argv = kernel.eval_command("edge", data_root=data_root, out_root=out_root, quota={})
 
     assert argv == [
         "uv", "run", "--no-sync", "python", "scripts/eval_dataset.py",
@@ -110,6 +110,32 @@ def test_eval_command_runs_tools_mode_with_trajectories(tmp_path: Path) -> None:
     ]  # fmt: skip
     assert "--save-trajectories" in argv
     assert "sealed" not in " ".join(argv)
+
+
+def test_eval_command_with_quota_samples_only_the_listed_intents(tmp_path: Path) -> None:
+    out_root = tmp_path / "topup"
+
+    argv = kernel.eval_command(
+        "edge", data_root=tmp_path / "data", out_root=out_root, quota={"b_intent": 3, "a_intent": 5}
+    )
+
+    assert "--intent-quota" in argv
+    assert argv[argv.index("--intent-quota") + 1] == "a_intent=5,b_intent=3"
+    assert argv[argv.index("--exclude-sample-per-intent") + 1] == "20"
+    assert "--sample-per-intent" not in argv
+    assert "--save-trajectories" in argv
+    assert "--save-all-answers" in argv
+
+
+def test_out_root_is_separate_folder_for_topup_runs() -> None:
+    assert kernel.out_root_for({}) == kernel.TEACHER
+    assert kernel.out_root_for({"x": 1}) == kernel.TEACHER / "topup"
+
+
+def test_topup_quota_has_positive_counts_and_no_sealed_intent() -> None:
+    assert kernel.TOPUP_QUOTA
+    assert all(isinstance(count, int) and count > 0 for count in kernel.TOPUP_QUOTA.values())
+    assert not any("sealed" in name for name in kernel.TOPUP_QUOTA)
 
 
 def test_time_budget_stops_launching_further_variants(
@@ -252,6 +278,7 @@ def test_build_summary_totals_trajectories_across_variants() -> None:
     assert summary["model"] == "qwen3.5:35b-a3b"
     assert summary["gpus"] == ["Tesla T4", "Tesla T4"]
     assert summary["elapsed_seconds"] == 12.3
+    assert summary["topup_quota"] == kernel.TOPUP_QUOTA
 
 
 def test_kernel_metadata_lists_six_training_sources_and_excludes_sealed() -> None:

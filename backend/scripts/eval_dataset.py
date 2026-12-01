@@ -22,7 +22,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,10 +109,46 @@ def load_records(path: Path) -> list[EvalRecord]:
     return records
 
 
-def select_records(
-    records: Sequence[EvalRecord], limit: int | None, sample_per_intent: int | None, seed: int
+def _quota_records(
+    records: Sequence[EvalRecord],
+    intent_quota: Mapping[str, int],
+    seed: int,
+    exclude_sample_per_intent: int | None,
 ) -> list[EvalRecord]:
-    """K seeded picks per intent, kept in file order, then the first ``limit`` of them."""
+    """K seeded picks for each quota intent only, skipping the records the excluded sample would pick."""
+    excluded: set[str] = set()
+    if exclude_sample_per_intent is not None:
+        excluded = {item.id for item in select_records(records, None, exclude_sample_per_intent, seed)}
+    by_intent: dict[str, list[int]] = defaultdict(list)
+    for index, item in enumerate(records):
+        by_intent[item.intent].append(index)
+    for intent in sorted(intent_quota):
+        if intent not in by_intent:
+            raise EvalDatasetError(
+                f"--intent-quota names intent {intent!r}, which has no records in the dataset"
+            )
+    rng = random.Random(seed)
+    picked: set[int] = set()
+    for intent in sorted(intent_quota):
+        indexes = [index for index in by_intent[intent] if records[index].id not in excluded]
+        picked.update(rng.sample(indexes, min(intent_quota[intent], len(indexes))))
+    return [records[index] for index in sorted(picked)]
+
+
+def select_records(
+    records: Sequence[EvalRecord],
+    limit: int | None,
+    sample_per_intent: int | None,
+    seed: int,
+    intent_quota: Mapping[str, int] | None = None,
+    exclude_sample_per_intent: int | None = None,
+) -> list[EvalRecord]:
+    """K seeded picks per intent, kept in file order, then the first ``limit`` of them.
+    With ``intent_quota``, K seeded picks for each named intent only, skipping the records
+    ``exclude_sample_per_intent`` would pick."""
+    if intent_quota is not None:
+        quota_chosen = _quota_records(records, intent_quota, seed, exclude_sample_per_intent)
+        return quota_chosen if limit is None else quota_chosen[:limit]
     chosen = list(records)
     if sample_per_intent is not None:
         rng = random.Random(seed)
@@ -368,7 +404,14 @@ def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any], settings: Settin
 def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
     """Rewrites the kept rows atomically, then appends one result line per (model, mode, record, repeat).
     With --save-trajectories, each passing run also appends a trajectory line."""
-    records = select_records(load_records(args.data), args.limit, args.sample_per_intent, args.seed)
+    records = select_records(
+        load_records(args.data),
+        args.limit,
+        args.sample_per_intent,
+        args.seed,
+        intent_quota=args.intent_quota,
+        exclude_sample_per_intent=args.exclude_sample_per_intent,
+    )
     paths = {item.id: ledger_file(args.data, item) for item in records}
     missing = [item.id for item in records if not paths[item.id].is_file()]
     if missing:
@@ -578,6 +621,25 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _intent_quota(value: str) -> dict[str, int]:
+    quota: dict[str, int] = {}
+    for item in value.split(","):
+        name, separator, count = item.partition("=")
+        name = name.strip()
+        if not separator or not name:
+            raise argparse.ArgumentTypeError("use intent=K items, e.g. account_balances=47,transactions=26")
+        if name in quota:
+            raise argparse.ArgumentTypeError(f"intent {name!r} is given more than once")
+        try:
+            number = int(count)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"quota for {name!r} must be a whole number") from None
+        if number < 1:
+            raise argparse.ArgumentTypeError(f"quota for {name!r} must be at least 1")
+        quota[name] = number
+    return quota
+
+
 def _temperature(value: str) -> float:
     try:
         number = float(value)
@@ -595,6 +657,16 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=sorted(MODES), default="both", help="facts, tools or both")
     parser.add_argument("--limit", type=_positive_int, help="run only the first N records, after sampling")
     parser.add_argument("--sample-per-intent", type=_positive_int, help="K seeded records per intent")
+    parser.add_argument(
+        "--intent-quota",
+        type=_intent_quota,
+        help="K seeded records for each named intent only, as intent=K,intent=K",
+    )
+    parser.add_argument(
+        "--exclude-sample-per-intent",
+        type=_positive_int,
+        help="with --intent-quota, skip the records --sample-per-intent K (same --seed) would pick",
+    )
     parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed for sampling and repeats")
     parser.add_argument(
         "--think", choices=THINK_CHOICES, default=DEFAULT_THINK, help="model thinking on or off (default off)"
@@ -625,6 +697,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "With --resume a retried turn appends a new line; the last line for an id/model/mode/repeat wins.",
     )
     args = parser.parse_args(argv)
+    if args.intent_quota is not None and args.sample_per_intent is not None:
+        parser.error("--intent-quota and --sample-per-intent cannot be used together")
+    if args.exclude_sample_per_intent is not None and args.intent_quota is None:
+        parser.error("--exclude-sample-per-intent needs --intent-quota")
     if args.results is None:
         args.results = args.out.with_suffix(".results.jsonl")
     return args
