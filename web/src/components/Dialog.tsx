@@ -12,7 +12,7 @@ interface DialogProps {
 
 // Native modal dialog: showModal() gives focus trapping, Escape and an inert page behind it.
 // Escape and the Close button both report through onClose. Focus returns to the element that
-// opened the dialog. Below 600px the CSS turns it into a full-width sheet.
+// opened the dialog. Below 48rem the CSS turns it into a bottom sheet.
 export function Dialog({ open, title, onClose, busy = false, children }: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -51,7 +51,7 @@ export function Dialog({ open, title, onClose, busy = false, children }: DialogP
       onClose={onClose}
     >
       <div className="dialog-header">
-        <h2 id={titleId} className="dialog-title">
+        <h2 id={titleId} className="dialog-title title">
           {title}
         </h2>
         <Button variant="plain" onClick={onClose} disabled={busy}>

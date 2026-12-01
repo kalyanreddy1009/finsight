@@ -1,9 +1,7 @@
-/* Card contents: header pattern, list rows, notices, empty states and loading placeholders.
-   The card surface itself is the shared glass recipe in base.css. */
+/* Panel contents (UI v3): section header pattern, list rows, notices, empty states and loading placeholders.
+   The panel surface itself is the solid recipe in base.css. The sticky page header lives in page-header.css. */
 
-/* Card and page header: label on the leading edge, optional action on the trailing edge.
-   The card gap (space-3) supplies the space below the header in every card. */
-.page-header,
+/* Section header: title on the leading edge, optional action on the trailing edge. */
 .plan-header,
 .tx-header,
 .assistant-header,
@@ -13,18 +11,17 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--s-3);
   min-width: 0;
 }
 
-/* Card headers share one height, so the first content line sits at the same offset in every card. */
 .section-header,
 .plan-section-header {
   min-height: var(--header-height);
 }
 
-/* List rows: one min-height and one vertical rhythm. Inside a padded card they take no
-   horizontal padding, so their text starts on the card's inner edge. */
+/* List rows: one min-height and one vertical rhythm. Inside a padded panel they take no horizontal padding, so
+   their text starts on the panel's inner edge. */
 .row-list {
   display: flex;
   flex-direction: column;
@@ -34,40 +31,38 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--s-4);
   min-width: 0;
   min-height: 2.75rem;
-  padding: var(--space-3) 0;
+  padding: var(--s-3) 0;
 }
 
 .row + .row {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 .row-main {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--s-1);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .row-amount {
   font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum";
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
 }
 
 .row-chevron {
   flex: none;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .empty-state {
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-size: 0.9375rem;
   line-height: 1.25rem;
 }
@@ -76,30 +71,30 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: var(--s-3);
 }
 
-/* Alert card: same glass, with a stronger hairline. */
+/* Alert panel: a stronger edge. */
 .notice {
-  border-color: var(--border-strong);
+  border-color: var(--control-edge);
 }
 
 .placeholder {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--s-3);
 }
 
 .skeleton-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
+  gap: var(--s-4);
 }
 
 /* Loading blocks are static tracks: no looping motion. */
 .skeleton {
-  background: var(--inset-fill);
-  border-radius: var(--r-inset);
+  background: var(--surface-2);
+  border-radius: var(--r-control);
 }
 
 .skeleton-subhead {
@@ -115,7 +110,7 @@
 .skeleton-bar {
   width: 100%;
   height: 0.75rem;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-chip);
 }
 
 .skeleton-line {
