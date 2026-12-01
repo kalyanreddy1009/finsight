@@ -46,7 +46,7 @@
   --accent: #5CC8FF;
   --accent-strong: #8AD8FF;
   --on-accent: #04121B;
-  --accent-glow: 0 0 16px rgba(92,200,255,.45);
+  --accent-glow: 0 0 16px var(--accent-glow-color);
   --accent-wash: rgba(92,200,255,.12);
 
   /* Status. Colour carries meaning only; text or an icon always repeats it. Spending is neutral, not red. */
@@ -112,6 +112,11 @@
   --dur-2: 200ms;
   --dur-3: 420ms;
   --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  /* Hover fill, focus ring and glow colour (contrast.test.ts checks the focus ring and hover fill). */
+  --surface-hover: rgba(255,255,255,.12);
+  --focus-ring: #FFFFFF;
+  --accent-glow-color: rgba(92,200,255,.45);
 
   /* ---- Legacy names (v1/v2), mapped onto v3. Remove once no stylesheet uses them. ---- */
   --ink: var(--bg);
@@ -224,6 +229,7 @@
     --surface: #1C1E24;
     --surface-2: #23262D;
     --surface-3: #2C3038;
+    --surface-hover: #2C3038;
     --chrome-fill: #1C1E24;
     --chrome-filter: none;
     --chrome-sheen: none;

@@ -115,15 +115,13 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
   const busy = busyId === rule.id;
   const creep = priceCreepFor(rule);
   const soon = rule.is_active && daysUntil(rule.next_expected_date, new Date()) <= DUE_SOON_DAYS;
+  const confirming = confirmId === rule.id;
   const meta = [frequencyLabel(rule.frequency), creep?.lastCharged].filter(Boolean).join(" · ");
   return (
     <li className="plan-bill">
-      <time
-        className={soon ? "plan-date-chip is-soon" : "plan-date-chip"}
-        dateTime={rule.next_expected_date}
-        aria-label={dueLabel(rule, soon)}
-      >
-        {formatShortDate(rule.next_expected_date)}
+      <time className={soon ? "plan-date-chip is-soon" : "plan-date-chip"} dateTime={rule.next_expected_date}>
+        <span aria-hidden="true">{formatShortDate(rule.next_expected_date)}</span>
+        <span className="visually-hidden">{dueLabel(rule, soon)}</span>
       </time>
       <div className="plan-bill-main">
         <span className="row-title">{rule.merchant_name}</span>
@@ -139,7 +137,7 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
         </p>
       </div>
       <Money minor={rule.expected_amount_minor} className="plan-bill-amount" />
-      <Button variant="secondary" className="plan-btn-sm plan-bill-pay" onClick={() => actions.onMarkPaid(rule)} disabled={busy}>
+      <Button variant="secondary" className="plan-btn-sm plan-bill-pay" onClick={() => actions.onMarkPaid(rule)} disabled={busy || confirming}>
         Mark paid
       </Button>
       <span className="plan-bill-menu">
@@ -152,7 +150,7 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
           ]}
         />
       </span>
-      {confirmId === rule.id ? (
+      {confirming ? (
         <div className="plan-bill-confirm">
           <ConfirmDelete
             question={`Delete ${rule.merchant_name}?`}

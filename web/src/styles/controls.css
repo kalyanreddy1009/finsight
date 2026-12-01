@@ -47,17 +47,17 @@
 }
 
 .btn-primary {
-  background: rgba(255, 255, 255, 0.92);
-  color: rgba(0, 0, 0, 0.88);
+  background: var(--primary-fill);
+  color: var(--on-primary);
 }
 
 .btn-primary:active:not(:disabled, [aria-disabled="true"]) {
-  background: rgba(255, 255, 255, 0.78);
+  background: var(--primary-pressed);
 }
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: var(--surface-3);
+  border-color: var(--control-edge);
   color: var(--text);
 }
 
@@ -81,7 +81,7 @@
 
 @media (hover: hover) {
   .btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
-    background: #fff;
+    background: var(--primary-hover);
   }
 
   .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
@@ -177,9 +177,9 @@
 .field-input {
   min-height: 2.5rem;
   padding: var(--s-2) var(--s-3);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--control-edge);
   border-radius: 12px;
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--surface-2);
   color: var(--text);
   font-size: 0.9375rem;
   line-height: 1.25rem;
@@ -224,7 +224,7 @@ select.field-input:dir(rtl) {
 /* Focus: a white 2px ring and a soft 6px halo. */
 .field-input:focus-visible {
   border-color: rgba(255, 255, 255, 0.9);
-  outline: 2px solid #fff;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 0;
   box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.16);
 }

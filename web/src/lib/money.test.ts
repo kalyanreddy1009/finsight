@@ -87,8 +87,14 @@ describe("formatWholeRupees", () => {
     expect(formatWholeRupees(99)).toBe("₹0");
   });
 
+  it("shows zero without a sign when the amount is under one rupee", () => {
+    expect(formatWholeRupees(-50)).toBe(formatWholeRupees(0));
+    expect(formatWholeRupees(50, { sign: true })).toBe(formatWholeRupees(0));
+  });
+
   it("keeps the minus sign and the optional plus sign", () => {
     expect(formatWholeRupees(-2650000)).toBe("−₹26,500");
+    expect(formatWholeRupees(-150)).toBe("−₹1");
     expect(formatWholeRupees(150000, { sign: true })).toBe("+₹1,500");
   });
 

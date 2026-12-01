@@ -61,6 +61,10 @@ export function formatMinor(minor: number, options: FormatOptions = {}): string 
 // Whole rupees, paise dropped toward zero: a hero or metric figure never shows more money than there is.
 export function formatWholeRupees(minor: number, options: FormatOptions = {}): string {
   const { whole } = splitMinor(minor, options);
+  // Under one rupee there is no whole rupee to show, so the sign goes too: it reads as zero, not as a debt.
+  if (Math.trunc(minor / 100) === 0) {
+    return splitMinor(0).whole;
+  }
   return whole;
 }
 

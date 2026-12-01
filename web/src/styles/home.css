@@ -191,7 +191,7 @@
 
 .runway-day.is-today .runway-bar {
   background: var(--accent);
-  box-shadow: 0 0 16px rgba(92, 200, 255, 0.45);
+  box-shadow: 0 0 16px var(--accent-glow-color);
 }
 
 .runway-day:hover .runway-bar {

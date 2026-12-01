@@ -79,7 +79,7 @@ describe("BillsSection", () => {
     await screen.findByText("Netflix");
     const titles = Array.from(container.querySelectorAll(".row-title")).map((node) => node.textContent);
     expect(titles.slice(0, 3)).toEqual(["Gym", "Insurance", "Netflix"]);
-    expect(within(rowOf("Netflix")).getByText("5 Dec").getAttribute("aria-label")).toMatch(/^Due 5 Dec 2026/);
+    expect(within(rowOf("Netflix")).getByText(/^Due 5 Dec 2026/)).toBeTruthy();
     expect(within(rowOf("Insurance")).getByText("20 Nov")).toBeTruthy();
     expect(within(rowOf("Insurance")).getByText("Yearly")).toBeTruthy();
     expect(within(rowOf("Netflix")).getByText("Monthly")).toBeTruthy();
@@ -263,6 +263,18 @@ describe("BillsSection", () => {
     await user.click(within(confirm).getByRole("button", { name: "Confirm Delete" }));
     await waitFor(() => expect(deleteRecurring).toHaveBeenCalledWith("gym"));
     await waitFor(() => expect(screen.queryByText("Gym")).toBeNull());
+  });
+
+  it("disables Mark paid while the delete confirmation for that row is open", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Gym");
+
+    await chooseMenuAction(user, rowOf("Gym"), "Gym", "Delete");
+    within(rowOf("Gym")).getByRole("group", { name: "Delete Gym?" });
+    const markPaid = within(rowOf("Gym")).getByRole("button", { name: "Mark paid" }) as HTMLButtonElement;
+    expect(markPaid.disabled).toBe(true);
   });
 
   describe("price creep", () => {
