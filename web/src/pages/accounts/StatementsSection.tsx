@@ -25,14 +25,18 @@ export function StatementsSection({ accounts }: StatementsSectionProps) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const statements = useLoader(() => listStatements(), "statements");
   return (
-    <section className="accounts-section" aria-labelledby="statements-heading">
-      <div className="section-header">
+    <section className="accounts-block" aria-labelledby="statements-heading">
+      <div className="accounts-block-head">
         <h2 id="statements-heading" className="section-title">
           Statements
         </h2>
-        <Button onClick={() => setUploadOpen(true)}>Upload Statement</Button>
+        <Button className="accounts-btn-sm" onClick={() => setUploadOpen(true)}>
+          Upload statement
+        </Button>
       </div>
-      <StatementList state={statements.state} onRetry={statements.reload} />
+      <div className="panel">
+        <StatementList state={statements.state} onRetry={statements.reload} />
+      </div>
       <UploadStatementDialog
         open={uploadOpen}
         accounts={accounts}
@@ -60,20 +64,24 @@ function StatementList({ state, onRetry }: StatementListProps) {
     return <LoadError message="Could not load statements. Check your connection and try again." onRetry={onRetry} />;
   }
   if (state.data.length === 0) {
-    return <p className="empty-state">No statements uploaded yet. Upload a CSV statement to review its transactions.</p>;
+    return <p className="caption">No statements uploaded yet. Upload a CSV statement to review its transactions.</p>;
   }
   return (
-    <ul className="row-list">
+    <ul className="accounts-list">
       {state.data.map((statement) => (
-        <li className="row statement-row" key={statement.id}>
-          <div className="row-main">
+        <li className="statement-row" key={statement.id}>
+          <div className="account-main">
             <span className="row-title">{statement.original_filename}</span>
-            <span className="secondary-text">
+            <span className="caption">
               {periodText(statement.statement_start_date, statement.statement_end_date)}
             </span>
-            <span className="status-text">{STATUS_LABELS[statement.processing_status]}</span>
           </div>
-          <Link className="btn btn-plain" to={`?statement=${encodeURIComponent(statement.id)}`}>
+          <span className="status-text">{STATUS_LABELS[statement.processing_status]}</span>
+          <Link
+            className="btn btn-plain accounts-btn-sm"
+            to={`?statement=${encodeURIComponent(statement.id)}`}
+            aria-label={`Review ${statement.original_filename}`}
+          >
             Review
           </Link>
         </li>

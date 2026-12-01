@@ -13,6 +13,7 @@ import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { BillsSection } from "./BillsSection";
+import { chooseMenuAction, moneyText } from "./testMoney";
 
 vi.mock("../../api/recurring", () => ({
   listRecurring: vi.fn(),
@@ -71,29 +72,32 @@ function rowOf(title: string): HTMLElement {
 }
 
 describe("BillsSection", () => {
-  it("lists bills by next due date with amount, frequency, due date and an Optional tag", async () => {
+  it("lists bills by next due date with a date chip, amount, frequency and an Optional tag", async () => {
     vi.mocked(listRecurring).mockResolvedValue(rules);
     const { container } = render(<BillsSection categories={categories} />);
 
     await screen.findByText("Netflix");
     const titles = Array.from(container.querySelectorAll(".row-title")).map((node) => node.textContent);
     expect(titles.slice(0, 3)).toEqual(["Gym", "Insurance", "Netflix"]);
-    expect(screen.getByText("Monthly · Due 5 Dec 2026")).toBeTruthy();
-    expect(screen.getByText("Yearly · Due 20 Nov 2026")).toBeTruthy();
+    expect(within(rowOf("Netflix")).getByText("5 Dec").getAttribute("aria-label")).toMatch(/^Due 5 Dec 2026/);
+    expect(within(rowOf("Insurance")).getByText("20 Nov")).toBeTruthy();
+    expect(within(rowOf("Insurance")).getByText("Yearly")).toBeTruthy();
+    expect(within(rowOf("Netflix")).getByText("Monthly")).toBeTruthy();
     expect(within(rowOf("Gym")).getByText("Optional")).toBeTruthy();
     expect(within(rowOf("Netflix")).queryByText("Optional")).toBeNull();
   });
 
-  it("puts the amount on line 1 with the name and joins frequency and due date on one meta line", async () => {
+  it("shows the amount in the row with the name, and a Mark paid button that stays visible", async () => {
     vi.mocked(listRecurring).mockResolvedValue(rules);
     render(<BillsSection categories={categories} />);
 
     await screen.findByText("Netflix");
     const row = rowOf("Netflix");
-    const amountLine = within(row).getByText("₹499.00").closest(".plan-budget-line") as HTMLElement;
-    expect(within(amountLine).getByText("Netflix")).toBeTruthy();
-    const metaLine = within(row).getByText("Monthly · Due 5 Dec 2026").closest(".plan-budget-line") as HTMLElement;
-    expect(metaLine.textContent).toBe("Monthly · Due 5 Dec 2026");
+    expect(within(row).getByText(moneyText("₹499.00"))).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Mark paid" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "More actions for Netflix" })).toBeTruthy();
+    // Edit, Pause and Delete are not repeated on every row: they live in the menu.
+    expect(within(row).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("edits a bill with a prefilled form and sends only the editable fields in the PATCH", async () => {
@@ -105,7 +109,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await screen.findByText("Netflix");
 
-    await user.click(within(rowOf("Netflix")).getByRole("button", { name: "Edit" }));
+    await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
     const merchant = within(dialog).getByLabelText("Merchant") as HTMLInputElement;
     expect(merchant.value).toBe("Netflix");
@@ -125,8 +129,7 @@ describe("BillsSection", () => {
         category_id: "food",
       }),
     );
-    expect(await screen.findByText("₹649.00")).toBeTruthy();
-    expect(screen.getByText("Monthly · Due 5 Dec 2026")).toBeTruthy();
+    expect(await screen.findByText(moneyText("₹649.00"))).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull();
   });
 
@@ -136,7 +139,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await screen.findByText("Netflix");
 
-    await user.click(within(rowOf("Netflix")).getByRole("button", { name: "Edit" }));
+    await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
 
@@ -150,7 +153,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await screen.findByText("Netflix");
 
-    await user.click(within(rowOf("Netflix")).getByRole("button", { name: "Edit" }));
+    await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
     await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
 
@@ -158,13 +161,15 @@ describe("BillsSection", () => {
   });
 
   it("puts inactive bills under a Paused heading", async () => {
+    const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
     render(<BillsSection categories={categories} />);
 
     const pausedHeading = await screen.findByRole("heading", { name: "Paused" });
     const pausedGroup = pausedHeading.closest("section") as HTMLElement;
     expect(within(pausedGroup).getByText("Magazine")).toBeTruthy();
-    expect(within(pausedGroup).getByRole("button", { name: "Resume" })).toBeTruthy();
+    await user.click(within(pausedGroup).getByRole("button", { name: "More actions for Magazine" }));
+    expect(screen.getByRole("menuitem", { name: "Resume" })).toBeTruthy();
   });
 
   it("offers to add a bill when there are none", async () => {
@@ -172,7 +177,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
 
     expect(await screen.findByText("No recurring bills yet. Add a bill to see what is due next.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add Bill" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add bill" })).toBeTruthy();
   });
 
   it("shows an error with a retry", async () => {
@@ -190,7 +195,7 @@ describe("BillsSection", () => {
     vi.mocked(listRecurring).mockResolvedValue(rules);
     vi.mocked(createRecurring).mockResolvedValue(ruleFixture({ id: "power", merchant_name: "Electricity", expected_amount_minor: 125050 }));
     render(<BillsSection categories={categories} />);
-    await user.click(await screen.findByRole("button", { name: "Add Bill" }));
+    await user.click(await screen.findByRole("button", { name: "Add bill" }));
 
     const dialog = screen.getByRole("dialog", { name: "Add Bill" });
     await user.type(within(dialog).getByLabelText("Merchant"), "  Electricity ");
@@ -213,20 +218,20 @@ describe("BillsSection", () => {
     expect(await screen.findByText("Electricity")).toBeTruthy();
   });
 
-  it("Mark Paid calls advance and moves the row to its next date", async () => {
+  it("Mark paid calls advance and moves the row to its next date", async () => {
     const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
     vi.mocked(advanceRecurring).mockResolvedValue(ruleFixture({ id: "gym", merchant_name: "Gym", expected_amount_minor: 150000, next_expected_date: "2026-12-18", is_mandatory: false }));
     render(<BillsSection categories={categories} />);
     await screen.findByText("Gym");
 
-    await user.click(within(rowOf("Gym")).getByRole("button", { name: "Mark Paid" }));
+    await user.click(within(rowOf("Gym")).getByRole("button", { name: "Mark paid" }));
 
     expect(advanceRecurring).toHaveBeenCalledWith("gym");
-    expect(await within(rowOf("Gym")).findByText(/Due 18 Dec 2026/)).toBeTruthy();
+    expect(await within(rowOf("Gym")).findByText("18 Dec")).toBeTruthy();
   });
 
-  it("Pause sends is_active false and Resume sends it back", async () => {
+  it("Pause sends is_active false and Resume sends it back (from the menu)", async () => {
     const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
     vi.mocked(updateRecurring)
@@ -235,11 +240,12 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await screen.findByText("Gym");
 
-    await user.click(within(rowOf("Gym")).getByRole("button", { name: "Pause" }));
+    await chooseMenuAction(user, rowOf("Gym"), "Gym", "Pause");
     expect(updateRecurring).toHaveBeenLastCalledWith("gym", { is_active: false });
-    expect(await within(rowOf("Gym")).findByRole("button", { name: "Resume" })).toBeTruthy();
+    const paused = (await screen.findByRole("heading", { name: "Paused" })).closest("section") as HTMLElement;
+    expect(within(paused).getByText("Gym")).toBeTruthy();
 
-    await user.click(within(rowOf("Gym")).getByRole("button", { name: "Resume" }));
+    await chooseMenuAction(user, rowOf("Gym"), "Gym", "Resume");
     expect(updateRecurring).toHaveBeenLastCalledWith("gym", { is_active: true });
   });
 
@@ -250,7 +256,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await screen.findByText("Gym");
 
-    await user.click(within(rowOf("Gym")).getByRole("button", { name: "Delete" }));
+    await chooseMenuAction(user, rowOf("Gym"), "Gym", "Delete");
     const confirm = within(rowOf("Gym")).getByRole("group", { name: "Delete Gym?" });
     expect(deleteRecurring).not.toHaveBeenCalled();
 
@@ -271,15 +277,15 @@ describe("BillsSection", () => {
       is_price_creep: true,
     });
 
-    it("shows an Up percent badge beside the amount and the last charge on the meta line", async () => {
+    it("shows an Up percent badge and the last charge on the caption line", async () => {
       vi.mocked(listRecurring).mockResolvedValue([creepRule]);
       render(<BillsSection categories={categories} />);
 
       await screen.findByText("Electricity");
       const row = rowOf("Electricity");
-      const badge = within(row).getByText("Up 12%");
-      expect(badge.closest(".plan-budget-line")).toBe(within(row).getByText("₹1,250.50").closest(".plan-budget-line"));
-      expect(within(row).getByText("Monthly · Due 1 Dec 2026 · Last charged ₹1,116.50 on 5 Nov 2026")).toBeTruthy();
+      expect(within(row).getByText("Up 12%")).toBeTruthy();
+      expect(within(row).getByText(moneyText("₹1,250.50"))).toBeTruthy();
+      expect(within(row).getByText("Monthly · Last charged ₹1,116.50 on 5 Nov")).toBeTruthy();
     });
 
     it("shows one decimal for a rise under 10 percent", async () => {

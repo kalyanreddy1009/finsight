@@ -69,35 +69,43 @@ export function BillsSection({ categories }: BillsSectionProps) {
   };
 
   return (
-    <section className="plan-section" aria-labelledby="bills-heading">
-      <div className="plan-section-header">
-        <h2 id="bills-heading" className="plan-section-title">
+    <section className="plan-block" aria-labelledby="bills-heading">
+      <div className="plan-block-head">
+        <h2 id="bills-heading" className="section-title">
           Bills
         </h2>
-        {hasBills ? <Button onClick={() => setDialog({ rule: null })}>Add Bill</Button> : null}
+        {hasBills ? (
+          <Button className="plan-btn-sm" onClick={() => setDialog({ rule: null })}>
+            Add bill
+          </Button>
+        ) : null}
       </div>
-      {state.status === "loading" ? (
-        <p className="empty-state" role="status">
-          Loading bills…
-        </p>
-      ) : null}
-      {state.status === "error" ? (
-        <LoadError message="Could not load your bills. Check your connection and try again." onRetry={loader.reload} />
-      ) : null}
-      {state.status === "ready" && state.data.length === 0 ? (
-        <div className="empty-block">
-          <p className="empty-state">No recurring bills yet. Add a bill to see what is due next.</p>
-          <Button onClick={() => setDialog({ rule: null })}>Add Bill</Button>
-        </div>
-      ) : null}
-      {state.status === "ready" && state.data.length > 0 ? (
-        <BillList rules={state.data} busyId={busyId} confirmId={confirmId} actions={actions} />
-      ) : null}
-      {actionError ? (
-        <p className="field-error" role="alert">
-          {actionError}
-        </p>
-      ) : null}
+      <div className="panel">
+        {state.status === "loading" ? (
+          <p className="empty-state" role="status">
+            Loading bills…
+          </p>
+        ) : null}
+        {state.status === "error" ? (
+          <LoadError message="Could not load your bills. Check your connection and try again." onRetry={loader.reload} />
+        ) : null}
+        {state.status === "ready" && state.data.length === 0 ? (
+          <div className="plan-empty">
+            <p className="caption">No recurring bills yet. Add a bill to see what is due next.</p>
+            <Button className="plan-btn-sm" onClick={() => setDialog({ rule: null })}>
+              Add bill
+            </Button>
+          </div>
+        ) : null}
+        {state.status === "ready" && state.data.length > 0 ? (
+          <BillList rules={state.data} busyId={busyId} confirmId={confirmId} actions={actions} />
+        ) : null}
+        {actionError ? (
+          <p className="field-error" role="alert">
+            {actionError}
+          </p>
+        ) : null}
+      </div>
       <BillDialog
         open={dialog !== null}
         rule={dialog?.rule ?? null}

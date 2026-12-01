@@ -10,8 +10,8 @@ interface ReconciliationWarningProps {
 export function ReconciliationWarning({ difference, importErrors }: ReconciliationWarningProps) {
   const off = difference !== null && difference !== 0;
   return (
-    <div className="card notice stmt-warning" role="alert">
-      <h3 className="group-title">This statement needs a check</h3>
+    <div className="stmt-warning" role="alert">
+      <h3 className="row-title">This statement needs a check</h3>
       {off ? (
         <p>
           The rows do not add up to the statement's closing balance. The difference is{" "}

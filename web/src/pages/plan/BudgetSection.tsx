@@ -14,27 +14,29 @@ interface BudgetSectionProps {
 export function BudgetSection({ categories }: BudgetSectionProps) {
   const [month, setMonth] = useState(() => monthKeyOf(new Date()));
   return (
-    <section className="plan-section" aria-labelledby="budget-heading">
-      <div className="plan-section-header">
-        <h2 id="budget-heading" className="plan-section-title">
+    <section className="plan-block" aria-labelledby="budget-heading">
+      <div className="plan-block-head">
+        <h2 id="budget-heading" className="section-title">
           Budget
         </h2>
         <div className="plan-month-nav">
           <Button
             variant="plain"
-            className="plan-month-step"
+            className="plan-icon-btn"
             aria-label="Previous month"
             onClick={() => setMonth(shiftMonth(month, -1))}
           >
-            <ChevronLeftIcon className="plan-month-icon" />
+            <ChevronLeftIcon className="plan-icon" />
           </Button>
           <span className="plan-month-name">{monthLabel(month)}</span>
-          <Button variant="plain" className="plan-month-step" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
-            <ChevronIcon className="plan-month-icon" />
+          <Button variant="plain" className="plan-icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
+            <ChevronIcon className="plan-icon" />
           </Button>
         </div>
       </div>
-      <BudgetBody key={month} month={month} categories={categories} />
+      <div className="panel">
+        <BudgetBody key={month} month={month} categories={categories} />
+      </div>
     </section>
   );
 }

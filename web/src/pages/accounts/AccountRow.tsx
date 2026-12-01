@@ -1,23 +1,28 @@
 import type { Account } from "../../api/types";
-import { balanceText, institutionOrType, utilisationFor } from "./accountOptions";
+import { Money } from "../../components/Money";
+import { institutionInitial, institutionOrType, isOwed, utilisationFor } from "./accountOptions";
 
 export function AccountRow({ account }: { account: Account }) {
   const utilisation = utilisationFor(account);
+  const owed = isOwed(account);
   return (
-    <li className="row">
-      <div className="row-main">
+    <li className="account-row">
+      <span className="account-chip" aria-hidden="true">
+        {institutionInitial(account)}
+      </span>
+      <div className="account-main">
         <span className="row-title">{account.name}</span>
-        <span className="secondary-text">{institutionOrType(account)}</span>
-        {utilisation ? (
-          <>
-            <span className="secondary-text">{utilisation.text}</span>
-            <div className="util-track" aria-hidden="true">
-              <div className="util-fill" style={{ width: `${utilisation.barPercent}%` }} />
-            </div>
-          </>
-        ) : null}
+        <span className="caption">{utilisation ? utilisation.text : institutionOrType(account)}</span>
       </div>
-      <span className="row-amount">{balanceText(account)}</span>
+      <span className="account-balance">
+        <Money minor={owed ? Math.abs(account.current_balance_minor) : account.current_balance_minor} />
+        {owed ? <span className="caption account-owed"> owed</span> : null}
+      </span>
+      {utilisation ? (
+        <div className={`util-track is-${utilisation.tone}`} aria-hidden="true">
+          <div className="util-fill" style={{ transform: `scaleX(${utilisation.barPercent / 100})` }} />
+        </div>
+      ) : null}
     </li>
   );
 }

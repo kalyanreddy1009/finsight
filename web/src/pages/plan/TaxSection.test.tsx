@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTaxSummary, type TaxSummary } from "../../api/tax";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { TaxSection } from "./TaxSection";
+import { moneyText } from "./testMoney";
 
 vi.mock("../../api/tax", () => ({ getTaxSummary: vi.fn() }));
 
@@ -39,11 +40,11 @@ describe("TaxSection", () => {
     expect(await screen.findByText("80C")).toBeTruthy();
     expect(screen.getByText("1 Apr 2026 to 31 Mar 2027")).toBeTruthy();
     expect(screen.getByText("Total")).toBeTruthy();
-    expect(screen.getByText("₹40,000.00")).toBeTruthy();
+    expect(screen.getByText(moneyText("₹40,000.00"))).toBeTruthy();
     expect(screen.getByText("₹15,000.00 of ₹15,000.00")).toBeTruthy();
     expect(screen.getByText("3 transactions · Old regime limit")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "80C used" }).getAttribute("aria-valuenow")).toBe("100");
-    expect(screen.getByText("₹25,000.00")).toBeTruthy();
+    expect(screen.getByText(moneyText("₹25,000.00"))).toBeTruthy();
     expect(screen.getByText("1 transaction")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { name: "80D used" })).toBeNull();
     expect(screen.queryByText("None")).toBeNull();
