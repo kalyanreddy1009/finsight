@@ -1,7 +1,6 @@
-/* Ambient background (UI v2): a fixed, static, decorative plane on --ink, lit softly from above. body::before holds
-   three radial fields: blue top-centre, violet top-right, teal bottom-left. Pseudo-elements are not in the
-   accessibility tree and take no pointer events. No animation, no transition, no JS.
-   The stop colours are read by contrast.test.ts, so text is checked over each field at its peak alpha. */
+/* Ambient background (UI v3): a fixed, static plane on --bg with one soft blue field at the top, so the frosted
+   chrome has something to frost. Decorative only: no animation, no pointer events, not in the accessibility tree.
+   contrast.test.ts reads the stop colour and checks text over it at its peak alpha. */
 
 body::before {
   content: "";
@@ -9,13 +8,10 @@ body::before {
   inset: 0;
   z-index: -2;
   pointer-events: none;
-  background-image:
-    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(56,132,255,.20), transparent 70%),
-    radial-gradient(ellipse 45% 40% at 95% 5%, rgba(124,92,255,.12), transparent 70%),
-    radial-gradient(ellipse 50% 45% at 0% 100%, rgba(20,184,166,.07), transparent 70%);
+  background-image: radial-gradient(ellipse 80% 45% at 50% -12%, rgba(56,132,255,.10), transparent 70%);
 }
 
-/* Reduced transparency and increased contrast: no ambient fields; the page is the flat ink base. */
+/* Reduced transparency and increased contrast: the flat page colour only. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   body::before {
     display: none;

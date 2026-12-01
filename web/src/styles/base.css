@@ -1,4 +1,4 @@
-/* Reset, type scale (rem), focus ring, the two glass recipes (content layer and floating layer) and the
+/* Reset, v3 type scale, focus ring, the panel and chrome recipes (docs/ui-v3-spec.md) and the
    accessibility answers. The ambient background lives in ambient.css. */
 
 *,
@@ -22,11 +22,11 @@ html {
 body {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: 1rem;
-  line-height: 1.5;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   letter-spacing: var(--track-body);
   color: var(--text);
-  background: var(--ink);
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
   overflow-wrap: break-word;
 }
@@ -63,79 +63,102 @@ a {
   color: var(--accent);
 }
 
-/* Type scale in rem, HushScreen stacks and size-specific tracking: display -0.028em, title -0.018em,
-   body -0.005em, small +0.012em. Nothing below 0.6875rem. */
+/* v3 type scale (docs/ui-v3-spec.md §2). Weight and size carry hierarchy; no all-caps labels. */
+.hero-figure {
+  font-family: var(--font-display);
+  font-size: clamp(2.5rem, 5vw, 3.5rem);
+  line-height: 1.05;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.page-title,
 .large-title {
   font-family: var(--font-display);
-  font-size: 2.125rem;
-  line-height: var(--header-height);
-  font-weight: 700;
-  letter-spacing: var(--track-display);
-  font-variant-numeric: tabular-nums;
-}
-
-.title {
-  font-family: var(--font-display);
   font-size: 1.75rem;
-  line-height: 2.125rem;
-  font-weight: 700;
-  letter-spacing: var(--track-title);
+  line-height: 2.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
+.title,
 .title2 {
   font-family: var(--font-display);
   font-size: 1.375rem;
   line-height: 1.75rem;
   font-weight: 650;
-  letter-spacing: var(--track-title);
+  letter-spacing: -0.015em;
 }
 
-.headline {
-  font-size: 1.0625rem;
-  line-height: 1.375rem;
+.metric {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  line-height: 2rem;
   font-weight: 600;
-  letter-spacing: var(--track-title);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.headline,
+.row-title {
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 550;
+  letter-spacing: -0.005em;
 }
 
 .subhead {
   font-size: 0.9375rem;
   line-height: 1.25rem;
-  font-weight: 600;
-  color: var(--text-secondary);
+  font-weight: 500;
+  color: var(--text-2);
 }
 
+.caption,
 .footnote {
   font-size: 0.8125rem;
   line-height: 1.125rem;
-  letter-spacing: var(--track-small);
-  color: var(--text-secondary);
+  font-weight: 450;
+  letter-spacing: 0.005em;
+  color: var(--text-2);
 }
 
-/* Figures: tabular, lining digits, so columns align. Money classes that exist in the stylesheets share them. */
+.caption.is-quiet {
+  color: var(--text-3);
+}
+
+/* Figures: tabular, lining digits, so columns align. */
 .num,
 .tabular,
 .amount,
-.row-amount {
+.row-amount,
+.money {
   font-feature-settings: "tnum", "lnum";
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* Card and section labels share one quiet style: small caps-height, secondary colour. The accent is
-   kept for the active tab, primary actions and data, so labels never compete with figures. */
-.eyebrow,
+/* Money: paise at 0.8em in the tertiary colour (components/Money.tsx). */
+.money-paise {
+  font-size: 0.8em;
+  color: var(--text-3);
+}
+
+/* Section titles: sentence case, primary text, one quiet size above body. The old eyebrow names map here. */
 .section-title,
+.eyebrow,
 .plan-section-title {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--s-2);
   min-height: 1.5rem;
   margin: 0;
-  font-size: 0.75rem;
-  line-height: 1rem;
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text);
 }
 
 .visually-hidden {
@@ -150,15 +173,15 @@ a {
   border: 0;
 }
 
-/* Keyboard focus: a 2px neon ring with the neon glow. */
+/* Keyboard focus: a 2px accent ring, offset 2px. */
 :focus-visible {
-  outline: 2px solid var(--neon);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
-  box-shadow: var(--neon-glow);
 }
 
-/* Glass panel recipe (UI v2): one fill, a 1px hairline rim, and a rim-light overlay (::before) lit from the
-   top-left. Nested elements never blur: they use .inset. Rows inside a panel share the panel's one surface. */
+/* Panel (UI v3): a solid surface with a 1px decorative line. Content never blurs; only chrome does.
+   .panel is the v3 name; the older component class names share the recipe until their stylesheets are rewritten. */
+.panel,
 .card,
 .accounts-section,
 .plan-section,
@@ -168,94 +191,67 @@ a {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--s-3);
   min-width: 0;
-  padding: var(--card-pad);
-  background: var(--glass-fill);
-  border: 1px solid var(--rim);
+  padding: var(--panel-pad);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: var(--r-panel);
-  box-shadow: var(--shadow-raised);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
   color: var(--text);
   text-decoration: none;
 }
 
-/* The rim light: a 1px gradient edge from --rim-lit (top-left) to transparent, drawn by masking out the inside. */
-.card::before,
-.accounts-section::before,
-.plan-section::before,
-.tx-group-rows::before,
-.auth-card::before,
-.tx-filters::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, var(--rim-lit), transparent 60%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
+@media (max-width: 47.99rem) {
+  :root {
+    --panel-pad: 1.25rem;
+    --page-gutter: var(--s-4);
+  }
 }
 
-/* Interactive panels rest at 70% rim light and brighten to full on hover or while pressed. Rim only, no lift. */
-.card.is-interactive::before,
-a.card::before,
-button.card::before {
-  opacity: 0.7;
-  transition: opacity var(--dur-2) var(--ease-out);
+/* Interactive panels: the border brightens on hover; no lift. */
+a.card,
+button.card,
+.card.is-interactive {
+  transition: border-color var(--dur-1) var(--ease-out);
 }
 
-.card.is-interactive:hover::before,
-a.card:hover::before,
-button.card:hover::before {
-  opacity: 1;
+a.card:hover,
+button.card:hover,
+.card.is-interactive:hover {
+  border-color: var(--control-edge);
 }
 
-/* Inset: a well inside a glass panel. A solid tint with no blur, so nothing blurs inside a blur. */
+/* Inset: a well inside a panel. */
 .inset {
-  background: var(--inset-fill);
-  border-radius: var(--r-inset);
+  background: var(--surface-2);
+  border-radius: var(--r-control);
 }
 
-/* Floating layer: the tab bar, the header pill and dialogs. The strong glass tier (.10 fill) with a sheen falling
-   from the top and a specular line on the top edge. */
+/* Floating layer (chrome): sidebar, tab bar, sticky header, dialogs, menus. The only place blur is used. */
 .primary-nav,
 .app-header,
-.app-dialog {
-  background: var(--glass-sheen), var(--glass-fill-strong);
-  border: 1px solid var(--glass-floating-edge);
-  box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-float);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+.app-dialog,
+.chrome {
+  background: var(--chrome-fill);
+  border: 1px solid var(--chrome-edge);
+  -webkit-backdrop-filter: var(--chrome-filter);
+  backdrop-filter: var(--chrome-filter);
   color: var(--text);
 }
 
 .app-dialog {
-  box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-panel);
+  box-shadow: var(--shadow-float);
 }
 
-/* Links that are cards press in on :active. Hover changes the rim only. */
-a.card {
-  transition: transform var(--t-press) var(--ease-out);
-}
-
+/* Links that are cards press in slightly on :active. */
 a.card:active {
-  transform: scale(0.97);
+  transform: scale(0.99);
 }
 
-/* prefers-reduced-transparency and no backdrop-filter support: solid surfaces, no blur. The fills are
-   already solid through the tokens under reduced transparency; without backdrop-filter they are set here. */
+/* Without backdrop-filter support, chrome is the solid surface. */
 @supports not (backdrop-filter: blur(1px)) {
   :root {
-    --glass-fill: var(--ink-raised);
-    --glass-fill-subtle: var(--ink-raised);
-    --glass-fill-strong: var(--ink-raised);
-    --glass-sheen: none;
-    --hero-tint: transparent;
-    --hero-aura: transparent;
+    --chrome-fill: var(--surface);
   }
 }
 
@@ -276,8 +272,9 @@ a.card:active {
   }
 }
 
-/* prefers-contrast: more: solid surfaces (tokens), no blur, visible borders on every glass surface and control. */
+/* prefers-contrast: more: solid surfaces (tokens), no blur, visible borders on every surface and control. */
 @media (prefers-contrast: more) {
+  .panel,
   .card,
   .accounts-section,
   .plan-section,
@@ -290,5 +287,34 @@ a.card:active {
   .btn,
   .field-input {
     border: 1px solid var(--border-control);
+  }
+}
+
+/* Category chip (components/CategoryChip.tsx): the category glyph in its hue on --surface-2. */
+.category-chip {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--r-chip);
+  background: var(--surface-2);
+  color: var(--chip-hue, var(--cat-other));
+}
+
+.category-chip.is-sm {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.category-chip svg {
+  width: 60%;
+  height: 60%;
+}
+
+@media (forced-colors: active) {
+  .category-chip {
+    color: CanvasText;
+    border: 1px solid CanvasText;
   }
 }

@@ -57,3 +57,23 @@ export function formatMinor(minor: number, options: FormatOptions = {}): string 
   }
   return amount;
 }
+
+// Whole rupees, paise dropped toward zero: a hero or metric figure never shows more money than there is.
+export function formatWholeRupees(minor: number, options: FormatOptions = {}): string {
+  const { whole } = splitMinor(minor, options);
+  return whole;
+}
+
+export interface MinorParts {
+  // Sign, rupee sign and grouped rupees, e.g. "−₹6,40,313".
+  whole: string;
+  // The decimal point and two paise digits, e.g. ".20".
+  paise: string;
+}
+
+// The two visual parts of formatMinor, so the paise can be set smaller (components/Money.tsx).
+export function splitMinor(minor: number, options: FormatOptions = {}): MinorParts {
+  const formatted = formatMinor(minor, options);
+  const point = formatted.lastIndexOf(".");
+  return { whole: formatted.slice(0, point), paise: formatted.slice(point) };
+}
