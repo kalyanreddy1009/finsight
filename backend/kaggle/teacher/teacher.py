@@ -29,7 +29,8 @@ from typing import Any
 WORK = Path("/kaggle/working")
 TEACHER = WORK / "teacher"
 DATA = WORK / "data"
-BUNDLE = WORK / "bundle"
+# Code and its venv stay off /kaggle/working so the kernel output holds only results (fast to download).
+BUNDLE = Path("/tmp/bundle")
 # The 21 GB teacher model must not live in /kaggle/working (20 GB output cap); /tmp is scratch disk.
 MODELS_DIR = Path("/tmp/ollama-models")
 INPUT_ROOT = Path("/kaggle/input")
@@ -260,6 +261,7 @@ def eval_command(variant: str, data_root: Path = DATA, out_root: Path = TEACHER)
         "--ollama-url", OLLAMA_URL,
         "--out", str(out_root / f"{variant}.md"),
         "--save-trajectories", str(out_root / f"{variant}.traj.jsonl"),
+        "--save-all-answers", str(out_root / f"{variant}.answers.jsonl"),
     ]  # fmt: skip
 
 

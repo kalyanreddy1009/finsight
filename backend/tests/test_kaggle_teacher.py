@@ -106,6 +106,7 @@ def test_eval_command_runs_tools_mode_with_trajectories(tmp_path: Path) -> None:
         "--ollama-url", "http://127.0.0.1:11434",
         "--out", str(out_root / "edge.md"),
         "--save-trajectories", str(out_root / "edge.traj.jsonl"),
+        "--save-all-answers", str(out_root / "edge.answers.jsonl"),
     ]  # fmt: skip
     assert "--save-trajectories" in argv
     assert "sealed" not in " ".join(argv)
