@@ -89,7 +89,7 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
   return (
     <form className="form-stack" onSubmit={handleSave}>
       {conflict ? (
-        <div className="card notice" role="alert">
+        <div className="panel tx-notice" role="alert">
           <p>{CONFLICT_MESSAGE}</p>
           <Button variant="secondary" onClick={handleReload} disabled={reloading}>
             {reloading ? "Reloading…" : "Reload"}

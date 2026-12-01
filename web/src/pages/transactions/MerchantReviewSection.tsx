@@ -93,13 +93,11 @@ export function MerchantReviewSection({ onLinked }: MerchantReviewSectionProps) 
   }
 
   return (
-    <section className="card tx-merchant-review" aria-labelledby={HEADING_ID}>
-      <div className="section-header">
-        <h2 id={HEADING_ID} className="section-title">
-          Merchants to Review
-        </h2>
-      </div>
-      <p className="tx-review-help">{HELP_TEXT}</p>
+    <section className="panel tx-merchant-review" aria-labelledby={HEADING_ID}>
+      <h2 id={HEADING_ID} className="section-title">
+        Merchants to Review
+      </h2>
+      <p className="caption tx-review-help">{HELP_TEXT}</p>
       <p ref={statusRef} role="status" tabIndex={-1} className="tx-review-status">
         {announcement?.text}
       </p>
@@ -135,7 +133,7 @@ interface ReviewBodyProps {
 
 function ReviewBody({ status, pendingKey, onUse, onName, onRetry }: ReviewBodyProps) {
   if (status.status === "loading") {
-    return <p className="empty-state tx-review-state">Loading merchants…</p>;
+    return <p className="caption tx-review-state">Loading merchants…</p>;
   }
   if (status.status === "error") {
     return (
@@ -144,17 +142,17 @@ function ReviewBody({ status, pendingKey, onUse, onName, onRetry }: ReviewBodyPr
   }
   const items = status.data;
   if (items.length === 0) {
-    return <p className="empty-state tx-review-state">Every merchant is recognised.</p>;
+    return <p className="caption tx-review-state">Every merchant is recognised.</p>;
   }
   return (
     <>
-      <ul className="row-list tx-review-list" aria-label="Merchants to review">
+      <ul className="tx-review-list" aria-label="Merchants to review">
         {items.map((item) => (
           <ReviewRow key={item.descriptor_key} item={item} pendingKey={pendingKey} onUse={onUse} onName={onName} />
         ))}
       </ul>
       {items.length >= REVIEW_LIMIT ? (
-        <p className="tx-row-meta tx-review-note">Showing the first {REVIEW_LIMIT} names. Name these to see more.</p>
+        <p className="caption is-quiet tx-review-note">Showing the first {REVIEW_LIMIT} names. Name these to see more.</p>
       ) : null}
     </>
   );
@@ -174,13 +172,13 @@ function ReviewRow({ item, pendingKey, onUse, onName }: ReviewRowProps) {
   const linking = pendingKey === item.descriptor_key;
   const busy = pendingKey !== null;
   return (
-    <li className="row tx-review-row">
-      <div className="row-main">
-        <span className="tx-row-title">{item.sample_description}</span>
-        <span className="tx-row-meta">
+    <li className="tx-review-row">
+      <div className="tx-review-main">
+        <span className="row-title">{item.sample_description}</span>
+        <span className="caption">
           {`${transactionCountText(item.transaction_count)} · ${formatMinor(item.total_minor)} · last ${formatIsoDate(item.last_seen)}`}
         </span>
-        {suggestion ? <span className="tx-row-meta">{`Likely ${suggestion.merchant_name}`}</span> : null}
+        {suggestion ? <span className="caption">{`Likely ${suggestion.merchant_name}`}</span> : null}
       </div>
       <div className="tx-review-actions">
         {suggestion ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByDate, formatDateHeading } from "./groupByDate";
+import { groupByDate, formatDateHeading, formatDayHeading } from "./groupByDate";
 import { emptyDraft, validateDraft, yourShareMinor, AMOUNT_ERROR, type EntryDraft } from "./transactionForm";
 import { makeTransaction } from "./testFixtures";
 
@@ -101,8 +101,14 @@ describe("groupByDate", () => {
       makeTransaction({ id: "t3", transaction_date: "2026-11-10" }),
     ]);
 
-    expect(groups.map((group) => group.label)).toEqual(["12 November 2026", "10 November 2026"]);
+    expect(groups.map((group) => group.date)).toEqual(["2026-11-12", "2026-11-10"]);
+    expect(groups.map((group) => group.label)).toEqual([formatDayHeading("2026-11-12"), formatDayHeading("2026-11-10")]);
     expect(groups[0]?.items.map((item) => item.id)).toEqual(["t1", "t2"]);
+  });
+
+  it("formats a day heading as weekday, day and month, adding the year only outside the current year", () => {
+    expect(formatDayHeading("2026-11-29", 2026)).toBe("Sun, 29 Nov");
+    expect(formatDayHeading("2025-12-30", 2026)).toBe("Tue, 30 Dec 2025");
   });
 
   it("formats ISO dates as day, month name and year", () => {

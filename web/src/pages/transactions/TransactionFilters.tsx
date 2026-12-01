@@ -18,15 +18,16 @@ export function TransactionFilters({ filters, accounts, categories, onChange }: 
   const accountOptions = accounts.map((account) => ({ value: account.id, label: account.name }));
   const categoryOptions = categoryOptionsFor(categories);
   return (
-    <form className="tx-filters" role="search" onSubmit={(event) => event.preventDefault()}>
+    <form className="tx-toolbar" role="search" onSubmit={(event) => event.preventDefault()}>
       <SearchField value={filters.q} onChange={onChange} />
-      <div className="tx-filter-grid">
+      <div className="tx-toolbar-filters">
         <SelectField
           id="tx-filter-account"
           label="Account"
           value={filters.accountId}
           options={accountOptions}
           placeholder="All accounts"
+          data-active={filters.accountId !== "" || undefined}
           onChange={(event) => onChange({ accountId: event.target.value })}
         />
         <SelectField
@@ -35,18 +36,18 @@ export function TransactionFilters({ filters, accounts, categories, onChange }: 
           value={filters.categoryId}
           options={categoryOptions}
           placeholder="All categories"
+          data-active={filters.categoryId !== "" || undefined}
           onChange={(event) => onChange({ categoryId: event.target.value })}
         />
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={filters.needsReview}
+          onClick={() => onChange({ needsReview: !filters.needsReview })}
+        >
+          Needs review
+        </button>
       </div>
-      <label className="tx-toggle" htmlFor="tx-filter-review">
-        <input
-          id="tx-filter-review"
-          type="checkbox"
-          checked={filters.needsReview}
-          onChange={(event) => onChange({ needsReview: event.target.checked })}
-        />
-        Needs Review
-      </label>
     </form>
   );
 }
@@ -74,7 +75,7 @@ function SearchField({ value, onChange }: SearchFieldProps) {
   }, [draft, value, onChange]);
 
   return (
-    <div className="field">
+    <div className="field tx-toolbar-search">
       <label htmlFor="tx-search">Search</label>
       <div className="tx-search">
         <SearchIcon className="tx-search-icon" />

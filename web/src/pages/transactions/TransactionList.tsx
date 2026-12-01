@@ -1,7 +1,8 @@
 import type { Transaction } from "../../api/types";
 import { Button } from "../../components/Button";
-import { groupByDate, type DateGroup } from "./groupByDate";
 import { LoadError } from "../../components/LoadError";
+import { Money } from "../../components/Money";
+import { groupByDate, type DateGroup } from "./groupByDate";
 import { ListEmpty, ListSkeleton } from "./ListStates";
 import { TransactionRow } from "./TransactionRow";
 import type { TransactionListView } from "./useTransactionList";
@@ -11,9 +12,10 @@ interface TransactionListProps {
   filtersActive: boolean;
   onSelect: (transaction: Transaction) => void;
   onAdd: () => void;
+  onClearFilters: () => void;
 }
 
-export function TransactionList({ view, filtersActive, onSelect, onAdd }: TransactionListProps) {
+export function TransactionList({ view, filtersActive, onSelect, onAdd, onClearFilters }: TransactionListProps) {
   if (view.status === "loading") {
     return <ListSkeleton />;
   }
@@ -21,7 +23,7 @@ export function TransactionList({ view, filtersActive, onSelect, onAdd }: Transa
     return <LoadError message="Could not load transactions. Check your connection and try again." onRetry={view.reload} />;
   }
   if (view.items.length === 0) {
-    return <ListEmpty filtersActive={filtersActive} onAdd={onAdd} />;
+    return <ListEmpty filtersActive={filtersActive} onAdd={onAdd} onClearFilters={onClearFilters} />;
   }
   return (
     <div className="tx-list">
@@ -46,10 +48,18 @@ function DateSection({ group, onSelect }: { group: DateGroup; onSelect: (transac
   const headingId = `tx-date-${group.date}`;
   return (
     <section className="tx-group" aria-labelledby={headingId}>
-      <h2 id={headingId} className="tx-date-heading">
-        {group.label}
-      </h2>
-      <ul className="tx-group-rows">
+      <div className="tx-day-head">
+        <h2 id={headingId} className="row-title tx-day-title">
+          {group.label}
+        </h2>
+        {group.netMinor === 0 ? null : (
+          <span className={group.netMinor > 0 ? "caption tx-day-net tx-day-net--in" : "caption tx-day-net"}>
+            <span className="visually-hidden">Day total </span>
+            <Money minor={group.netMinor} whole sign />
+          </span>
+        )}
+      </div>
+      <ul className="panel tx-day-rows">
         {group.items.map((transaction) => (
           <TransactionRow key={transaction.id} transaction={transaction} onSelect={onSelect} />
         ))}
