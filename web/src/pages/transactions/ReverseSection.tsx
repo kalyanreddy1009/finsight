@@ -43,7 +43,7 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
   if (!confirming) {
     return (
       <div className="tx-action-row">
-        <Button variant="plain" onClick={() => setConfirming(true)}>
+        <Button variant="plain" className="tx-destructive" onClick={() => setConfirming(true)}>
           Reverse Transaction
         </Button>
       </div>
@@ -51,7 +51,7 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
   }
 
   return (
-    <div className="card notice" role="group" aria-label="Confirm reversal">
+    <div className="panel tx-notice" role="group" aria-label="Confirm reversal">
       <p>Reverse this transaction? This posts an opposite entry and cannot be undone.</p>
       {error ? (
         <p className="field-error" role="alert">
@@ -59,7 +59,7 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
         </p>
       ) : null}
       <div className="tx-action-row">
-        <Button variant="secondary" onClick={handlePost} aria-disabled={posting || undefined}>
+        <Button variant="secondary" className="tx-destructive" onClick={handlePost} aria-disabled={posting || undefined}>
           {posting ? "Posting…" : "Post Reversal"}
         </Button>
         <Button variant="plain" onClick={() => setConfirming(false)} disabled={posting}>

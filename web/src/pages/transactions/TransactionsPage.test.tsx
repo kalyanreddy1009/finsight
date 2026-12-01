@@ -67,6 +67,47 @@ describe("TransactionsPage", () => {
     expect(listTransactions).toHaveBeenCalledWith(expect.objectContaining({ needsReview: false }));
   });
 
+  it("summarises the loaded list under the header", async () => {
+    listTransactions.mockResolvedValue({
+      items: [
+        makeTransaction({ id: "t1", amount_minor: 45000, direction: "DEBIT" }),
+        makeTransaction({ id: "t2", transaction_type: "INCOME", amount_minor: 1000000, direction: "CREDIT" }),
+      ],
+      nextCursor: null,
+    });
+    renderPage();
+
+    expect(await screen.findByText("2 transactions · spent ₹450 · received ₹10,000")).toBeTruthy();
+  });
+
+  it("says how many are loaded so far while more pages exist", async () => {
+    listTransactions.mockResolvedValue({ items: [makeTransaction({ amount_minor: 45000 })], nextCursor: "cursor-2" });
+    renderPage();
+
+    expect(await screen.findByText("Showing 1 so far · spent ₹450")).toBeTruthy();
+  });
+
+  it("toggles Needs review as a pressed chip", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const chip = await screen.findByRole("button", { name: "Needs review" });
+
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    await user.click(chip);
+
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("clears every filter from the filtered empty state", async () => {
+    const user = userEvent.setup();
+    listTransactions.mockResolvedValue({ items: [], nextCursor: null });
+    renderPage("/transactions?account=acc-1&review=1");
+
+    await user.click(await screen.findByRole("button", { name: "Clear filters" }));
+
+    await waitFor(() => expect(currentSearch()).toBe(""));
+  });
+
   it("appends the next page on Load More", async () => {
     const user = userEvent.setup();
     listTransactions
@@ -91,7 +132,7 @@ describe("TransactionsPage", () => {
     await waitFor(() => expect(currentSearch()).toContain("account=acc-1"));
     expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "acc-1" }));
 
-    await user.click(screen.getByLabelText("Needs Review"));
+    await user.click(screen.getByRole("button", { name: "Needs review" }));
     await waitFor(() => expect(currentSearch()).toContain("review=1"));
     expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ needsReview: true, accountId: "acc-1" }));
 

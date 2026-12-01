@@ -17,8 +17,8 @@ export function SplitSection({ rows, totalMinor, error, onChange }: SplitSection
   const removeRow = (id: string) => onChange(rows.filter((row) => row.id !== id));
 
   return (
-    <fieldset className="tx-split">
-      <legend className="tx-split-title">Split with friends</legend>
+    <fieldset className="panel tx-split">
+      <legend className="section-title tx-split-title">Split with friends</legend>
       <p className="field-hint">Optional. Enter what each person owes you. The rest is your share.</p>
       {rows.map((row, index) => {
         const number = index + 1;
@@ -49,7 +49,7 @@ export function SplitSection({ rows, totalMinor, error, onChange }: SplitSection
         </Button>
       </div>
       {totalMinor !== null ? (
-        <p className="tx-share" aria-live="polite">
+        <p className="row-title tx-share" aria-live="polite">
           Your share: {formatMinor(yourShareMinor(totalMinor, rows))}
         </p>
       ) : null}

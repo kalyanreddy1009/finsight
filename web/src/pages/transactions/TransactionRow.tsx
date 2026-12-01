@@ -1,52 +1,48 @@
 import type { Transaction } from "../../api/types";
-import { ChevronIcon } from "../../components/icons";
-import { badgesFor, displayTitle, isMoneyIn, signedAmountText, yourShareText } from "./transactionLabels";
+import { CategoryChip } from "../../components/CategoryChip";
+import { Money } from "../../components/Money";
+import { displayName } from "../../lib/displayName";
+import { badgesFor, displayTitle, isMoneyIn, yourShareText } from "./transactionLabels";
 
 interface TransactionRowProps {
   transaction: Transaction;
   onSelect: (transaction: Transaction) => void;
 }
 
-// First letter of the category, uppercase. "?" when the row has no category.
-function categoryInitial(transaction: Transaction): string {
-  const first = Array.from(transaction.category_name?.trim() ?? "")[0];
-  return first === undefined ? "?" : first.toUpperCase();
+// "Needs Review" reads as "Needs review" inside the caption.
+function sentenceCase(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+}
+
+// "Needs review · Food · SBI Salary Account". Status never relies on the dot's colour alone.
+function captionFor(transaction: Transaction): string {
+  const status = badgesFor(transaction).map(sentenceCase);
+  const place = [transaction.category_name ?? "No category", transaction.account_name];
+  return [...status, ...place].join(" · ");
 }
 
 export function TransactionRow({ transaction, onSelect }: TransactionRowProps) {
   const reversed = transaction.review_status === "SUPERSEDED";
-  const className = reversed ? "row tx-row tx-row--reversed" : "row tx-row";
-  const badges = badgesFor(transaction);
+  const needsReview = transaction.review_status === "PENDING_REVIEW";
+  const moneyIn = isMoneyIn(transaction);
   const shareText = yourShareText(transaction);
-  const amountClassName = isMoneyIn(transaction) ? "row-amount tx-amount--in" : "row-amount";
+  const classes = ["tx-row", reversed ? "tx-row--reversed" : null].filter(Boolean).join(" ");
+  const amountClasses = moneyIn ? "tx-amount tx-amount--in" : "tx-amount";
   return (
-    <li>
-      <button type="button" className={className} onClick={() => onSelect(transaction)}>
-        <span className="tx-avatar" aria-hidden="true">
-          {categoryInitial(transaction)}
-        </span>
-        <span className="row-main tx-row-main">
-          <span className="tx-row-title">{displayTitle(transaction)}</span>
-          <span className="tx-row-meta">{`${transaction.category_name ?? "No category"} · ${transaction.account_name}`}</span>
-          {shareText !== null ? <span className="tx-row-meta">{shareText}</span> : null}
-          {badges.length > 0 ? (
-            <span className="tx-badges">
-              {badges.map((badge) => (
-                <span key={badge} className="tx-badge">
-                  {badge}
-                </span>
-              ))}
-            </span>
-          ) : null}
-        </span>
-        <span className="tx-row-end">
-          <span className={amountClassName}>
-            {signedAmountText(transaction)}
-            <span className="visually-hidden">{isMoneyIn(transaction) ? " in" : " out"}</span>
+    <li className="tx-item">
+      <button type="button" className={classes} onClick={() => onSelect(transaction)}>
+        <CategoryChip name={transaction.category_name} />
+        <span className="tx-row-main">
+          <span className="row-title tx-row-title">{displayName(displayTitle(transaction))}</span>
+          <span className="caption tx-row-caption">
+            {needsReview ? <span className="tx-review-dot" aria-hidden="true" /> : null}
+            {captionFor(transaction)}
           </span>
-          <span aria-hidden="true">
-            <ChevronIcon className="row-chevron" />
-          </span>
+          {shareText !== null ? <span className="caption is-quiet">{shareText}</span> : null}
+        </span>
+        <span className={amountClasses}>
+          <Money minor={moneyIn ? transaction.amount_minor : -transaction.amount_minor} sign />
+          <span className="visually-hidden">{moneyIn ? " in" : " out"}</span>
         </span>
       </button>
     </li>
