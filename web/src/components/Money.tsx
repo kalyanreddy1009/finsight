@@ -1,4 +1,4 @@
-import { splitMinor } from "../lib/money";
+import { formatWholeRupees, splitMinor } from "../lib/money";
 
 interface MoneyProps {
   // Amount in paise.
@@ -17,7 +17,7 @@ export function Money({ minor, whole = false, sign = false, className }: MoneyPr
   const classes = className === undefined ? "money" : `money ${className}`;
   return (
     <span className={classes}>
-      {parts.whole}
+      {whole ? formatWholeRupees(minor, { sign }) : parts.whole}
       {whole ? null : <span className="money-paise">{parts.paise}</span>}
     </span>
   );

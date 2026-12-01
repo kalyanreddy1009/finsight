@@ -143,6 +143,7 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
       <span className="plan-bill-menu">
         <Menu
           label={`More actions for ${rule.merchant_name}`}
+          disabled={busy || confirming}
           items={[
             { label: "Edit", onSelect: () => actions.onEdit(rule), disabled: busy },
             { label: rule.is_active ? "Pause" : "Resume", onSelect: () => actions.onToggleActive(rule), disabled: busy },

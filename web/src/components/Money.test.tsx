@@ -15,6 +15,11 @@ describe("Money", () => {
     expect(screen.getByTestId("amount").textContent).toBe("₹20,655");
   });
 
+  it("shows no sign on a whole amount under one rupee", () => {
+    render(<p data-testid="amount"><Money minor={-50} whole /></p>);
+    expect(screen.getByTestId("amount").textContent).toBe("₹0");
+  });
+
   it("passes the sign option through", () => {
     render(<p data-testid="amount"><Money minor={150000} sign /></p>);
     expect(screen.getByTestId("amount").textContent).toBe("+₹1,500.00");

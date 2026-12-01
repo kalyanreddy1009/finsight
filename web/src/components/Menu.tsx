@@ -14,6 +14,8 @@ interface MenuProps {
   // The accessible name of the button and the menu, e.g. "More actions for BESCOM".
   label: string;
   items: readonly MenuItem[];
+  // Disables the trigger, e.g. while the row's delete confirmation is open.
+  disabled?: boolean;
 }
 
 type Placement = "below" | "above";
@@ -35,7 +37,7 @@ function MoreIcon() {
 // The menu button pattern (WAI-ARIA APG): an icon button that opens a list of actions. The first or last item takes
 // focus on open, the arrow keys move with wrap, Home and End jump, Escape returns focus to the button, Tab and an
 // outside click close it.
-export function Menu({ label, items }: MenuProps) {
+export function Menu({ label, items, disabled = false }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<Placement>("below");
   const wrapperRef = useRef<HTMLSpanElement>(null);
@@ -162,6 +164,7 @@ export function Menu({ label, items }: MenuProps) {
         type="button"
         className="menu-button"
         aria-label={label}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}

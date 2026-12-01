@@ -275,6 +275,8 @@ describe("BillsSection", () => {
     within(rowOf("Gym")).getByRole("group", { name: "Delete Gym?" });
     const markPaid = within(rowOf("Gym")).getByRole("button", { name: "Mark paid" }) as HTMLButtonElement;
     expect(markPaid.disabled).toBe(true);
+    const more = within(rowOf("Gym")).getByRole("button", { name: "More actions for Gym" }) as HTMLButtonElement;
+    expect(more.disabled).toBe(true);
   });
 
   describe("price creep", () => {
