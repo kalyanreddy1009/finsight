@@ -12,6 +12,8 @@ answer text and no ledger figures.
 
 import argparse
 import asyncio
+import functools
+import inspect
 import json
 import math
 import re
@@ -34,6 +36,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.ai import assistant  # noqa: E402
 from app.ai.ollama_provider import NUM_CTX, is_local_url  # noqa: E402
 from app.api.deps import default_clock  # noqa: E402
+from app.mcp import server as mcp_server  # noqa: E402
 from app.mcp import tools  # noqa: E402
 from app.mcp.display import add_rupee_fields  # noqa: E402
 from app.mcp.server import DatabaseUnavailableError, mcp, open_readonly  # noqa: E402
@@ -158,8 +161,23 @@ def _parse_arguments(raw: Any) -> Record | None:
     return raw if isinstance(raw, dict) else None
 
 
+@functools.cache
+def server_defaults(name: str) -> dict[str, Any]:
+    """Parameter defaults the MCP server wrapper declares for this tool, so the eval calls it the same way.
+
+    inspect.signature follows the __wrapped__ chain that functools.wraps sets in server.py.
+    """
+    signature = inspect.signature(getattr(mcp_server, name))
+    return {
+        parameter.name: parameter.default
+        for parameter in signature.parameters.values()
+        if parameter.default is not inspect.Parameter.empty
+    }
+
+
 def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date) -> Record:
     """Runs one read-only function from app.mcp.tools, whose own validation raises ToolInputError."""
+    arguments = {**server_defaults(name), **arguments}
     if name in TOOLS_WITH_TODAY:
         arguments = {**arguments, "today": today}
     return add_rupee_fields(getattr(tools, name)(conn, **arguments))
