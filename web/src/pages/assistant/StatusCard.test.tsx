@@ -19,7 +19,7 @@ describe("StatusCard copy command", () => {
 
     // The live region is present (and empty) before the click, so the result is announced when it fills.
     expect(screen.getByRole("status").textContent).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Copy Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
 
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Command copied."));
     expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
@@ -29,7 +29,7 @@ describe("StatusCard copy command", () => {
     stubClipboard(vi.fn().mockRejectedValue(new Error("denied")));
     render(<StatusCard state={MISSING_STATE} onCheck={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Copy Command" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Could not copy. Select the command and copy it by hand.");

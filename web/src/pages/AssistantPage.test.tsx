@@ -6,7 +6,6 @@ import { ApiError } from "../api/client";
 import { getInsightsSummary } from "../api/insights";
 import type { AiStatus, InsightsSummary } from "../api/types";
 import { AssistantPage } from "./AssistantPage";
-import { PRIVACY_LINE } from "./assistant/StatusCard";
 
 vi.mock("../api/ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/ai")>()),
@@ -49,7 +48,7 @@ function renderAssistant() {
 async function readyPage() {
   statusMock.mockResolvedValue(READY);
   const view = renderAssistant();
-  await screen.findByText("Running locally with");
+  await screen.findByText("On this device · qwen3:4b");
   return view;
 }
 
@@ -59,13 +58,12 @@ beforeEach(() => {
 });
 
 describe("AssistantPage header and privacy", () => {
-  it("shows the private eyebrow, the title and the privacy line in every state", async () => {
+  it("shows the title, the privacy line and the checking pill while the status loads", async () => {
     statusMock.mockReturnValue(new Promise(() => undefined));
     renderAssistant();
 
-    expect(screen.getByText("Private · On this device")).toBeTruthy();
+    expect(screen.getByText("Private: runs on this device and only reads your numbers.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Assistant" })).toBeTruthy();
-    expect(screen.getByText(PRIVACY_LINE)).toBeTruthy();
     expect(screen.getByText("Checking the local AI…")).toBeTruthy();
   });
 
@@ -75,10 +73,9 @@ describe("AssistantPage status states", () => {
   it("Ready: says it runs locally with the model and enables chat", async () => {
     await readyPage();
 
-    expect(screen.getByText("Ready")).toBeTruthy();
-    expect(screen.getByText("qwen3:4b")).toBeTruthy();
+    expect(screen.getByText("On this device · qwen3:4b").closest("[role=status]")).toBeTruthy();
     expect((screen.getByLabelText("Your question") as HTMLTextAreaElement).disabled).toBe(false);
-    expect(screen.getByRole("button", { name: "Summarise My Month" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summarise my month" })).toBeTruthy();
   });
 
   it("Model missing: shows the pull command, copies it and disables chat", async () => {
@@ -88,18 +85,18 @@ describe("AssistantPage status states", () => {
     statusMock.mockResolvedValue({ ...READY, model_available: false, installed_models: [] });
     renderAssistant();
 
-    expect(await screen.findByText("Model missing")).toBeTruthy();
+    expect(await screen.findByText("Model not installed")).toBeTruthy();
     expect(screen.getByText(/is not installed/)).toBeTruthy();
     expect(screen.getByText("ollama pull qwen3:4b")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Copy Command" }));
+    await user.click(screen.getByRole("button", { name: "Copy command" }));
 
     expect(writeText).toHaveBeenCalledWith("ollama pull qwen3:4b");
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
     expect((screen.getByLabelText("Your question") as HTMLTextAreaElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Summarise My Month" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Summarise my month" })).toBeNull();
   });
 
-  it("Not running: gives two steps and Check Again re-checks the status", async () => {
+  it("Not running: gives two steps and Check again re-checks the status", async () => {
     const user = userEvent.setup();
     statusMock.mockResolvedValueOnce({ ...READY, reachable: false, model_available: false, installed_models: [] });
     statusMock.mockResolvedValueOnce(READY);
@@ -108,9 +105,9 @@ describe("AssistantPage status states", () => {
     expect(await screen.findByText("The local AI is not running")).toBeTruthy();
     expect(screen.getByText("ollama.com")).toBeTruthy();
     expect(screen.getByText("ollama pull qwen3:4b")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Check Again" }));
+    await user.click(screen.getByRole("button", { name: "Check again" }));
 
-    expect(await screen.findByText("Running locally with")).toBeTruthy();
+    expect(await screen.findByText("On this device · qwen3:4b")).toBeTruthy();
     expect(statusMock).toHaveBeenCalledTimes(2);
   });
 
@@ -125,7 +122,7 @@ describe("AssistantPage status states", () => {
     statusMock.mockResolvedValue({ ...READY, reachable: false, model_available: false });
     renderAssistant();
 
-    const card = (await screen.findByRole("heading", { name: "This Month" })).closest("section") as HTMLElement;
+    const card = (await screen.findByRole("heading", { name: "This month" })).closest("section") as HTMLElement;
     expect(await within(card).findByText("Dining out is up 40%")).toBeTruthy();
     expect(within(card).getByText("Heads up")).toBeTruthy();
   });
@@ -138,7 +135,7 @@ describe("AssistantPage summary", () => {
     insightMock.mockReturnValue(new Promise((done) => (resolve = done)));
     await readyPage();
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
     const pending = screen.getByRole("button", { name: "Summarising…" }) as HTMLButtonElement;
     // In flight: aria-disabled keeps focus on the button; the click is ignored by the summary's guard.
     expect(pending.disabled).toBe(false);
@@ -159,7 +156,7 @@ describe("AssistantPage summary", () => {
     expect(screen.getByText("Review dining out.")).toBeTruthy();
     expect(screen.getByText("This is not financial advice.")).toBeTruthy();
     expect(document.querySelector(".ai-result b")).toBeNull();
-    expect(screen.getByRole("button", { name: "Summarise My Month" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summarise my month" })).toBeTruthy();
   });
 
   it("shows the server message when the summary fails", async () => {
@@ -167,7 +164,7 @@ describe("AssistantPage summary", () => {
     insightMock.mockRejectedValue(new ApiError(504, "AI_TIMEOUT", "The local AI took too long to answer. Try again in a moment."));
     await readyPage();
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("took too long");
   });
@@ -184,7 +181,7 @@ describe("AssistantPage chat", () => {
     const log = screen.getByRole("log", { name: "Conversation" });
     expect(await within(log).findByText(/About ₹4,000 a day\./)).toBeTruthy();
     expect(within(log).getByText("You")).toBeTruthy();
-    expect(within(log).getByText("Assistant")).toBeTruthy();
+    expect(within(log).getByText("FinSight")).toBeTruthy();
     expect(within(log).getByText("How much can I safely spend this week?")).toBeTruthy();
     expect(chatMock).toHaveBeenCalledWith("How much can I safely spend this week?", []);
   });
@@ -212,7 +209,7 @@ describe("AssistantPage chat", () => {
     expect(input.maxLength).toBe(500);
   });
 
-  it("shows an inline error next to the question and retries it with Try Again", async () => {
+  it("shows an inline error next to the question and retries it with Try again", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(429, "AI_BUSY", "The AI is busy with another request. Wait a moment, then try again."));
     chatMock.mockResolvedValueOnce({ answer: "Here you go", model: "m", latency_ms: 1, facts: {} });
@@ -223,7 +220,7 @@ describe("AssistantPage chat", () => {
     const log = screen.getByRole("log", { name: "Conversation" });
     await within(log).findByText(/The AI is busy/);
     expect(within(log).queryByRole("alert")).toBeNull();
-    await user.click(within(log).getByRole("button", { name: "Try Again" }));
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
 
     expect(await within(log).findByText("Here you go")).toBeTruthy();
     expect(within(log).queryByRole("alert")).toBeNull();
@@ -239,17 +236,18 @@ describe("AssistantPage chat", () => {
     await readyPage();
 
     await user.type(screen.getByLabelText("Your question"), "Am I on track?{Enter}");
-    expect((screen.getByRole("button", { name: "Thinking…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Thinking…")).toBeTruthy();
     resolve({ answer: "Mostly.", model: "m", latency_ms: 1, facts: {} });
     expect(await screen.findByText("Mostly.")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Clear Conversation" }));
+    await user.click(screen.getByRole("button", { name: "Clear conversation" }));
 
     await waitFor(() => expect(screen.queryByText("Mostly.")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Clear Conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear conversation" })).toBeNull();
   });
 
-  it("shows the server message and Try Again for an AI_TIMEOUT error", async () => {
+  it("shows the server message and Try again for an AI_TIMEOUT error", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(504, "AI_TIMEOUT", "The local AI took too long to answer. Try again in a moment."));
     chatMock.mockResolvedValueOnce({ answer: "Done", model: "m", latency_ms: 1, facts: {} });
@@ -259,11 +257,11 @@ describe("AssistantPage chat", () => {
 
     const log = screen.getByRole("log", { name: "Conversation" });
     expect(await within(log).findByText("The local AI took too long to answer. Try again in a moment.")).toBeTruthy();
-    await user.click(within(log).getByRole("button", { name: "Try Again" }));
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
     expect(await within(log).findByText("Done")).toBeTruthy();
   });
 
-  it("shows the server message and Try Again for an AI_MODEL_MISSING error, then checks the status again", async () => {
+  it("shows the server message and Try again for an AI_MODEL_MISSING error, then checks the status again", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(503, "AI_MODEL_MISSING", "The model qwen3:4b is not installed."));
     await readyPage();
@@ -273,8 +271,8 @@ describe("AssistantPage chat", () => {
 
     const log = screen.getByRole("log", { name: "Conversation" });
     expect(await within(log).findByText("The model qwen3:4b is not installed.")).toBeTruthy();
-    expect(within(log).getByRole("button", { name: "Try Again" })).toBeTruthy();
-    expect(await screen.findByText("Model missing")).toBeTruthy();
+    expect(within(log).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(await screen.findByText("Model not installed")).toBeTruthy();
     expect((screen.getByLabelText("Your question") as HTMLTextAreaElement).disabled).toBe(true);
   });
 
@@ -290,7 +288,7 @@ describe("AssistantPage chat", () => {
     expect(statusMock).toHaveBeenCalledTimes(2);
   });
 
-  it("moves focus back to the question box after a suggestion, Send and Try Again", async () => {
+  it("moves focus back to the question box after a suggestion, Send and Try again", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(429, "AI_BUSY", "The AI is busy with another request. Wait a moment, then try again."));
     chatMock.mockResolvedValue({ answer: "Noted", model: "m", latency_ms: 1, facts: {} });
@@ -301,7 +299,7 @@ describe("AssistantPage chat", () => {
     expect(document.activeElement).toBe(input);
 
     const log = screen.getByRole("log", { name: "Conversation" });
-    await user.click(await within(log).findByRole("button", { name: "Try Again" }));
+    await user.click(await within(log).findByRole("button", { name: "Try again" }));
     expect(document.activeElement).toBe(input);
 
     await user.type(input, "Am I on track?");
@@ -309,15 +307,15 @@ describe("AssistantPage chat", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("disables Summarise My Month while a chat request is pending", async () => {
+  it("moves Summarise my month away and disables Clear while a chat request is pending", async () => {
     const user = userEvent.setup();
     chatMock.mockReturnValue(new Promise(() => undefined));
     await readyPage();
 
     await user.click(screen.getByRole("button", { name: "How much can I safely spend this week?" }));
 
-    expect((screen.getByRole("button", { name: "Summarise My Month" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Clear Conversation" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Summarise my month" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Clear conversation" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables Send and the suggestion chips while a summary is pending", async () => {
@@ -326,7 +324,7 @@ describe("AssistantPage chat", () => {
     await readyPage();
     await user.type(screen.getByLabelText("Your question"), "Hello");
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
 
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Which bills are due soon?" }) as HTMLButtonElement).disabled).toBe(true);
@@ -338,7 +336,7 @@ describe("AssistantPage chat", () => {
     await readyPage();
     statusMock.mockResolvedValueOnce({ ...READY, reachable: false });
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
 
     expect(await screen.findByText("The local AI is not running")).toBeTruthy();
     expect(statusMock).toHaveBeenCalledTimes(2);
@@ -354,5 +352,67 @@ describe("AssistantPage chat", () => {
     expect(input.disabled).toBe(true);
     expect(screen.getByText(/Chat turns on when the local AI is ready/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Which bills are due soon?" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("AssistantPage v3 layout", () => {
+  it("shows the status pill text for ready, model not installed and offline", async () => {
+    statusMock.mockResolvedValueOnce(READY);
+    const ready = renderAssistant();
+    expect(await screen.findByText("On this device · qwen3:4b")).toBeTruthy();
+    ready.unmount();
+
+    statusMock.mockResolvedValueOnce({ ...READY, model_available: false, installed_models: [] });
+    const missing = renderAssistant();
+    expect(await screen.findByText("Model not installed")).toBeTruthy();
+    missing.unmount();
+
+    statusMock.mockResolvedValueOnce({ ...READY, reachable: false });
+    renderAssistant();
+    expect(await screen.findByText("Assistant offline")).toBeTruthy();
+  });
+
+  it("shows the guidance notice only when the assistant is not ready", async () => {
+    statusMock.mockResolvedValue(READY);
+    const ready = renderAssistant();
+    await screen.findByText("On this device · qwen3:4b");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    ready.unmount();
+
+    statusMock.mockResolvedValue({ ...READY, model_available: false });
+    renderAssistant();
+    expect(await screen.findByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
+  it("empty conversation shows the snapshot figures, Summarise my month and the suggestions", async () => {
+    await readyPage();
+
+    expect(await screen.findByText("Spent")).toBeTruthy();
+    expect(screen.getByText("Income")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Summarise my month" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Suggested questions" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /\?$/ })).toHaveLength(4);
+  });
+
+  it("hides the snapshot and suggestions once a message exists", async () => {
+    const user = userEvent.setup();
+    chatMock.mockResolvedValue({ answer: "Fine.", model: "m", latency_ms: 1, facts: {} });
+    await readyPage();
+
+    await user.type(screen.getByLabelText("Your question"), "Hello{Enter}");
+    await screen.findByText("Fine.");
+
+    expect(screen.queryByRole("group", { name: "Suggested questions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Summarise my month" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear conversation" }));
+    expect(await screen.findByRole("group", { name: "Suggested questions" })).toBeTruthy();
+  });
+
+  it("names the send control Send and states the keyboard hint", async () => {
+    await readyPage();
+
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(screen.getByText("Enter to send · Shift+Enter for a new line")).toBeTruthy();
   });
 });

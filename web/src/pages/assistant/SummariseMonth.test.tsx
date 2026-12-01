@@ -23,7 +23,7 @@ describe("SummariseMonth button while a summary is pending", () => {
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
 
     const busy = screen.getByRole("button", { name: "Summarising…" });
     expect(busy.hasAttribute("disabled")).toBe(false);
@@ -37,7 +37,7 @@ describe("SummariseMonth button while a summary is pending", () => {
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
     await user.click(screen.getByRole("button", { name: "Summarising…" }));
 
     expect(requestInsight).toHaveBeenCalledTimes(1);
@@ -49,7 +49,7 @@ describe("SummariseMonth button while a summary is pending", () => {
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(screen.getByRole("button", { name: "Summarise My Month" }));
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
 
     expect(await screen.findByRole("heading", { name: "Calm month" })).toBeTruthy();
   });
