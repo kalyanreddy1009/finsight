@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import type { InsightsSummary } from "../../api/types";
 import { LoadError } from "../../components/LoadError";
 import { CategorySpend } from "./CategorySpend";
@@ -7,7 +6,8 @@ import { NO_HIGHLIGHTS_MESSAGE } from "./insightFormat";
 import { TrendChart } from "./TrendChart";
 import { useInsightsSummary } from "./useInsightsSummary";
 
-// Loads on its own, so a slow or failed insights request never holds back Safe to Spend.
+// Loads on its own, so a slow or failed insights request never holds back the Runway. Its children are grid items of
+// the Home grid (no wrapper), so Where it went, Six months and Highlights sit in the page layout.
 export function InsightsSection() {
   const loader = useInsightsSummary();
   const { state } = loader;
@@ -15,7 +15,11 @@ export function InsightsSection() {
     return <InsightsSkeleton />;
   }
   if (state.status === "error") {
-    return <LoadError message="Could not load your insights. Check your connection and try again." onRetry={loader.reload} />;
+    return (
+      <div className="home-span-full">
+        <LoadError message="Could not load your insights. Check your connection and try again." onRetry={loader.reload} />
+      </div>
+    );
   }
   return <InsightCards summary={state.data} />;
 }
@@ -23,41 +27,33 @@ export function InsightsSection() {
 function InsightCards({ summary }: { summary: InsightsSummary }) {
   return (
     <>
-      <TrendChart summary={summary} />
       <CategorySpend categories={summary.categories} />
-      <HighlightsPlane highlights={summary.highlights} />
+      <TrendChart summary={summary} />
+      <HighlightsSection highlights={summary.highlights} />
     </>
   );
 }
 
-// Highlights sit directly on the ambient plane: no glass panel, just the heading and the list.
-function HighlightsPlane({ highlights }: { highlights: InsightsSummary["highlights"] }) {
+// Highlights sit directly on the page: a heading and a list, no panel.
+function HighlightsSection({ highlights }: { highlights: InsightsSummary["highlights"] }) {
   return (
-    <section className="highlights-plane" aria-labelledby="highlights-heading" style={{ "--i": 5 } as CSSProperties}>
-      <h2 id="highlights-heading" className="eyebrow">
+    <section className="home-highlights" aria-labelledby="highlights-heading">
+      <h2 id="highlights-heading" className="section-title">
         Highlights
       </h2>
-      {highlights.length > 0 ? (
-        <HighlightList highlights={highlights} />
-      ) : (
-        <p className="empty-state">{NO_HIGHLIGHTS_MESSAGE}</p>
-      )}
+      {highlights.length > 0 ? <HighlightList highlights={highlights} /> : <p className="caption">{NO_HIGHLIGHTS_MESSAGE}</p>}
     </section>
   );
 }
 
 function InsightsSkeleton() {
   return (
-    <div className="skeleton-stack" aria-busy="true">
+    <>
       <p className="visually-hidden" role="status">
         Loading your insights
       </p>
-      <div className="card skeleton-card" aria-hidden="true">
-        <div className="skeleton skeleton-subhead" />
-        <div className="skeleton skeleton-line" />
-        <div className="skeleton skeleton-line" />
-        <div className="skeleton skeleton-line" />
-      </div>
-    </div>
+      <div className="home-skeleton home-skeleton-category" aria-hidden="true" />
+      <div className="home-skeleton home-skeleton-trend" aria-hidden="true" />
+    </>
   );
 }

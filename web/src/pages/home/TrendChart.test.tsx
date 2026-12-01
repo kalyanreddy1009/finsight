@@ -24,8 +24,9 @@ const SEPT = "September 2026: Income ₹90,000.00 · Spending ₹26,000.00";
 const OCT = "October 2026: Income ₹80,000.00 · Spending ₹31,250.00";
 const NOV = "November 2026: Income ₹95,000.00 · Spending ₹25,000.00";
 
+// The active month's tooltip text; empty when no month is active. Nothing else prints values.
 function readout(): string {
-  return document.querySelector(".trend-readout")?.textContent ?? "";
+  return screen.queryByRole("tooltip")?.textContent ?? "";
 }
 
 function target(name: string): HTMLElement {
@@ -33,11 +34,11 @@ function target(name: string): HTMLElement {
 }
 
 describe("TrendChart interaction", () => {
-  it("shows the latest month in the readout by default", () => {
+  it("prints no values until a month is hovered or focused", () => {
     render(<TrendChart summary={summary} />);
 
-    expect(readout()).toBe(NOV);
-    expect(document.querySelector(".trend-readout")?.hasAttribute("aria-live")).toBe(false);
+    expect(readout()).toBe("");
+    expect(document.querySelector(".trend-readout, .trend-values, .trend-value")).toBeNull();
   });
 
   it("gives every month an accessible name with the same text", () => {
@@ -47,15 +48,15 @@ describe("TrendChart interaction", () => {
     expect(target(SEPT)).toBeTruthy();
   });
 
-  it("changes the readout on hover and restores it on pointer leave", async () => {
+  it("shows the month on hover and clears it on pointer leave", async () => {
     const user = userEvent.setup();
     render(<TrendChart summary={summary} />);
 
     await user.hover(target(OCT));
-    expect(readout()).toBe(OCT);
+    expect(readout()).toContain("October 2026");
     await user.unhover(target(OCT));
 
-    expect(readout()).toBe(NOV);
+    expect(readout()).toBe("");
   });
 
   it("exposes the summary once: svg hidden, buttons grouped under the description", () => {
@@ -72,13 +73,13 @@ describe("TrendChart interaction", () => {
     target(SEPT).focus();
 
     await user.hover(target(OCT));
-    expect(readout()).toBe(OCT);
+    expect(readout()).toContain("October 2026");
     await user.unhover(target(OCT));
 
-    expect(readout()).toBe(SEPT);
+    expect(readout()).toContain("September 2026");
   });
 
-  it("changes the readout on focus", async () => {
+  it("shows the focused month and follows the keyboard", async () => {
     const user = userEvent.setup();
     render(<TrendChart summary={summary} />);
 
@@ -86,7 +87,7 @@ describe("TrendChart interaction", () => {
 
     expect(target(NOV)).toBe(document.activeElement);
     await user.keyboard("{ArrowLeft}");
-    expect(readout()).toBe(OCT);
+    expect(readout()).toContain("October 2026");
   });
 
   it("dims the other months while one is active", async () => {
@@ -105,16 +106,16 @@ describe("TrendChart interaction", () => {
     target(NOV).focus();
 
     await user.keyboard("{Home}");
-    expect(readout()).toBe(SEPT);
+    expect(readout()).toContain("September 2026");
     expect(target(SEPT)).toBe(document.activeElement);
     await user.keyboard("{ArrowRight}");
-    expect(readout()).toBe(OCT);
+    expect(readout()).toContain("October 2026");
     await user.keyboard("{ArrowRight}{ArrowRight}");
-    expect(readout()).toBe(NOV);
+    expect(readout()).toContain("November 2026");
     await user.keyboard("{End}");
-    expect(readout()).toBe(NOV);
+    expect(readout()).toContain("November 2026");
     await user.keyboard("{Home}{Escape}");
-    expect(readout()).toBe(NOV);
+    expect(readout()).toBe("");
   });
 
   it("is a single tab stop", async () => {

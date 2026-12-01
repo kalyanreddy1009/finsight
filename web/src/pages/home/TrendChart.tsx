@@ -3,14 +3,14 @@ import type { InsightsSummary, TrendPoint } from "../../api/types";
 import { formatMinor } from "../../lib/money";
 import { ChartTooltip } from "../../components/ChartTooltip";
 import { describeTrend, shortMonth, trendTakeaway } from "./insightFormat";
+import { nextIndex } from "./roving";
 
 const CHART_WIDTH = 600;
 const CHART_HEIGHT = 140;
 const BAR_GAP_RATIO = 0.2;
 const MIN_BAR_HEIGHT = 2;
-const BAR_TOP_RADIUS = 3;
+const BAR_TOP_RADIUS = 4;
 const GRID_LINE_FRACTIONS = [0.25, 0.5, 0.75];
-const VALUE_LABEL_GAP = "4px";
 const TOOLTIP_ID = "trend-tooltip";
 const MONTH_LONG_FORMAT = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -20,25 +20,9 @@ function monthLabel(point: TrendPoint): string {
   return year === undefined || month === undefined ? point.year_month : MONTH_LONG_FORMAT.format(new Date(Date.UTC(year, month - 1, 1)));
 }
 
-// "<Month YYYY>: Income ₹x · Spending ₹y"; the readout and each target's accessible name.
+// "<Month YYYY>: Income ₹x · Spending ₹y"; each target's accessible name.
 function monthSummary(point: TrendPoint): string {
   return `${monthLabel(point)}: Income ${formatMinor(point.income_minor)} · Spending ${formatMinor(point.expense_minor)}`;
-}
-
-// Index a key moves to, or null when the key is not a navigation key.
-function nextIndex(key: string, index: number, count: number): number | null {
-  switch (key) {
-    case "ArrowRight":
-      return Math.min(count - 1, index + 1);
-    case "ArrowLeft":
-      return Math.max(0, index - 1);
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    default:
-      return null;
-  }
 }
 
 interface Bar {
@@ -87,7 +71,7 @@ function monthBars(bars: readonly Bar[], index: number): Bar[] {
 // Grouped bars: income (left) and spending (right) per month. Month labels are HTML so they stay readable.
 // Each month is also one transparent button over its full column: hover, focus or tap marks it active. The
 // active state dims the other months' groups (a wrapper, so the bars' own reveal animation is left alone).
-// The glass tooltip shows for the active month. One source of truth: hover wins, focus otherwise.
+// No value is printed permanently: the frosted tooltip shows the active month's figures. Hover wins, focus otherwise.
 export function TrendChart({ summary }: { summary: InsightsSummary }) {
   const { trend } = summary;
   const bars = buildBars(trend);
@@ -97,13 +81,8 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
   const [tabStop, setTabStop] = useState<number | null>(null);
   const targets = useRef<(HTMLButtonElement | null)[]>([]);
   const lastIndex = trend.length - 1;
-  const current = Math.min(active ?? lastIndex, lastIndex);
   const rovingIndex = Math.min(tabStop ?? lastIndex, lastIndex);
   const activePoint = active === null ? undefined : trend[active];
-  const latest = trend[lastIndex];
-  const latestBars = monthBars(bars, lastIndex);
-  const latestTaller = latestBars.reduce<Bar | undefined>((top, bar) => (top === undefined || bar.y < top.y ? bar : top), undefined);
-  const latestSpend = latestBars.find((bar) => bar.series === "spending");
   const activate = (index: number) => {
     setFocused(index);
     setTabStop(index);
@@ -121,23 +100,25 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
     targets.current[next]?.focus();
   };
   return (
-    <section className="card chart-card trend-card" aria-labelledby="trend-heading">
+    <section className="panel trend-card" aria-labelledby="trend-heading">
       <div className="chart-head">
-        <h2 id="trend-heading" className="eyebrow">
-          Six-Month Trend
-        </h2>
+        <div className="chart-titles">
+          <h2 id="trend-heading" className="section-title">
+            Six months
+          </h2>
+          <p className="caption">{trendTakeaway(summary)}</p>
+        </div>
         {trend.length > 0 ? (
           <ul className="trend-legend">
-            <li>
+            <li className="caption">
               <span className="trend-swatch trend-income" aria-hidden="true" /> Income
             </li>
-            <li>
+            <li className="caption">
               <span className="trend-swatch trend-spending" aria-hidden="true" /> Spending
             </li>
           </ul>
         ) : null}
       </div>
-      <p className="headline">{trendTakeaway(summary)}</p>
       {trend.length > 0 ? (
         <>
           <div className="trend-plot">
@@ -149,12 +130,12 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
             >
               <defs>
                 <linearGradient id="grad-income" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stopColor="#4FDC6C" stopOpacity={1} />
-                  <stop offset="1" stopColor="#4FDC6C" stopOpacity={0.15} />
+                  <stop className="grad-income-top" offset="0" />
+                  <stop className="grad-income-bottom" offset="1" />
                 </linearGradient>
                 <linearGradient id="grad-spend" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stopColor="#5CC8FF" stopOpacity={1} />
-                  <stop offset="1" stopColor="#5CC8FF" stopOpacity={0.15} />
+                  <stop className="grad-spend-top" offset="0" />
+                  <stop className="grad-spend-bottom" offset="1" />
                 </linearGradient>
               </defs>
               {GRID_LINE_FRACTIONS.map((fraction) => (
@@ -171,7 +152,7 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
               {trend.map((point, month) => (
                 <g
                   key={point.year_month}
-                  className={`trend-month${active === null ? "" : month === current ? " is-active" : " is-dim"}`}
+                  className={`trend-month${active === null ? "" : month === active ? " is-active" : " is-dim"}`}
                 >
                   {monthBars(bars, month).map((bar, offset) => (
                     <path
@@ -184,25 +165,6 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
                 </g>
               ))}
             </svg>
-            {latestSpend === undefined || latestTaller === undefined ? null : (
-              <div
-                className="trend-values"
-                aria-hidden="true"
-                style={{
-                  right: `${100 - ((latestSpend.x + latestSpend.width) / CHART_WIDTH) * 100}%`,
-                  top: `calc(${(latestTaller.y / CHART_HEIGHT) * 100}% - ${VALUE_LABEL_GAP})`,
-                }}
-              >
-                <span className="trend-value">
-                  <span className="trend-value-dot is-spending" />
-                  {formatMinor(latest?.expense_minor ?? 0)}
-                </span>
-                <span className="trend-value">
-                  <span className="trend-value-dot is-income" />
-                  {formatMinor(latest?.income_minor ?? 0)}
-                </span>
-              </div>
-            )}
             <div
               className="trend-targets"
               role="group"
@@ -236,12 +198,11 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
           </div>
           <ul className="trend-months" style={{ gridTemplateColumns: `repeat(${trend.length}, minmax(0, 1fr))` }} aria-hidden="true">
             {trend.map((point) => (
-              <li key={point.year_month}>{shortMonth(point.year_month)}</li>
+              <li key={point.year_month} className="caption is-quiet">
+                {shortMonth(point.year_month)}
+              </li>
             ))}
           </ul>
-          <p className="trend-readout footnote">
-            {monthSummary(trend[current] as TrendPoint)}
-          </p>
           {active !== null && activePoint !== undefined ? (
             <ChartTooltip id={TOOLTIP_ID} anchors={targets} index={active}>
               <span className="chart-tooltip-title">{monthLabel(activePoint)}</span>

@@ -13,7 +13,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
-// Glass readout for a chart datum. It floats above the anchor (below it when there is no room above), centred
+// Frosted readout for a chart datum. It floats above the anchor (below it when there is no room above), centred
 // horizontally and clamped to the viewport. It renders in a portal on body, so it is never glass on top of another
 // glass panel. The anchor is `anchors.current[index]`, read in an effect; it re-measures when the index changes and
 // on scroll or resize.
@@ -58,7 +58,7 @@ export function ChartTooltip({
   }, [anchors, index]);
 
   return createPortal(
-    <div ref={ref} id={id} role="tooltip" className="chart-tooltip" style={{ left: position.left, top: position.top }}>
+    <div ref={ref} id={id} role="tooltip" className="chart-tooltip caption" style={{ left: position.left, top: position.top }}>
       {children}
     </div>,
     document.body,

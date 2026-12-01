@@ -6,7 +6,7 @@ import { getInsightsSummary } from "../../api/insights";
 import type { InsightsSummary } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { InsightsSection } from "./InsightsSection";
-import { categoryTakeaway, percentText, trendTakeaway } from "./insightFormat";
+import { categoryRows, percentText, trendTakeaway } from "./insightFormat";
 
 vi.mock("../../api/insights", () => ({ getInsightsSummary: vi.fn() }));
 
@@ -60,19 +60,20 @@ describe("InsightsSection", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading your insights");
   });
 
-  it("lists the top six categories largest first with amounts and percents as text", async () => {
+  it("lists the top six categories largest first, then folds the rest into Other", async () => {
     getInsightsMock.mockResolvedValue(insightsFixture());
 
     render(<InsightsSection />);
 
-    const card = (await screen.findByRole("heading", { name: "Spending by Category" })).closest("section") as HTMLElement;
-    expect(within(card).getByText("Groceries is your largest category this month.")).toBeTruthy();
+    const card = (await screen.findByRole("heading", { name: "Where it went" })).closest("section") as HTMLElement;
     const rows = within(card).getAllByRole("listitem");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(rows[0]?.textContent).toContain("Groceries");
     expect(rows[0]?.textContent).toContain("₹9,000.00");
     expect(rows[0]?.textContent).toContain("36%");
-    expect(within(card).queryByText("Other")).toBeNull();
+    expect(rows[5]?.textContent).toContain("Shopping");
+    expect(rows[6]?.textContent).toContain("Other");
+    expect(rows[6]?.textContent).toContain("₹500.00");
     expect(within(card).getByText("12.5%")).toBeTruthy();
   });
 
@@ -81,7 +82,7 @@ describe("InsightsSection", () => {
 
     render(<InsightsSection />);
 
-    const card = (await screen.findByRole("heading", { name: "Six-Month Trend" })).closest("section") as HTMLElement;
+    const card = (await screen.findByRole("heading", { name: "Six months" })).closest("section") as HTMLElement;
     expect(within(card).getByText(/Spending so far this month is 20% lower than last month/)).toBeTruthy();
     const chart = within(card).getByRole("group", { name: /Income and spending for the last 3 months/ });
     expect(chart.getAttribute("aria-label")).toContain("income ₹90,000.00, spending ₹26,000.00");
@@ -94,7 +95,7 @@ describe("InsightsSection", () => {
     expect(within(card).getAllByText("Spending")).toHaveLength(2);
   });
 
-  it("labels warning highlights with Heads up and leaves info highlights unlabelled", async () => {
+  it("labels warning highlights with Heads up for assistive technology and leaves info highlights unlabelled", async () => {
     getInsightsMock.mockResolvedValue(insightsFixture());
 
     render(<InsightsSection />);
@@ -113,7 +114,7 @@ describe("InsightsSection", () => {
 
     render(<InsightsSection />);
 
-    expect(await screen.findByText("No spending has been recorded this month yet.")).toBeTruthy();
+    expect(await screen.findByText("No spending yet this month.")).toBeTruthy();
     expect(screen.getByText("There is no spending from last month to compare with yet.")).toBeTruthy();
     expect(screen.getByText(/Nothing stands out yet/)).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
@@ -152,9 +153,8 @@ describe("insight wording helpers", () => {
     expect(trendTakeaway({ expense_minor: 400, previous_expense_minor: 300 })).toContain("33% higher");
   });
 
-  it("names the largest category regardless of server order", () => {
-    expect(categoryTakeaway([category("a", "Small", 1, 100), category("b", "Big", 9, 9900)])).toBe(
-      "Big is your largest category this month.",
-    );
+  it("ranks category rows by spend regardless of server order and ignores zero-spend categories", () => {
+    const rows = categoryRows([category("a", "Small", 1, 100), category("z", "Zero", 0, 0), category("b", "Big", 9, 9900)]);
+    expect(rows.map((row) => row.name)).toEqual(["Big", "Small"]);
   });
 });

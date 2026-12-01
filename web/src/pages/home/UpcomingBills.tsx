@@ -1,73 +1,67 @@
-import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { UpcomingBill } from "../../api/types";
 import { ChevronIcon } from "../../components/icons";
-import { formatMinor } from "../../lib/money";
+import { Money } from "../../components/Money";
 
 const DUE_DATE_FORMAT = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const DUE_SOON_DAYS = 3;
+const MAX_BILLS = 5;
 const MS_PER_DAY = 86_400_000;
+const REVIEW_HREF = "/transactions?review=1";
 
 function formatDueDate(isoDate: string): string {
   return DUE_DATE_FORMAT.format(new Date(`${isoDate}T00:00:00Z`));
 }
 
-// Whole calendar days from today (local date) to the due date; negative once past. Both sides are UTC midnights,
-// so daylight saving never shifts the count.
-function daysUntilDue(isoDate: string, today: Date): number {
-  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-  return Math.round((Date.parse(`${isoDate}T00:00:00Z`) - todayUtc) / MS_PER_DAY);
+// Whole calendar days from the summary's as-of date to the due date; negative once past.
+function daysUntilDue(isoDate: string, asOf: string): number {
+  return Math.round((Date.parse(`${isoDate}T00:00:00Z`) - Date.parse(`${asOf}T00:00:00Z`)) / MS_PER_DAY);
 }
 
-export function UpcomingBills({ bills }: { bills: UpcomingBill[] }) {
-  const today = new Date();
+export function UpcomingBills({ bills, asOf }: { bills: UpcomingBill[]; asOf: string }) {
   return (
-    <section className="card bills-card" aria-labelledby="upcoming-bills-heading" style={{ "--i": 4 } as CSSProperties}>
-      <h2 id="upcoming-bills-heading" className="eyebrow">
-        Upcoming Bills
+    <section className="panel bills-panel" aria-labelledby="upcoming-bills-heading">
+      <h2 id="upcoming-bills-heading" className="section-title">
+        Coming up
       </h2>
       {bills.length === 0 ? (
-        <div className="empty-block">
-          <p className="empty-state">No bills are due in the next week. Recurring bills appear here once they are recorded.</p>
-          <Link to="/transactions" className="btn btn-secondary">
-            Open Transactions
-          </Link>
-        </div>
+        <p className="caption">No bills in the next 30 days.</p>
       ) : (
-        <ul className="bill-timeline">
-          {bills.map((bill) => {
-            const days = daysUntilDue(bill.next_expected_date, today);
+        <ul className="bill-list">
+          {bills.slice(0, MAX_BILLS).map((bill) => {
+            const days = daysUntilDue(bill.next_expected_date, asOf);
             const dueSoon = days >= 0 && days <= DUE_SOON_DAYS;
             return (
               <li key={bill.id} className={dueSoon ? "bill-row is-due-soon" : "bill-row"}>
-                <span className="inset bill-date num">
-                  <span className="visually-hidden">Due </span>
+                <span className="caption bill-date">
+                  <span className="visually-hidden">{dueSoon ? "Due soon: " : "Due "}</span>
                   {formatDueDate(bill.next_expected_date)}
                 </span>
-                <div className="bill-main">
-                  <p className="headline">{bill.merchant_name}</p>
-                  {dueSoon ? <p className="footnote bill-soon">Due soon</p> : null}
-                </div>
-                <p className="bill-amount num">{formatMinor(-bill.expected_amount_minor)}</p>
+                <span className="row-title bill-name">{bill.merchant_name}</span>
+                <span className="bill-amount">
+                  <Money minor={-bill.expected_amount_minor} />
+                </span>
               </li>
             );
           })}
         </ul>
       )}
+      <Link to="/plan" className="caption bill-all">
+        All bills
+      </Link>
     </section>
   );
 }
 
+// One slim inline row under the page header; renders nothing when there is nothing to review.
 export function ReviewRow({ pendingCount }: { pendingCount: number }) {
-  const detail =
-    pendingCount === 0
-      ? "Nothing to review"
-      : `${pendingCount} ${pendingCount === 1 ? "transaction" : "transactions"} to review`;
+  if (pendingCount <= 0) return null;
+  const detail = `${pendingCount} ${pendingCount === 1 ? "transaction" : "transactions"} to review`;
   return (
-    <Link to="/transactions" className="card review-row" style={{ "--i": 6 } as CSSProperties}>
-      <span className="headline">Review</span>
-      <span className="footnote">{detail}</span>
-      <ChevronIcon className="row-chevron" />
+    <Link to={REVIEW_HREF} className="home-review">
+      <span className="home-review-dot" aria-hidden="true" />
+      <span className="row-title">{detail}</span>
+      <ChevronIcon className="home-review-chevron" />
     </Link>
   );
 }
