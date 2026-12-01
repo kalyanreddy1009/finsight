@@ -1,0 +1,22 @@
+{
+  "id": "pavanmasani/finsight-baseline",
+  "title": "finsight-baseline",
+  "code_file": "baseline.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "pavanmasani/finsight-bundle",
+    "pavanmasani/finsight-synth-base",
+    "pavanmasani/finsight-synth-resample",
+    "pavanmasani/finsight-synth-scale",
+    "pavanmasani/finsight-synth-edge",
+    "pavanmasani/finsight-synth-dateshift",
+    "pavanmasani/finsight-synth-safety",
+    "pavanmasani/finsight-synth-sealed"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
