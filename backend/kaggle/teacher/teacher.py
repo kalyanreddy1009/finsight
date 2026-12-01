@@ -56,8 +56,8 @@ TOPUP_QUOTA: dict[str, int] = {
 }
 TOPUP_DIR = "topup"
 SEED = 20261201
-TIME_BUDGET_S = 10.5 * 3600
-TIME_BUDGET_HARD_S = 11.5 * 3600
+TIME_BUDGET_S = 3.5 * 3600  # top-up run; the weekly GPU quota left is about 5h
+TIME_BUDGET_HARD_S = 4.25 * 3600
 DATA_KEEP = frozenset({TRAIN_FILE, MANIFEST_NAME, "ledgers"})
 OLLAMA_URL = "http://127.0.0.1:11434"
 OLLAMA_PORT = 11434
