@@ -124,7 +124,8 @@ def list_transactions(
     account_id: Annotated[
         str | None,
         Field(
-            description="Only this account. Use an account_id from accounts_and_balances; not a bank name."
+            description="Only this account. Use the `id` of an account from accounts_and_balances; "
+            "not a bank name."
         ),
     ] = None,
     category_id: Annotated[

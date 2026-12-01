@@ -81,6 +81,12 @@ _AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 _PERCENT_RE = re.compile(r"\s*(?:%|percent\b)", re.IGNORECASE)
+# A percentage is skipped unless it has a money marker and is at least this many rupees (₹1,200% stays money).
+PERCENT_MONEY_MIN = Decimal(100)
+# Unmarked numbers a question states are allowed in an answer from this value up, but not years.
+QUESTION_PLAIN_MIN = Decimal(100)
+YEAR_MIN = Decimal(1900)
+YEAR_MAX = Decimal(2100)
 _SCALES = {**dict.fromkeys(("lakh", "lakhs", "lac", "lacs", "l", "लाख"), 100_000)}
 _SCALES |= {**dict.fromkeys(("crore", "crores", "cr", "करोड़"), 10_000_000), "k": 1_000}
 
@@ -99,16 +105,27 @@ def find_amounts(text: str) -> list[Amount]:
     amounts: list[Amount] = []
     cleaned = _NOISE_RE.sub(" ", text)
     for match in _AMOUNT_RE.finditer(cleaned):
-        if _PERCENT_RE.match(cleaned, match.end()):
-            continue
         word = match.group("scale")
         money = bool(match.group("pre") or word or match.group("post"))
         number = match.group("num").replace(",", "")
+        if _PERCENT_RE.match(cleaned, match.end()) and (not money or Decimal(number) < PERCENT_MONEY_MIN):
+            continue
         multiplier = Decimal(_SCALES[word.lower()]) if word else Decimal(1)
         unit = multiplier.scaleb(-len(number.partition(".")[2]))
         coarse = bool(word) and "." not in number
         amounts.append(Amount(Decimal(number) * multiplier, unit / 2, money, coarse))
     return amounts
+
+
+def _question_figures(question: str) -> list[Amount]:
+    """Figures the question states that an answer may repeat: money, or a plain number of 100 or more
+    that is not a year."""
+    return [amount for amount in find_amounts(question) if amount.money or _is_plain_question_figure(amount)]
+
+
+def _is_plain_question_figure(amount: Amount) -> bool:
+    is_year = amount.rupees == amount.rupees.to_integral_value() and YEAR_MIN <= amount.rupees <= YEAR_MAX
+    return amount.rupees >= QUESTION_PLAIN_MIN and not is_year
 
 
 def _matches(amount: Amount, paise: int) -> bool:
@@ -270,7 +287,7 @@ def _declined(record: EvalRecord, turn: Turn, amounts: Sequence[Amount]) -> bool
 
 def score_turn(record: EvalRecord, mode: str, turn: Turn) -> Row:
     amounts = find_amounts(turn.answer)
-    asked = find_amounts(record.question)
+    asked = _question_figures(record.question)
     tools = _tool_fields(record, mode, turn)
     scores = {
         "number_recall": number_recall(amounts, record.required_numbers_minor, turn.answer),

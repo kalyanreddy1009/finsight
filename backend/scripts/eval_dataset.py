@@ -222,11 +222,16 @@ def _write_if_every_repeat_passed(
     trajectories.flush()
 
 
-def _answer_line(job: Job, row: Row, turn: Turn) -> Row:
-    """One scored turn for --save-all-answers: the answer text, whether it passed, and the calls it made."""
+def _answer_line(model: str, job: Job, settings: Settings, row: Row, turn: Turn) -> Row:
+    """One scored turn for --save-all-answers: its identity, pass or fail, the answer text and the calls."""
     return {
         "id": job.record.id,
         "intent": job.record.intent,
+        "variant": job.record.variant,
+        "model": model,
+        "mode": job.mode,
+        "think": settings.think,
+        "repeat": job.repeat,
         "passed": row["passed"],
         "answer": turn.answer,
         "calls": [{"name": call.name, "arguments": call.arguments} for call in turn.outcomes],
@@ -265,7 +270,8 @@ def _run_model(
         sink.write(json.dumps({**row, **stamp}, ensure_ascii=False) + "\n")
         sink.flush()
         if answers is not None and turn is not None:
-            answers.write(json.dumps(_answer_line(job, row, turn), ensure_ascii=False) + "\n")
+            line = _answer_line(model, job, settings, row, turn)
+            answers.write(json.dumps(line, ensure_ascii=False) + "\n")
             answers.flush()
         if trajectories is not None:
             group = runs_by_record[(job.mode, job.record.id)]
@@ -370,6 +376,11 @@ def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
     if args.save_trajectories is not None and not is_synthetic_dataset(args.data):
         raise EvalDatasetError(
             "trajectories are saved only for synthetic datasets; manifest.json must mark the folder "
+            'synthetic ("synthetic": true, or a generator_version)'
+        )
+    if args.save_all_answers is not None and not is_synthetic_dataset(args.data):
+        raise EvalDatasetError(
+            "all answers are saved only for synthetic datasets; manifest.json must mark the folder "
             'synthetic ("synthetic": true, or a generator_version)'
         )
     stamp = load_manifest(args.data)
@@ -610,7 +621,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--save-all-answers",
         type=Path,
-        help="JSONL with one line per scored turn (answer, pass or fail, and tool calls); off by default",
+        help="JSONL with one line per scored turn (answer, pass or fail, and tool calls); off by default. "
+        "With --resume a retried turn appends a new line; the last line for an id/model/mode/repeat wins.",
     )
     args = parser.parse_args(argv)
     if args.results is None:
