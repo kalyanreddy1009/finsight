@@ -183,3 +183,33 @@ def test_kernel_metadata_is_private_tpu_only_and_names_the_dataset() -> None:
     assert meta["id"] == "pavanmasani/finsight-tpu-smoke"
     assert meta["dataset_sources"] == ["pavanmasani/finsight-synth-base"]
     assert meta["competition_sources"] == [] and meta["kernel_sources"] == []
+
+
+class FakeLayer:
+    def __init__(self) -> None:
+        self._gradient_checkpointing_func = "torch.utils.checkpoint"
+
+
+class FakeModel:
+    def __init__(self, layers: list[object]) -> None:
+        self.layers = layers
+
+    def modules(self) -> list[object]:
+        return [self, *self.layers]
+
+
+def test_xla_checkpointing_replaces_torch_checkpoint_on_every_layer() -> None:
+    layers = [FakeLayer(), FakeLayer(), object()]
+
+    def xla_checkpoint(*args: object, **kwargs: object) -> None:
+        return None
+
+    count = smoke.use_xla_checkpointing(FakeModel(layers), xla_checkpoint)
+
+    assert count == 2
+    assert all(layer._gradient_checkpointing_func is xla_checkpoint for layer in layers[:2])
+
+
+def test_xla_checkpointing_without_checkpointed_layers_fails_loudly() -> None:
+    with pytest.raises(smoke.StepError, match="no gradient-checkpointed layers"):
+        smoke.use_xla_checkpointing(FakeModel([object()]), lambda: None)
