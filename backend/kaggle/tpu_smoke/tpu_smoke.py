@@ -12,6 +12,7 @@ Worker mode:  tpu_smoke.py --worker <path>     Reload check:  tpu_smoke.py --ver
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import random
@@ -352,6 +353,14 @@ def config_check() -> str:
     return run([sys.executable, "-c", code], timeout=300).splitlines()[-1]
 
 
+def ensure_extras() -> str:
+    """The LoRA path needs peft and accelerate even when the preinstalled transformers works."""
+    missing = [name for name in ("peft", "accelerate") if importlib.util.find_spec(name) is None]
+    if missing:
+        run([sys.executable, "-m", "pip", "install", "-q", *missing], timeout=900)
+    return f"installed {missing}" if missing else "present"
+
+
 def install(details: dict[str, Any]) -> dict[str, Any]:
     info: dict[str, Any] = {"attempts": [], "torch_before": package_versions()["torch"]}
     details["install"] = info
@@ -368,6 +377,7 @@ def install(details: dict[str, Any]) -> dict[str, Any]:
             info["attempts"].append({"spec": label, "result": f"failed: {tail(str(error))}"})
             continue
         info["attempts"].append({"spec": label, "result": found})
+        info["extras"] = ensure_extras()
         info["transformers_used"] = found.split()[0]
         info["torch_after"] = package_versions()["torch"]
         return info
@@ -580,6 +590,8 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
     except TypeError:  # older transformers name the argument torch_dtype
         model = AutoModelForCausalLM.from_pretrained(HF_REPO, torch_dtype=torch.bfloat16)
     model.config.use_cache = False
+    # Recompute activations in backward: otherwise every layer keeps its attention scores and HBM runs out.
+    model.gradient_checkpointing_enable()
     if path_name == "lora_single_chip":
         from peft import LoraConfig, get_peft_model
 
