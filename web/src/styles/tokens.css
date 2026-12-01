@@ -14,6 +14,7 @@
   --amb-violet: rgba(124,92,255,.42);
   --amb-teal: rgba(20,184,166,.34);
   --amb-indigo: rgba(37,70,190,.45);
+  --amb-centre: rgba(70,90,200,.26);
   --amb-scrim: rgba(0,0,0,.42);
 
   /* Glass frames (content layer): translucent white over the pre-blurred backdrop, no backdrop-filter needed.

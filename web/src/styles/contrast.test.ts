@@ -112,9 +112,9 @@ describe("dark-only tokens", () => {
     expect(tokensCss).not.toMatch(/color-scheme:[^;]*light/);
   });
 
-  it("ambient layer is static: four colour fields under a scrim, no animation, no transition", () => {
+  it("ambient layer is static: five colour fields under a scrim, no animation, no transition", () => {
     expect(ambientRules).not.toMatch(/animation|transition|@keyframes/);
-    expect(AMBIENT_FIELDS).toHaveLength(4);
+    expect(AMBIENT_FIELDS).toHaveLength(5);
     expect(ambientRules).toContain("linear-gradient(var(--amb-scrim), var(--amb-scrim))");
   });
 

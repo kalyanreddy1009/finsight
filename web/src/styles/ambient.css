@@ -1,4 +1,4 @@
-/* Ambient backdrop (UI v3, HushScreen frosted mode): fixed and static. Four large colour fields (tokens --amb-*)
+/* Ambient backdrop (UI v3, HushScreen frosted mode): fixed and static. Five large colour fields (tokens --amb-*)
    on --bg under a dark scrim, standing in for HushScreen's blurred artwork. The glass frames above it are
    translucent white, so they pick this light up without a backdrop-filter. No animation, no pointer events.
    contrast.test.ts composites every text token over each field at its peak with the scrim. */
@@ -12,10 +12,11 @@ body::before {
   background-color: var(--bg);
   background-image:
     linear-gradient(var(--amb-scrim), var(--amb-scrim)),
-    radial-gradient(ellipse 65% 60% at 12% -5%, var(--amb-blue), transparent 70%),
-    radial-gradient(ellipse 55% 55% at 92% 8%, var(--amb-violet), transparent 70%),
-    radial-gradient(ellipse 60% 55% at 5% 105%, var(--amb-teal), transparent 70%),
-    radial-gradient(ellipse 55% 50% at 95% 100%, var(--amb-indigo), transparent 70%);
+    radial-gradient(ellipse 70% 60% at 55% 55%, var(--amb-centre), transparent 75%),
+    radial-gradient(ellipse 95% 80% at 18% -10%, var(--amb-blue), transparent 72%),
+    radial-gradient(ellipse 80% 75% at 95% 15%, var(--amb-violet), transparent 72%),
+    radial-gradient(ellipse 85% 75% at 0% 110%, var(--amb-teal), transparent 72%),
+    radial-gradient(ellipse 85% 75% at 90% 105%, var(--amb-indigo), transparent 72%);
 }
 
 /* Reduced transparency and increased contrast: the flat page colour only. */
