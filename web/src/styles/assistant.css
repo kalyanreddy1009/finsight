@@ -1,256 +1,474 @@
-/* Assistant: status card, summary, chat. Tokens only; rem sizes; opacity-only motion.
-   Status and summary cards are the shared glass recipe (base.css). */
+/* Assistant (UI v3, docs/ui-v3-spec.md §8): one conversation column, a composer pinned to the bottom on frosted
+   chrome, honest status. Tokens only; animation is opacity only. */
 
-.assistant-page {
+.assistant {
   display: flex;
   flex-direction: column;
-  gap: var(--section-gap);
   min-width: 0;
   max-width: 100%;
+  /* Fills the viewport so the composer rests at the bottom even before there is a conversation. */
+  min-height: calc(100dvh - 2 * var(--gutter));
 }
 
-/* Page header (shared rule in content.css), stacked: eyebrow above the title. */
-.assistant-header {
-  flex-direction: column;
-  align-items: flex-start;
+@media (max-width: 47.99rem) {
+  .assistant {
+    min-height: calc(100dvh - 2 * var(--gutter) - var(--tab-bar-height) - 4rem - env(safe-area-inset-bottom));
+  }
 }
 
-.assistant-header > .eyebrow {
-  min-height: 0;
-}
-
-.ai-status-line {
+.assistant-column {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--s-4);
+  width: 100%;
+  max-width: 46rem;
+  min-width: 0;
+  margin: 0 auto;
 }
 
+.assistant .page-header {
+  margin-bottom: var(--s-4);
+}
+
+/* Status pill (header action). */
 .ai-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
-  border: 1px solid var(--rim);
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
-  color: var(--text);
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  gap: var(--s-2);
+  min-height: 1.75rem;
+  margin: 0;
+  padding: 0 var(--s-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--r-chip);
+  background: rgba(255, 255, 255, 0.08);
 }
 
-.ai-pill .dot {
-  margin-top: 0;
+.ai-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-3);
 }
 
-.ai-pill-ready .dot {
-  background: var(--accent);
+.ai-dot-ready {
+  background: var(--positive);
 }
 
-.ai-pill-warning {
-  border-color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 14%, transparent);
-}
-
-.ai-pill-warning .dot {
+.ai-dot-warning {
   background: var(--warning);
+}
+
+@media (forced-colors: active) {
+  .ai-dot {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+
+/* Not-ready guidance sits above the conversation. */
+.ai-notice {
+  gap: var(--s-3);
+  align-items: flex-start;
+}
+
+.ai-notice p {
+  color: var(--text-2);
 }
 
 .ai-steps {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--s-2);
   margin: 0;
-  padding-inline-start: var(--card-pad);
+  padding-inline-start: 1.25rem;
+  color: var(--text-2);
 }
 
 .ai-copy {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--s-3);
+  max-width: 100%;
 }
 
 .ai-command {
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-inset);
-  background: var(--inset-fill);
-  font-family: var(--font-ui);
-  font-feature-settings: "tnum", "lnum";
-  font-size: 0.875rem;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-control);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
 
-.ai-steps .ai-command {
-  padding: 0 var(--space-1);
+.ai-notice .ai-copy-error,
+.ai-error,
+.chat-error-text {
+  color: var(--negative);
 }
 
-.ai-summary {
+/* Empty conversation: snapshot, summarise, suggestions. */
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+  padding-bottom: var(--s-4);
+}
+
+.conversation-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.conversation-start[hidden] {
+  display: none;
+}
+
+.snapshot-wrap {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+  gap: var(--s-3);
+}
+
+.snapshot {
+  align-self: stretch;
+}
+
+.snapshot-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin: 0;
+}
+
+.snapshot-figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.snapshot-figure dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* At 320px the metric steps down so three figures fit on a row. */
+@media (max-width: 29.99rem) {
+  .snapshot-figures .metric {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+  }
 }
 
 .ai-result {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: 100%;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  align-self: stretch;
+  gap: var(--s-2);
 }
 
 .ai-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--s-2);
   margin: 0;
-  padding-inline-start: var(--card-pad);
+  padding-inline-start: 1.25rem;
   list-style: disc;
 }
 
-/* Model text is plain text: keep its line breaks, wrap long words. */
-.ai-text,
-.chat-text {
-  white-space: pre-wrap;
+.ai-text {
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
-.chat-header {
+/* Suggestion chips. The shared .chip (controls) is the model; this is the scoped fallback, tokens only. */
+.assistant-chips {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--s-3) var(--s-2);
 }
 
-/* No minimum height: an empty log takes no space above the suggestion chips. */
+.assistant .chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 var(--s-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--r-chip);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+
+/* The visible chip is 32px; its hit area is 44px. */
+.assistant .chip::before {
+  content: "";
+  position: absolute;
+  inset: -0.375rem 0;
+}
+
+.assistant .chip:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .assistant .chip:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* Messages. */
 .chat-log {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  max-height: 28rem;
-  overflow-y: auto;
+  gap: var(--s-4);
+  min-width: 0;
 }
 
 .chat-msg {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  max-width: 88%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-inset);
+  gap: var(--s-1);
+  min-width: 0;
 }
 
 .chat-msg-user {
   align-self: flex-end;
-  background: var(--glass-fill);
-  border-color: var(--rim);
+  max-width: 85%;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px 16px 4px 16px;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .chat-msg-assistant {
   align-self: flex-start;
-  background: var(--inset-fill);
+  max-width: 100%;
 }
 
 .chat-who {
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: var(--text-secondary);
+  color: var(--text-2);
+}
+
+.chat-text {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-error {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--s-1) var(--s-2);
 }
 
-/* Phones: chips stack, each full width with its text on the start edge. */
-.chat-chips {
+.chat-error-text {
+  margin: 0;
+}
+
+.chat-end {
+  height: 0;
+  scroll-margin-bottom: 9rem;
+}
+
+.conversation-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Typing indicator: three dots pulsing in opacity. Reduced motion: the dots give way to static text. */
+.typing-dots {
+  display: inline-flex;
+  gap: var(--s-1);
+  align-items: center;
+  height: 1.25rem;
+}
+
+.typing-dots > span {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: var(--text-3);
+  animation: typing-pulse 1.2s var(--ease-out) infinite;
+}
+
+.typing-dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+/* Read by screen readers always; seen only when the dots are not animating. */
+.typing-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots {
+    display: none;
+  }
+
+  .typing-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    color: var(--text-2);
+  }
+}
+
+/* Composer: a floating glass capsule pinned to the bottom of the viewport, full column width. */
+.composer {
+  position: sticky;
+  bottom: calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + var(--s-2));
+  z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
+  border: 1px solid var(--chrome-edge);
+  border-radius: 28px;
+  background-color: var(--chrome-fill);
+  background-image: var(--chrome-sheen);
+  box-shadow:
+    inset 0 1px 0 var(--chrome-specular),
+    var(--shadow-float);
+  -webkit-backdrop-filter: var(--chrome-filter);
+  backdrop-filter: var(--chrome-filter);
 }
 
-.chat-chip {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border-control);
-  border-radius: var(--r-pill);
-  background: var(--inset-fill);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.9375rem;
-  text-align: start;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    transform var(--dur-1) var(--ease-out),
-    opacity var(--t-fast) var(--ease-out),
-    background-color var(--t-fast) var(--ease-out),
-    border-color var(--t-fast) var(--ease-out);
-}
-
-.chat-chip:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-/* Disabled chips keep their text at 4.5:1 or better: the colour changes, not the opacity. */
-.chat-chip:disabled {
-  border-color: var(--border);
-  color: var(--text-secondary);
-  cursor: default;
-}
-
-@media (hover: hover) {
-  .chat-chip:hover:not(:disabled) {
-    border-color: var(--rim-hover);
-    background: var(--glass-fill);
-  }
-}
-
-/* From 48rem the chips sit in a row that wraps, each sized to its text. */
 @media (min-width: 48rem) {
-  .chat-chips {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-
-  .chat-chip {
-    width: auto;
+  .composer {
+    bottom: var(--s-4);
   }
 }
 
-.chat-input {
-  resize: vertical;
-  font-family: inherit;
-  line-height: 1.5;
+.composer-field {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
 }
 
-/* Reduced motion: no press scale. Sits last so it beats the press rule above. */
-@media (prefers-reduced-motion: reduce) {
-  .chat-chip:active:not(:disabled) {
-    transform: none;
+.composer-input {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  /* Trailing room for the 36px send button. */
+  padding: 0.6875rem 3.25rem 0.6875rem 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.375rem;
+  resize: none;
+  overflow-y: auto;
+}
+
+.composer-input::placeholder {
+  color: var(--text-3);
+}
+
+.composer-input:disabled {
+  color: var(--text-3);
+}
+
+/* White circular send button with a dark arrow. */
+.assistant .composer-send {
+  position: absolute;
+  inset-block-end: 0.25rem;
+  inset-inline-end: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--on-accent);
+}
+
+.assistant .composer-send:disabled,
+.assistant .composer-send[aria-disabled="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--text-3);
+}
+
+/* The visible button is 36px; its hit area is 44px. */
+.assistant .composer-send::before {
+  content: "";
+  position: absolute;
+  inset: -0.25rem;
+}
+
+.composer-hint {
+  margin: 0;
+  padding-inline-end: var(--s-2);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .composer {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
-/* Check Again fills the card on a phone and is content-width, left-aligned, from 40rem. */
-@media (min-width: 40rem) {
-  .ai-check-again {
-    align-self: flex-start;
+@media (prefers-contrast: more) {
+  .composer {
+    border-color: var(--control-edge);
+  }
+
+  .ai-pill {
+    border-color: var(--control-edge);
   }
 }

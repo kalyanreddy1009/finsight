@@ -68,20 +68,20 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
   return (
     <div className="ai-summary">
       <Button
-        variant="primary"
+        variant="secondary"
         onClick={() => void summarise()}
         disabled={aiBusy && !pending}
         aria-disabled={pending || undefined}
       >
-        {pending ? "Summarising…" : "Summarise My Month"}
+        {pending ? "Summarising…" : "Summarise my month"}
       </Button>
       {pending ? (
-        <p className="footnote" role="status">
+        <p className="caption" role="status">
           The local AI is working on it. This can take up to two minutes.
         </p>
       ) : null}
       {state.phase === "error" ? (
-        <p className="field-error" role="alert">
+        <p className="caption ai-error" role="alert">
           {state.message}
         </p>
       ) : null}
@@ -92,7 +92,7 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
 
 function InsightResult({ insight }: { insight: AiInsight }) {
   return (
-    <div className="ai-result">
+    <div className="panel ai-result">
       <h3 className="title2 ai-text">{insight.summary_headline}</h3>
       {insight.key_observations.length > 0 ? (
         <>
@@ -118,7 +118,7 @@ function InsightResult({ insight }: { insight: AiInsight }) {
           </ul>
         </>
       ) : null}
-      <p className="footnote ai-text">{insight.disclaimer}</p>
+      <p className="caption is-quiet ai-text">{insight.disclaimer}</p>
     </div>
   );
 }
