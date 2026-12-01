@@ -58,6 +58,7 @@ TOOL_PROMPT = (
     "Today is {today}. Answer in plain text with no markdown, in under 120 words."
 )
 TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
+TOOL_RESULT_MAX_CHARS = 12_000
 
 
 @dataclass(frozen=True)
@@ -358,8 +359,45 @@ class Dialogue:
     tools: tuple[Record, ...] = ()
 
 
+def _too_large_result() -> str:
+    return json.dumps({"truncated": True, "error": "result too large for the model context"})
+
+
+def _truncated_result(parsed: Record, key: str, shown: int) -> str:
+    """A new object with the list at ``key`` cut to its first ``shown`` items; ``parsed`` is not changed."""
+    items = parsed[key]
+    cut = {**parsed, key: items[:shown], "truncated": True, "shown": shown, "total": len(items)}
+    return json.dumps(cut, ensure_ascii=False, default=str)
+
+
+def fit_tool_result(text: str, max_chars: int = TOOL_RESULT_MAX_CHARS) -> str:
+    """Shortens an oversized JSON tool result by cutting its longest list so the model can read it."""
+    if len(text) <= max_chars:
+        return text
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return _too_large_result()
+    if not isinstance(parsed, dict):
+        return _too_large_result()
+    lists = [key for key, value in parsed.items() if isinstance(value, list)]
+    if not lists:
+        return _too_large_result()
+    key = max(lists, key=lambda name: len(parsed[name]))
+    if len(_truncated_result(parsed, key, 0)) > max_chars:
+        return _too_large_result()
+    low, high = 0, len(parsed[key])
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(_truncated_result(parsed, key, middle)) <= max_chars:
+            low = middle
+        else:
+            high = middle - 1
+    return _truncated_result(parsed, key, low)
+
+
 def _tool_message(outcome: CallOutcome) -> Record:
-    return {"role": "tool", "content": outcome.result}
+    return {"role": "tool", "content": fit_tool_result(outcome.result)}
 
 
 def reasoning_text(message: Record) -> str:

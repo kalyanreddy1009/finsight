@@ -165,7 +165,7 @@ def test_chat_success_sends_facts_and_system_prompt(env: ApiEnv, fake: Fake) -> 
     assert body["stream"] is False
     assert body["keep_alive"] == "2m"
     assert body["model"] == MODEL
-    assert body["options"] == {"temperature": 0.2, "num_ctx": 4096}
+    assert body["options"] == {"temperature": 0.2, "num_ctx": 8192}
     assert "format" not in body
     system, user = body["messages"][0], body["messages"][-1]
     assert system["role"] == "system"
