@@ -40,7 +40,7 @@ HOLDOUT_KEY = "holdout"
 HOLDOUT_MARKER = "HOLDOUT_DO_NOT_TRAIN"
 TRAIN_FILE = "train.jsonl"
 MODEL = "qwen3.5:35b-a3b"
-SAMPLE_PER_INTENT = 40
+SAMPLE_PER_INTENT = 20  # thinking on costs ~3x tokens per row
 SEED = 20261201
 TIME_BUDGET_S = 10.5 * 3600
 TIME_BUDGET_HARD_S = 11.5 * 3600
@@ -253,7 +253,7 @@ def eval_command(variant: str, data_root: Path = DATA, out_root: Path = TEACHER)
         "--data", str(data_root / variant / TRAIN_FILE),
         "--models", MODEL,
         "--mode", "tools",
-        "--think", "off",
+        "--think", "on",
         "--temperature", "0",
         "--sample-per-intent", str(SAMPLE_PER_INTENT),
         "--seed", str(SEED),
