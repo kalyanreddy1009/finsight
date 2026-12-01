@@ -263,7 +263,10 @@ def build_dataset(
     ledger_dir = out_dir / "ledgers"
     ledger_dir.mkdir(parents=True, exist_ok=True)
     splits = ledger_splits(ledgers, seed)
-    pools: Pools = {intent.name: template_pools(intent.templates) for intent in INTENTS}
+    pools: Pools = {
+        intent.name: template_pools(intent.sealed_templates if variant.holdout else intent.templates)
+        for intent in INTENTS
+    }
     records: dict[str, list[dict[str, Any]]] = {split: [] for split in SPLITS}
     dropped: dict[str, int] = {split: 0 for split in SPLITS}
     details: list[dict[str, Any]] = []
