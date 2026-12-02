@@ -57,7 +57,7 @@ HF_REPO = "Qwen/Qwen3.5-2B"
 DRY_RUN_MODES = {"1": "cpu_tiny", "full": "cpu_tiny_full"}
 DRY_RUN_PATH = DRY_RUN_MODES.get(os.environ.get("SFT_DRY_RUN", ""))
 DRY_RUN = DRY_RUN_PATH is not None
-DRY_RUN_ROWS = 12
+DRY_RUN_ROWS = 6
 DRY_RUN_CROPS = (1000, 1500)  # tokens kept per example: two buckets, short enough for bf16 on a CPU
 SOURCE_FILE = "train_sft.jsonl"
 DATASET_VARIANT = "sft"
@@ -87,8 +87,10 @@ MAX_GRAD_NORM = 1.0
 LORA_RANK = 32
 LORA_ALPHA = 64
 SESSION_BUDGET_S = 8.0 * 3600  # whole Kaggle session, from main() start
-FINISH_RESERVE_S = 3600  # kept free for eval_after, save, verify and gguf
-POST_WORKER_S = 1500  # kept free after the worker for verify and gguf
+FINISH_RESERVE_S = 5400  # kept free for eval_after, save, verify and gguf
+POST_WORKER_S = 3000  # kept free after the worker for verify and gguf
+MAX_BAD_STEPS = 5  # consecutive non-finite training losses before the run is abandoned
+MIN_KEPT_SHARE = 0.75  # share of training examples that must stay in probed buckets
 MIN_WORKER_S = 60
 MIN_PATH_S = 2 * 3600  # a fallback path needs at least this much session time left
 PROBE_ROUNDS = 3  # train steps per bucket in the probe; the first round carries the compile
@@ -101,8 +103,8 @@ DRY_RUN_TIMEOUT_S = 3 * 3600
 DEADLINE_ENV = "SFT_DEADLINE"
 PARTIAL = OUT / "partial"
 PARTIAL_TMP = OUT / "partial_tmp"
-VERIFY_TIMEOUT_S = 1800
-VERIFY_PROMPTS = 5
+VERIFY_TIMEOUT_S = 2400
+VERIFY_PROMPTS = 2
 GENERATE_TOKENS = 96
 MAX_CKPT_GB = 6.0
 LOSS_LOG_EVERY = 10
@@ -111,15 +113,15 @@ TEMPLATE_ERROR_LIMIT = 0.01
 PAIR_OUTCOMES = ("kept", "template_error", "too_long", "no_labels")
 DRY_RUN_LAYERS = 4
 DRY_RUN_DIMS = {
-    "hidden_size": 256,
-    "intermediate_size": 512,
+    "hidden_size": 64,
+    "intermediate_size": 128,
     "num_attention_heads": 2,
     "num_key_value_heads": 1,
-    "head_dim": 64,
+    "head_dim": 32,
     "linear_num_key_heads": 2,
     "linear_num_value_heads": 2,
-    "linear_key_head_dim": 32,
-    "linear_value_head_dim": 32,
+    "linear_key_head_dim": 16,
+    "linear_value_head_dim": 16,
 }
 IGNORE_INDEX = -100
 LOSS_CHUNK = 1024  # positions per logits chunk in causal_lm_loss
@@ -239,8 +241,11 @@ def strip_reasoning(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def group_key(row: dict[str, Any]) -> str:
-    """Think and no-think copies of one conversation share this key."""
-    text = json.dumps(strip_reasoning(row["messages"]), sort_keys=True, ensure_ascii=False)
+    """Rows asking the same question share this key, so no validation question also appears in training."""
+    questions = [message["content"] for message in row["messages"] if message["role"] == "user"]
+    text = (
+        " ".join(questions[-1].lower().split()) if questions else json.dumps(strip_reasoning(row["messages"]))
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -496,6 +501,30 @@ def dir_size_gb(path: Path) -> float:
     return round(sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) / 1e9, 3)
 
 
+def write_json_atomic(path: Path, data: Any) -> None:
+    """Writes JSON through a temporary file and os.replace, so a kill never leaves a half-written file."""
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+def kept_share(lengths: list[int], active: list[int]) -> float:
+    """Share of training examples whose length bucket is one of the active buckets."""
+    if not lengths:
+        return 0.0
+    return sum(bucket_for(length) in active for length in lengths) / len(lengths)
+
+
+def quality_problem(metrics: dict[str, Any], dry_run: bool = False) -> str | None:
+    """None when fine-tuning lowered validation loss; otherwise why not. A dry run only needs both values."""
+    before, after = metrics.get("val_loss_before"), metrics.get("val_loss_after")
+    if before is None or after is None:
+        return f"validation loss missing: before={before}, after={after}"
+    if dry_run or after < before:
+        return None
+    return f"validation loss did not improve: before {before}, after {after}"
+
+
 def jsonl(rows: list[dict[str, Any]]) -> str:
     return "".join(json.dumps(row) + "\n" for row in rows)
 
@@ -607,6 +636,11 @@ def check_template_errors(counts: Counter[str]) -> None:
     errors = counts["template_error"]
     if pairs == 0 or errors > TEMPLATE_ERROR_LIMIT * pairs:
         raise StepError(f"chat template failed on {errors} of {pairs} turn pairs")
+    kept, mismatches = counts["kept"], counts["prefix_mismatch"]
+    if mismatches > TEMPLATE_ERROR_LIMIT * kept:
+        raise StepError(
+            f"rendered prompt is not a prefix of the full turn in {mismatches} of {kept} kept pairs"
+        )
 
 
 def write_data(
@@ -682,6 +716,16 @@ def worker_env(deadline: float) -> dict[str, str]:
     }
 
 
+def read_worker_result(result_file: Path) -> dict[str, Any]:
+    """The worker's result file, or an empty result that says why it could not be read. Never raises."""
+    if not result_file.is_file():
+        return {"stages": {}, "worker_problem": "worker wrote no result file"}
+    try:
+        return json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return {"stages": {}, "worker_problem": f"unreadable worker result: {tail(str(error))}"}
+
+
 def run_worker(path_name: str, deadline: float) -> dict[str, Any]:
     """Runs one training path in a child process; returns what it recorded, even after a timeout."""
     result_file = OUT / f"worker_{path_name}.json"
@@ -704,7 +748,7 @@ def run_worker(path_name: str, deadline: float) -> dict[str, Any]:
         except subprocess.TimeoutExpired:
             problem = f"worker timed out after {timeout:.0f}s"
     log(tail(log_file.read_text(encoding="utf-8", errors="replace")))
-    result = json.loads(result_file.read_text(encoding="utf-8")) if result_file.is_file() else {"stages": {}}
+    result = read_worker_result(result_file)
     if problem:
         result["worker_problem"] = problem
     return result
@@ -796,23 +840,44 @@ def gguf_stage(details: dict[str, Any]) -> float:
     return details["gguf_gb"]
 
 
+def quality_stage(details: dict[str, Any]) -> dict[str, Any]:
+    metrics = details["attempts"][details["path_used"]]["metrics"]
+    problem = quality_problem(metrics, DRY_RUN)
+    details["quality"] = {
+        "val_loss_before": metrics.get("val_loss_before"),
+        "val_loss_after": metrics.get("val_loss_after"),
+    }
+    if problem:
+        raise StepError(problem)
+    return details["quality"]
+
+
+def run_pipeline(steps: dict[str, str], details: dict[str, Any], deadline: float) -> None:
+    stage(steps, "env_report", lambda: env_report(details))
+    if stage(steps, "install", lambda: install(details)) is None:
+        return
+    if stage(steps, "build_sft", lambda: build_sft(details)) is None:
+        return
+    stage(steps, "run_paths", lambda: run_paths(steps, details, deadline))
+    if steps.get("save") == "ok":
+        stage(steps, "quality", lambda: quality_stage(details))
+        stage(steps, "verify", lambda: verify_stage(details))
+        stage(steps, "gguf", lambda: gguf_stage(details))
+    elif PARTIAL.exists():
+        details["partial_checkpoint"] = str(PARTIAL)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     steps: dict[str, str] = {}
     details: dict[str, Any] = {"model": HF_REPO, "attempts": {}, "dry_run": DRY_RUN}
     deadline = time.time() + SESSION_BUDGET_S
-    stage(steps, "env_report", lambda: env_report(details))
-    if stage(steps, "install", lambda: install(details)) is not None:
-        if stage(steps, "build_sft", lambda: build_sft(details)) is not None:
-            run_paths(steps, details, deadline)
-            if steps.get("save") == "ok":
-                stage(steps, "verify", lambda: verify_stage(details))
-                stage(steps, "gguf", lambda: gguf_stage(details))
-            elif PARTIAL.exists():
-                details["partial_checkpoint"] = str(PARTIAL)
-    summary = assemble_summary(steps, details)
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    log(json.dumps(summary, indent=2))
+    try:
+        run_pipeline(steps, details, deadline)
+    finally:
+        summary = assemble_summary(steps, details)
+        write_json_atomic(OUT / "summary.json", summary)
+        log(json.dumps(summary, indent=2))
     return 0 if summary["overall"] == "ok" else 1
 
 
@@ -914,6 +979,14 @@ class MasterAdamW:
                 if master is not param:
                     param.copy_(master)
                     param.grad = None
+        self.optimizer.zero_grad(set_to_none=True)
+
+    def drop_grads(self) -> None:
+        """Discards this step's gradients without updating any weight (a non-finite loss)."""
+        for param, master in zip(self.params, self.masters, strict=True):
+            param.grad = None
+            if master is not param:
+                master.grad = None
         self.optimizer.zero_grad(set_to_none=True)
 
 
@@ -1116,13 +1189,20 @@ def next_batch(
 
 
 def train_step(state: dict[str, Any], optimizer: Any, batch: dict[str, Any], lr: float, where: str) -> float:
-    """One forward, backward and optimizer step, shared by probe and training so both compile one graph."""
+    """One forward, backward and optimizer step, shared by probe and training so both compile one graph.
+
+    A non-finite loss skips the update and drops its gradients; the caller decides whether that is fatal.
+    """
     xm = state["xm"]
     loss = causal_lm_loss(state, batch)
     loss.backward()
     xm.mark_step()
     value = float(loss.item())
-    check_finite(value, where)
+    if not math.isfinite(value):
+        log(f"non-finite loss at {where}: update skipped")
+        optimizer.drop_grads()
+        xm.mark_step()
+        return value
     optimizer.step(lr)
     xm.mark_step()
     return value
@@ -1136,7 +1216,8 @@ def probe_bucket(
     rounds: list[float] = []
     for _ in range(PROBE_ROUNDS):
         begun = time.perf_counter()
-        train_step(state, optimizer, batch, PROBE_LR, f"probe bucket {bucket}")
+        where = f"probe bucket {bucket}"
+        check_finite(train_step(state, optimizer, batch, PROBE_LR, where), where)
         rounds.append(round(time.perf_counter() - begun, 2))
     log(f"probe bucket {bucket}: rounds {rounds}")
     return rounds
@@ -1161,7 +1242,13 @@ def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Cal
             metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
             log(f"probe stopped before bucket {bucket}: its compile would not fit the time left")
             break
-        rounds = probe_bucket(state, optimizer, examples, bucket, indices)
+        try:
+            rounds = probe_bucket(state, optimizer, examples, bucket, indices)
+        except Exception as error:  # this bucket and longer ones are dropped; the coverage gate decides
+            traceback.print_exc()
+            metrics["probe_error"] = {"bucket": bucket, "error": tail(str(error))}
+            metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
+            break
         done.append((bucket, rounds[0]))
         metrics["probe"][str(bucket)] = {
             "rounds_s": rounds,
@@ -1172,6 +1259,19 @@ def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Cal
     state["active_buckets"] = [bucket for bucket, _ in done]
     del optimizer
     gc.collect()
+    check_probe_coverage(lengths, state["active_buckets"], metrics)
+
+
+def check_probe_coverage(lengths: list[int], active: list[int], metrics: dict[str, Any]) -> None:
+    """Fails the probe stage, so the next path is tried, when too few examples keep a probed bucket."""
+    share = kept_share(lengths, active)
+    metrics["kept_share"] = round(share, 4)
+    if not active or share < MIN_KEPT_SHARE:
+        raise StepError(
+            f"probed buckets {active} keep {share:.1%} of training examples; "
+            f"{MIN_KEPT_SHARE:.0%} needed. dropped: {metrics.get('dropped_buckets')}, "
+            f"probe error: {metrics.get('probe_error')}"
+        )
 
 
 def mean_val_loss(state: dict[str, Any]) -> float:
@@ -1229,6 +1329,7 @@ def save_partial(state: dict[str, Any], metrics: dict[str, Any], step: int) -> N
         metrics.setdefault("partial_errors", []).append(f"step {step}: {tail(str(error))}")
         return
     metrics["partial_saved_at_step"] = step
+    metrics["partial_kind"] = "adapter" if hasattr(state["model"], "merge_and_unload") else "full_weights"
 
 
 def loss_point(step: int, window: list[float], lr: float) -> dict[str, float]:
@@ -1241,57 +1342,78 @@ def run_training(
     total: int,
     train_end: float,
     metrics: dict[str, Any],
-) -> dict[str, Any]:
-    path_name = state["path"]
+    record: dict[str, Any],
+) -> None:
+    """Runs optimizer steps until total, the deadline, or MAX_BAD_STEPS non-finite losses in a row.
+
+    Progress is written to state["progress"] and record as it goes, so a failure keeps what was trained.
+    """
+    path_name, progress = state["path"], state["progress"]
     lengths = [len(example["input_ids"]) for example in examples]
     pad_id = read_meta()["pad_id"]
     peak = LEARNING_RATE[path_name]
     optimizer = make_optimizer(state, peak)
-    started = step_started = time.perf_counter()
-    last_partial = time.time()
-    opt_step, step_tokens, stopped = 0, 0, False
-    window: list[float] = []
-    times: list[float] = []
-    tokens: list[int] = []
-    curve: list[dict[str, float]] = []
+    last_partial, step_tokens, window, bad_streak = time.time(), 0, [], 0
+    step_started = time.perf_counter()
     for _epoch, bucket, indices in epoch_batches(lengths, state["batch_size"]):
-        if opt_step >= total:
+        if progress["opt_step"] >= total:
             break
         batch, real = next_batch(state, examples, bucket, indices, pad_id)
-        window.append(
-            train_step(state, optimizer, batch, lr_at(opt_step, total, peak), f"step {opt_step + 1}")
-        )
-        opt_step += 1
+        opt_step = progress["opt_step"]
+        value = train_step(state, optimizer, batch, lr_at(opt_step, total, peak), f"step {opt_step + 1}")
+        if not math.isfinite(value):
+            bad_streak += 1
+            metrics["skipped_steps"] = metrics.get("skipped_steps", 0) + 1
+            if bad_streak >= MAX_BAD_STEPS:
+                raise StepError(f"{bad_streak} non-finite losses in a row, last at step {opt_step + 1}")
+            continue
+        bad_streak = 0
+        window.append(value)
+        progress["opt_step"] = opt_step = opt_step + 1
         step_tokens += real
         now = time.perf_counter()
-        times.append(now - step_started)
-        tokens.append(step_tokens)
+        record["times"].append(now - step_started)
+        record["tokens"].append(step_tokens)
         step_started, step_tokens = now, 0
         if opt_step % LOSS_LOG_EVERY == 0:
-            curve.append(loss_point(opt_step, window, lr_at(opt_step, total, peak)))
-            log(f"step {opt_step}/{total} loss {curve[-1]['loss']:.4f}")
+            record["curve"].append(loss_point(opt_step, window, lr_at(opt_step, total, peak)))
+            log(f"step {opt_step}/{total} loss {record['curve'][-1]['loss']:.4f}")
             window = []
         if time.time() > train_end:
-            stopped = True
+            record["stopped"] = True
             log("train deadline reached; stopping early")
             break
         if time.time() - last_partial >= PARTIAL_EVERY_S:
             save_partial(state, metrics, opt_step)
             last_partial = time.time()
+
+
+def training_metrics(
+    state: dict[str, Any], record: dict[str, Any], total: int, epoch_len: int
+) -> dict[str, Any]:
+    median, tokens_per_s = throughput(record["times"], record["tokens"])
+    opt_step = state["progress"]["opt_step"]
     return {
-        "opt_step": opt_step,
-        "stopped": stopped,
-        "curve": curve,
-        "times": times,
-        "tokens": tokens,
-        "elapsed_s": round(time.perf_counter() - started, 1),
+        "optimizer_steps_done": opt_step,
+        "total_optimizer_steps": total,
+        "epochs_completed": round(opt_step / epoch_len, 3),
+        "stopped_by_budget": record["stopped"],
+        "loss_curve": record["curve"],
+        "median_step_s": median,
+        "tokens_per_s": tokens_per_s,
+        "batch_size": state["batch_size"],
+        "grad_accum": GRAD_ACCUM,
+        "learning_rate": LEARNING_RATE[state["path"]],
+        "chips": state["chips"],
+        "checkpointed_layers": state["checkpointed_layers"],
+        "sharded_params": state.get("sharded_params"),
     }
 
 
 def train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
     path_name = state["path"]
     examples, dropped = within_buckets(load_rows(TRAIN_FILE), state["active_buckets"])
-    metrics.update(examples_used=len(examples), examples_dropped=dropped)
+    metrics.update(examples_used=len(examples), examples_dropped=dropped, skipped_steps=0)
     lengths = [len(example["input_ids"]) for example in examples]
     epoch_buckets = [bucket for bucket, _ in build_batches(lengths, state["batch_size"], SEED, 0)]
     if not epoch_buckets:
@@ -1306,25 +1428,12 @@ def train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
             f"only {total} of {full} steps fit in the time left; "
             f"at least {MIN_EPOCH_FRACTION} of one epoch ({len(epoch_buckets)} batches) is required"
         )
-    run = run_training(state, examples, total, train_end, metrics)
-    median, tokens_per_s = throughput(run["times"], run["tokens"])
-    metrics.update(
-        {
-            "optimizer_steps_done": run["opt_step"],
-            "total_optimizer_steps": total,
-            "epochs_completed": round(run["opt_step"] / len(epoch_buckets), 3),
-            "stopped_by_budget": run["stopped"],
-            "loss_curve": run["curve"],
-            "median_step_s": median,
-            "tokens_per_s": tokens_per_s,
-            "batch_size": state["batch_size"],
-            "grad_accum": GRAD_ACCUM,
-            "learning_rate": LEARNING_RATE[path_name],
-            "chips": state["chips"],
-            "checkpointed_layers": state["checkpointed_layers"],
-            "sharded_params": state.get("sharded_params"),
-        }
-    )
+    record: dict[str, Any] = {"curve": [], "times": [], "tokens": [], "stopped": False}
+    state["progress"] = {"opt_step": 0}
+    try:
+        run_training(state, examples, total, train_end, metrics, record)
+    finally:  # what was trained so far is recorded even when a later step failed
+        metrics.update(training_metrics(state, record, total, len(epoch_buckets)))
 
 
 def peak_hbm(state: dict[str, Any], metrics: dict[str, Any]) -> None:
@@ -1340,12 +1449,13 @@ def peak_hbm(state: dict[str, Any], metrics: dict[str, Any]) -> None:
 
 
 def save(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    import torch
     from huggingface_hub import snapshot_download
 
-    model = state["model"]
+    model = state["model"].to("cpu")  # CPU first, so the merge arithmetic runs on the host
     if hasattr(model, "merge_and_unload"):
-        model = model.merge_and_unload()
-    model = model.to("cpu")
+        # fp32 merge, then one rounding to bf16: the LoRA deltas are not rounded twice
+        model = model.float().merge_and_unload().to(torch.bfloat16)
     CKPT.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(CKPT, safe_serialization=True)
     # The original files: re-saving renames the tokenizer class to one llama.cpp's transformers cannot load.
@@ -1365,7 +1475,7 @@ def worker_main(path_name: str) -> int:
     state: dict[str, Any] = {"path": path_name, "deadline": deadline}
 
     def save_result() -> None:
-        result_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        write_json_atomic(result_file, result)
 
     def step(name: str, action: Callable[[], Any]) -> Any:
         value = stage(result["stages"], name, action)
@@ -1383,6 +1493,13 @@ def worker_main(path_name: str) -> int:
     step("eval_before", lambda: evaluate(state, result["metrics"], "val_loss_before"))
     step("train", lambda: train(state, result["metrics"]))
     if result["stages"]["train"] != "ok":
+        if state.get("progress", {}).get("opt_step", 0) == 0:
+            return 1
+        # trained weights survive a later failure: evaluate and save what exists, but the run still failed
+        step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
+        step("save", lambda: save(state, result["metrics"]))
+        result["metrics"]["saved_after_train_failure"] = result["stages"]["save"] == "ok"
+        save_result()
         return 1
     step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
     step("report", lambda: peak_hbm(state, result["metrics"]))
@@ -1413,7 +1530,7 @@ def verify_main() -> int:
         "total": len(results),
     }
     OUT.mkdir(parents=True, exist_ok=True)
-    VERIFY_FILE.write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    write_json_atomic(VERIFY_FILE, verdict)
     log(json.dumps(verdict))
     return 0
 

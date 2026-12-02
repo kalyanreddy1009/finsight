@@ -577,3 +577,221 @@ def test_dry_run_crop_keeps_the_labelled_tail_and_covers_two_buckets() -> None:
     assert all(item["labels"][-10:] == list(range(10)) for item in cropped)
     assert {sft.bucket_for(len(item["labels"])) for item in cropped} == {1024, 2048}
     assert len(example["input_ids"]) == 3000
+
+
+def test_kept_share_counts_examples_in_active_buckets() -> None:
+    lengths = [100, 1500, 5000]
+
+    assert sft.kept_share(lengths, [1024]) == pytest.approx(1 / 3)
+    assert sft.kept_share(lengths, [1024, 2048]) == pytest.approx(2 / 3)
+    assert sft.kept_share([], [1024]) == 0.0
+
+
+def test_probe_coverage_gate_fails_below_the_kept_share() -> None:
+    lengths = [100, 100, 100, 5000]
+    metrics: dict[str, Any] = {"dropped_buckets": [8192]}
+
+    sft.check_probe_coverage(lengths, [1024], metrics)
+    assert metrics["kept_share"] == 0.75
+    with pytest.raises(sft.StepError, match="keep"):
+        sft.check_probe_coverage([100, 5000, 5000, 5000], [1024], {})
+    with pytest.raises(sft.StepError, match="keep"):
+        sft.check_probe_coverage(lengths, [], {})
+
+
+def test_quality_problem_requires_lower_validation_loss() -> None:
+    assert sft.quality_problem({"val_loss_before": 2.0, "val_loss_after": 1.5}) is None
+    worse = sft.quality_problem({"val_loss_before": 1.5, "val_loss_after": 2.0})
+    assert worse is not None and "1.5" in worse and "2.0" in worse
+    missing = sft.quality_problem({"val_loss_before": 1.5})
+    assert missing is not None and "missing" in missing
+
+
+def test_quality_problem_in_a_dry_run_only_needs_both_values() -> None:
+    assert sft.quality_problem({"val_loss_before": 1.0, "val_loss_after": 3.0}, dry_run=True) is None
+    assert sft.quality_problem({"val_loss_before": 1.0}, dry_run=True) is not None
+
+
+def test_write_json_atomic_replaces_the_file_and_leaves_no_temp(tmp_path: Path) -> None:
+    target = tmp_path / "summary.json"
+    target.write_text("old", encoding="utf-8")
+
+    sft.write_json_atomic(target, {"overall": "ok"})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"overall": "ok"}
+    assert not (tmp_path / "summary.json.tmp").exists()
+
+
+def test_run_worker_survives_a_corrupt_result_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class Finished:
+        returncode = 0
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Finished:
+        (tmp_path / "worker_full_fsdp.json").write_text("{not json", encoding="utf-8")
+        return Finished()
+
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft.subprocess, "run", fake_run)
+
+    result = sft.run_worker("full_fsdp", time.time() + 20000)
+
+    assert result["stages"] == {}
+    assert "unreadable" in result["worker_problem"]
+
+
+def test_check_template_errors_gates_prefix_mismatches() -> None:
+    with pytest.raises(sft.StepError, match="prefix"):
+        sft.check_template_errors(Counter({"kept": 10, "prefix_mismatch": 1}))
+    sft.check_template_errors(Counter({"kept": 200, "prefix_mismatch": 1}))
+
+
+def fake_worker_stages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, train_fails_after: int) -> list[str]:
+    """Replaces every worker stage; train advances opt_step to train_fails_after, then raises."""
+    saved: list[str] = []
+
+    def fake_train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+        state["progress"] = {"opt_step": train_fails_after}
+        raise sft.StepError("non-finite losses")
+
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "load_model", lambda path, state: None)
+    monkeypatch.setattr(sft, "probe", lambda state, metrics, checkpoint: None)
+    monkeypatch.setattr(sft, "evaluate", lambda state, metrics, key: metrics.update({key: 1.0}))
+    monkeypatch.setattr(sft, "train", fake_train)
+    monkeypatch.setattr(sft, "peak_hbm", lambda state, metrics: None)
+    monkeypatch.setattr(sft, "save", lambda state, metrics: saved.append("saved"))
+    return saved
+
+
+def test_worker_saves_trained_weights_after_a_late_train_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    saved = fake_worker_stages(monkeypatch, tmp_path, train_fails_after=3)
+
+    code = sft.worker_main("full_fsdp")
+
+    result = json.loads((tmp_path / "worker_full_fsdp.json").read_text(encoding="utf-8"))
+    assert code == 1
+    assert saved == ["saved"]
+    assert result["stages"]["train"].startswith("failed")
+    assert result["stages"]["save"] == "ok"
+    assert result["metrics"]["saved_after_train_failure"] is True
+
+
+def test_worker_does_not_save_when_training_never_stepped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    saved = fake_worker_stages(monkeypatch, tmp_path, train_fails_after=0)
+
+    code = sft.worker_main("full_fsdp")
+
+    assert code == 1
+    assert saved == []
+
+
+def test_main_writes_summary_when_a_stage_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def boom(steps: dict[str, str], details: dict[str, Any], deadline: float) -> None:
+        raise RuntimeError("worker supervisor crashed")
+
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "env_report", lambda details: {})
+    monkeypatch.setattr(sft, "install", lambda details: {})
+    monkeypatch.setattr(sft, "build_sft", lambda details: {})
+    monkeypatch.setattr(sft, "run_paths", boom)
+
+    code = sft.main()
+
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert code == 1
+    assert summary["failed_stages"] == ["run_paths"]
+    assert "worker supervisor crashed" in summary["steps"]["run_paths"]
+
+
+def test_causal_lm_loss_matches_full_logits_and_gives_gradients(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(sft, "LOSS_CHUNK", 16)
+    torch.manual_seed(0)
+    vocab, dim = 11, 8
+    embed = torch.nn.Embedding(vocab, dim)
+    head = torch.nn.Linear(dim, vocab, bias=False)
+
+    class Backbone(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.embed = embed
+
+        def forward(self, input_ids: Any, attention_mask: Any) -> Any:
+            return SimpleNamespace(last_hidden_state=self.embed(input_ids))
+
+    class Causal(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.model = Backbone()
+            self.lm_head = head
+
+        def get_output_embeddings(self) -> Any:
+            return self.lm_head
+
+    input_ids = torch.randint(0, vocab, (2, 50))
+    labels = input_ids.clone()
+    labels[:, :7] = -100
+    labels[0, 30:40] = -100
+    batch = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids), "labels": labels}
+    state = {"model": Causal(), "checkpoint_fn": lambda fn, *args: fn(*args)}
+
+    loss = sft.causal_lm_loss(state, batch)
+
+    logits = head(embed(input_ids))
+    expected = torch.nn.functional.cross_entropy(
+        logits[:, :-1].reshape(-1, vocab), labels[:, 1:].reshape(-1), ignore_index=-100
+    )
+    assert loss.item() == pytest.approx(expected.item(), abs=1e-5)
+    loss.backward()
+    assert embed.weight.grad is not None and head.weight.grad is not None
+
+
+def test_drop_grads_leaves_weights_unchanged() -> None:
+    torch = pytest.importorskip("torch")
+    weight = torch.nn.Parameter(torch.ones(3, dtype=torch.bfloat16))
+    optimizer = sft.MasterAdamW([weight], lr=0.1)
+    (weight * 2).sum().backward()
+    before = weight.detach().clone()
+
+    optimizer.drop_grads()
+
+    assert torch.equal(weight.detach(), before)
+    assert weight.grad is None
+    assert optimizer.masters[0].grad is None
+
+
+def test_non_finite_train_step_skips_the_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    weight = torch.nn.Parameter(torch.ones(3))
+    optimizer = sft.MasterAdamW([weight], lr=0.1)
+    monkeypatch.setattr(sft, "causal_lm_loss", lambda state, batch: (weight * float("nan")).sum())
+    before = weight.detach().clone()
+
+    value = sft.train_step({"xm": sft.CpuXla()}, optimizer, {}, 0.1, "step 1")
+
+    assert not math.isfinite(value)
+    assert torch.equal(weight.detach(), before)
+    assert weight.grad is None
+
+
+def test_rows_with_the_same_question_but_other_data_stay_on_one_side() -> None:
+    def row(question: str, answer: str) -> dict:
+        return {"messages": [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]}
+
+    rows = [row(f"Question {number}?", str(copy)) for number in range(10) for copy in range(3)]
+
+    train, val = sft.split_train_val(rows, 0.3, 7)
+
+    def questions(side: list[dict]) -> set[str]:
+        return {item["messages"][0]["content"] for item in side}
+
+    assert not questions(train) & questions(val)
+    assert len(val) == 9
+    assert sft.group_key(row("  How  MUCH?", "a")) == sft.group_key(row("how much?", "b"))
