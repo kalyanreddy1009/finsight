@@ -781,6 +781,19 @@ def test_non_finite_train_step_skips_the_update(monkeypatch: pytest.MonkeyPatch)
     assert weight.grad is None
 
 
+def test_non_finite_gradient_behind_a_finite_loss_skips_the_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    weight = torch.nn.Parameter(torch.zeros(3))
+    optimizer = sft.MasterAdamW([weight], lr=0.1)
+    monkeypatch.setattr(sft, "causal_lm_loss", lambda state, batch: torch.sqrt(weight).sum())
+
+    value = sft.train_step({"xm": sft.CpuXla()}, optimizer, {}, 0.1, "step 1")
+
+    assert not math.isfinite(value)
+    assert torch.equal(weight.detach(), torch.zeros(3))
+    assert weight.grad is None
+
+
 def test_rows_with_the_same_question_but_other_data_stay_on_one_side() -> None:
     def row(question: str, answer: str) -> dict:
         return {"messages": [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]}

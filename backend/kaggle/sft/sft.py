@@ -981,8 +981,15 @@ class MasterAdamW:
                     param.grad = None
         self.optimizer.zero_grad(set_to_none=True)
 
+    def grad_norm(self) -> Any:
+        """Total fp32 gradient norm, lazy on XLA: the caller reads it with the loss in one execution."""
+        import torch
+
+        norms = [param.grad.detach().float().norm() for param in self.params if param.grad is not None]
+        return torch.stack(norms).norm()
+
     def drop_grads(self) -> None:
-        """Discards this step's gradients without updating any weight (a non-finite loss)."""
+        """Discards this step's gradients without updating any weight (a non-finite loss or gradient)."""
         for param, master in zip(self.params, self.masters, strict=True):
             param.grad = None
             if master is not param:
@@ -1191,18 +1198,20 @@ def next_batch(
 def train_step(state: dict[str, Any], optimizer: Any, batch: dict[str, Any], lr: float, where: str) -> float:
     """One forward, backward and optimizer step, shared by probe and training so both compile one graph.
 
-    A non-finite loss skips the update and drops its gradients; the caller decides whether that is fatal.
+    A non-finite loss or gradient skips the update, drops the gradients and returns a non-finite value;
+    the caller decides whether that is fatal.
     """
     xm = state["xm"]
     loss = causal_lm_loss(state, batch)
     loss.backward()
+    norm = optimizer.grad_norm()
     xm.mark_step()
-    value = float(loss.item())
-    if not math.isfinite(value):
-        log(f"non-finite loss at {where}: update skipped")
+    value, grad_norm = float(loss.item()), float(norm.item())
+    if not (math.isfinite(value) and math.isfinite(grad_norm)):
+        log(f"non-finite loss {value} or gradient norm {grad_norm} at {where}: update skipped")
         optimizer.drop_grads()
         xm.mark_step()
-        return value
+        return value if math.isfinite(grad_norm) else math.nan
     optimizer.step(lr)
     xm.mark_step()
     return value
