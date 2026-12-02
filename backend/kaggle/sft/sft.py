@@ -27,6 +27,7 @@ import math
 import os
 import random
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -67,7 +68,7 @@ VAL_FRACTION = 0.03
 MAX_LEN = 8192
 BUCKETS = (1024, 2048, 3072, 4096, 6144, 8192)
 EPOCHS = 2
-GRAD_ACCUM = 2
+GRAD_ACCUM = 1  # one compiled backward variant per bucket; accumulation would double the graph count
 SINGLE_CHIP_BATCH = 2
 DRY_RUN_BATCH = 2
 PATHS = ("full_fsdp", "lora_fsdp", "lora_single_chip")
@@ -85,15 +86,21 @@ WARMUP_FRACTION = 0.03
 MAX_GRAD_NORM = 1.0
 LORA_RANK = 32
 LORA_ALPHA = 64
-TRAIN_BUDGET_S = {
-    "full_fsdp": 5.0 * 3600,
-    "lora_fsdp": 5.0 * 3600,
-    "lora_single_chip": 4.0 * 3600,
-    "cpu_tiny": 3600,
-    "cpu_tiny_full": 3600,
-}
+SESSION_BUDGET_S = 8.0 * 3600  # whole Kaggle session, from main() start
+FINISH_RESERVE_S = 3600  # kept free for eval_after, save, verify and gguf
+POST_WORKER_S = 1500  # kept free after the worker for verify and gguf
+MIN_WORKER_S = 60
+MIN_PATH_S = 2 * 3600  # a fallback path needs at least this much session time left
+PROBE_ROUNDS = 3  # train steps per bucket in the probe; the first round carries the compile
+PROBE_LR = 1e-12  # not 0.0: XLA treats the scalars 0 and 1 as constants and compiles another graph
+PROBE_BUDGET_S = 2.5 * 3600
+PARTIAL_EVERY_S = 3600
+MIN_EPOCH_FRACTION = 0.5  # fewer planned steps than this share of one epoch fails the train stage
+DRY_TRAIN_BUDGET_S = 3600
 DRY_RUN_TIMEOUT_S = 3 * 3600
-WORKER_OVERHEAD_S = 5400
+DEADLINE_ENV = "SFT_DEADLINE"
+PARTIAL = OUT / "partial"
+PARTIAL_TMP = OUT / "partial_tmp"
 VERIFY_TIMEOUT_S = 1800
 VERIFY_PROMPTS = 5
 GENERATE_TOKENS = 96
@@ -139,9 +146,6 @@ WORKER_STAGES = ("load_model", "probe", "eval_before", "train", "eval_after", "r
 
 if DRY_RUN_PATH is not None:
     PATHS = (DRY_RUN_PATH,)
-WORKER_TIMEOUT_S = {name: budget + WORKER_OVERHEAD_S for name, budget in TRAIN_BUDGET_S.items()}
-for _dry_path in DRY_RUN_MODES.values():
-    WORKER_TIMEOUT_S[_dry_path] = DRY_RUN_TIMEOUT_S
 
 RenderFn = Callable[[list[dict[str, Any]], list[dict[str, Any]], bool, bool], str]
 EncodeFn = Callable[[str], list[int]]
@@ -313,12 +317,62 @@ def build_batches(
 def probe_batches(
     lengths: list[int], batch_size: int, buckets: tuple[int, ...] = BUCKETS
 ) -> list[tuple[int, list[int]]]:
-    """One batch per present bucket, longest bucket first, so every compiled shape is exercised."""
+    """One batch per present bucket, shortest first: cheap compiles come first, so a stop loses least."""
     groups = group_by_bucket(lengths, buckets)
     return [
         (bucket, [groups[bucket][offset % len(groups[bucket])] for offset in range(batch_size)])
-        for bucket in sorted(groups, reverse=True)
+        for bucket in sorted(groups)
     ]
+
+
+def next_probe_fits(done: list[tuple[int, float]], next_bucket: int, seconds_left: float) -> bool:
+    """Estimates the next bucket's compiling round from the last one; compile grows faster than linear."""
+    if not done:
+        return True
+    last_bucket, last_first = done[-1]
+    estimate = last_first * (next_bucket / last_bucket) ** 2
+    return estimate <= seconds_left
+
+
+def plan_steps(
+    batch_buckets: list[int], steady: dict[int, float], seconds_left: float, epochs: int
+) -> tuple[int, float]:
+    """(optimizer steps that fit in the time left, mean step seconds over one epoch's batches)."""
+    full = len(batch_buckets) * epochs
+    if not batch_buckets:
+        return 0, 0.0
+    mean = sum(steady[bucket] for bucket in batch_buckets) / len(batch_buckets)
+    if mean <= 0:
+        return full, mean
+    affordable = max(0, int(seconds_left / mean))
+    return min(full, affordable), mean
+
+
+def within_buckets(examples: list[dict[str, Any]], active: list[int]) -> tuple[list[dict[str, Any]], int]:
+    """Examples whose length bucket was probed (kept), and how many were dropped."""
+    kept = [example for example in examples if bucket_for(len(example["input_ids"])) in active]
+    return kept, len(examples) - len(kept)
+
+
+def train_deadline(path_name: str, now: float, deadline: float) -> float:
+    """Wall-clock time after which training stops; dry runs keep their own short budget."""
+    if path_name in DRY_RUN_MODES.values():
+        return now + DRY_TRAIN_BUDGET_S
+    return deadline - FINISH_RESERVE_S
+
+
+def worker_timeout(path_name: str, now: float, deadline: float) -> float:
+    """Subprocess timeout for one worker: whatever session time remains, less the post-worker reserve."""
+    if path_name in DRY_RUN_MODES.values():
+        return DRY_RUN_TIMEOUT_S
+    return max(MIN_WORKER_S, deadline - now - POST_WORKER_S)
+
+
+def fallback_block(index: int, seconds_left: float, dry: bool) -> str | None:
+    """Why the path at this index must not start, or None when it may."""
+    if index == 0 or dry or seconds_left >= MIN_PATH_S:
+        return None
+    return f"{seconds_left:.0f}s of session left, under the {MIN_PATH_S}s a fallback path needs"
 
 
 def lr_at(step: int, total: int, peak: float) -> float:
@@ -619,27 +673,36 @@ def script_path() -> Path:
     raise StepError("cannot locate sft.py to start worker processes")
 
 
-def run_worker(path_name: str) -> dict[str, Any]:
+def worker_env(deadline: float) -> dict[str, str]:
+    """Environment for a worker: the device and the session deadline it must stop training by."""
+    return {
+        **os.environ,
+        "PJRT_DEVICE": "CPU" if DRY_RUN else "TPU",
+        DEADLINE_ENV: str(deadline),
+    }
+
+
+def run_worker(path_name: str, deadline: float) -> dict[str, Any]:
     """Runs one training path in a child process; returns what it recorded, even after a timeout."""
     result_file = OUT / f"worker_{path_name}.json"
     result_file.unlink(missing_ok=True)
     log_file = OUT / f"worker_{path_name}.log"
-    env = {**os.environ, "PJRT_DEVICE": "CPU" if DRY_RUN else "TPU"}
+    timeout = worker_timeout(path_name, time.time(), deadline)
     problem = None
     with log_file.open("w", encoding="utf-8") as handle:
         try:
             code = subprocess.run(
                 [sys.executable, str(script_path()), "--worker", path_name],
-                env=env,
+                env=worker_env(deadline),
                 stdout=handle,
                 stderr=subprocess.STDOUT,
-                timeout=WORKER_TIMEOUT_S[path_name],
+                timeout=timeout,
                 check=False,
             )
             if code.returncode != 0:
                 problem = f"worker exit {code.returncode}"
         except subprocess.TimeoutExpired:
-            problem = f"worker timed out after {WORKER_TIMEOUT_S[path_name]}s"
+            problem = f"worker timed out after {timeout:.0f}s"
     log(tail(log_file.read_text(encoding="utf-8", errors="replace")))
     result = json.loads(result_file.read_text(encoding="utf-8")) if result_file.is_file() else {"stages": {}}
     if problem:
@@ -653,12 +716,18 @@ def needs_fallback(result: dict[str, Any]) -> bool:
     return stages.get("load_model") != "ok" or stages.get("probe") != "ok"
 
 
-def run_paths(steps: dict[str, str], details: dict[str, Any]) -> str | None:
+def run_paths(steps: dict[str, str], details: dict[str, Any], deadline: float) -> str | None:
     """Tries each path until one passes its probe. Copies that path's stage results into steps."""
     last: dict[str, Any] = {}
-    for path_name in PATHS:
+    details["path_used"] = None
+    for index, path_name in enumerate(PATHS):
+        reason = fallback_block(index, deadline - time.time(), DRY_RUN)
+        if reason:
+            log(f"not starting {path_name}: {reason}")
+            details["fallback_stopped"] = reason
+            break
         log(f"== path {path_name}")
-        last = run_worker(path_name)
+        last = run_worker(path_name, deadline)
         details["attempts"][path_name] = {
             "stages": last.get("stages", {}),
             "metrics": last.get("metrics", {}),
@@ -667,8 +736,6 @@ def run_paths(steps: dict[str, str], details: dict[str, Any]) -> str | None:
         if not needs_fallback(last):
             details["path_used"] = path_name
             break
-    else:
-        details["path_used"] = None
     for name in WORKER_STAGES:
         steps[name] = last.get("stages", {}).get(name, "failed: not reached")
     return details["path_used"]
@@ -733,13 +800,16 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     steps: dict[str, str] = {}
     details: dict[str, Any] = {"model": HF_REPO, "attempts": {}, "dry_run": DRY_RUN}
+    deadline = time.time() + SESSION_BUDGET_S
     stage(steps, "env_report", lambda: env_report(details))
     if stage(steps, "install", lambda: install(details)) is not None:
         if stage(steps, "build_sft", lambda: build_sft(details)) is not None:
-            run_paths(steps, details)
+            run_paths(steps, details, deadline)
             if steps.get("save") == "ok":
                 stage(steps, "verify", lambda: verify_stage(details))
                 stage(steps, "gguf", lambda: gguf_stage(details))
+            elif PARTIAL.exists():
+                details["partial_checkpoint"] = str(PARTIAL)
     summary = assemble_summary(steps, details)
     (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     log(json.dumps(summary, indent=2))
@@ -941,6 +1011,17 @@ def apply_lora(model: Any) -> Any:
     return get_peft_model(model, config)
 
 
+def init_xla_cache(state: dict[str, Any]) -> None:
+    """Persistent compile cache, so a killed session does not repeat its compiles. Failure is not fatal."""
+    try:
+        import torch_xla.runtime as xr
+
+        xr.initialize_cache(str(OUT / "xla_cache"), readonly=False)
+    except Exception as error:  # recorded in the worker result; the run goes on without the cache
+        traceback.print_exc()
+        state["cache_error"] = tail(str(error))
+
+
 def load_model(path_name: str, state: dict[str, Any]) -> None:
     state["spmd"] = is_spmd(path_name)
     if is_dry(path_name):
@@ -951,6 +1032,7 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
     else:
         import torch_xla.core.xla_model as xm
 
+        init_xla_cache(state)
         if state["spmd"]:
             setup_spmd(state)
         else:
@@ -1033,41 +1115,75 @@ def next_batch(
     return batch, sum(len(example["input_ids"]) for example in picked)
 
 
-def probe(state: dict[str, Any], metrics: dict[str, Any]) -> None:
-    """Compiles every bucket shape once with a zero-learning-rate optimizer, so OOM surfaces early."""
+def train_step(state: dict[str, Any], optimizer: Any, batch: dict[str, Any], lr: float, where: str) -> float:
+    """One forward, backward and optimizer step, shared by probe and training so both compile one graph."""
+    xm = state["xm"]
+    loss = causal_lm_loss(state, batch)
+    loss.backward()
+    xm.mark_step()
+    value = float(loss.item())
+    check_finite(value, where)
+    optimizer.step(lr)
+    xm.mark_step()
+    return value
+
+
+def probe_bucket(
+    state: dict[str, Any], optimizer: Any, examples: list[dict[str, Any]], bucket: int, indices: list[int]
+) -> list[float]:
+    """Seconds of each probe round on one bucket's batch; the first round includes the compile."""
+    batch, _ = next_batch(state, examples, bucket, indices, read_meta()["pad_id"])
+    rounds: list[float] = []
+    for _ in range(PROBE_ROUNDS):
+        begun = time.perf_counter()
+        train_step(state, optimizer, batch, PROBE_LR, f"probe bucket {bucket}")
+        rounds.append(round(time.perf_counter() - begun, 2))
+    log(f"probe bucket {bucket}: rounds {rounds}")
+    return rounds
+
+
+def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Callable[[], None]) -> None:
+    """Compiles bucket shapes shortest first at a near-zero learning rate, so OOM surfaces early.
+
+    Stops early when the next bucket's estimated compile would not fit the probe or training time.
+    """
+    started = time.time()
+    probe_end = min(started + PROBE_BUDGET_S, train_deadline(state["path"], started, state["deadline"]))
     examples = load_rows(TRAIN_FILE)
     lengths = [len(example["input_ids"]) for example in examples]
-    pad_id = read_meta()["pad_id"]
-    model, xm = state["model"], state["xm"]
-    throwaway = make_optimizer(state, 0.0)
-    model.train()
-    seconds: dict[str, float] = {}
-    for bucket, indices in probe_batches(lengths, state["batch_size"]):
-        begun = time.perf_counter()
-        batch, _ = next_batch(state, examples, bucket, indices, pad_id)
-        loss = causal_lm_loss(state, batch)
-        loss.backward()
-        throwaway.step(0.0)
-        xm.mark_step()
-        value = float(loss.item())
-        check_finite(value, f"probe bucket {bucket}")
-        seconds[str(bucket)] = round(time.perf_counter() - begun, 2)
-        log(f"probe bucket {bucket}: loss {value:.4f} {seconds[str(bucket)]:.2f}s")
-    metrics["probe_s"] = seconds
-    del throwaway
+    optimizer = make_optimizer(state, PROBE_LR)
+    state["model"].train()
+    batches = probe_batches(lengths, state["batch_size"])
+    done: list[tuple[int, float]] = []
+    metrics.update(probe={}, dropped_buckets=[])
+    for position, (bucket, indices) in enumerate(batches):
+        if not next_probe_fits(done, bucket, probe_end - time.time()):
+            metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
+            log(f"probe stopped before bucket {bucket}: its compile would not fit the time left")
+            break
+        rounds = probe_bucket(state, optimizer, examples, bucket, indices)
+        done.append((bucket, rounds[0]))
+        metrics["probe"][str(bucket)] = {
+            "rounds_s": rounds,
+            "compile_s": round(max(0.0, rounds[0] - rounds[-1]), 2),
+            "steady_s": rounds[-1],
+        }
+        checkpoint_result()
+    state["active_buckets"] = [bucket for bucket, _ in done]
+    del optimizer
     gc.collect()
 
 
 def mean_val_loss(state: dict[str, Any]) -> float:
     import torch
 
-    examples = load_rows(VAL_FILE)
+    examples, _ = within_buckets(load_rows(VAL_FILE), state["active_buckets"])
     lengths = [len(example["input_ids"]) for example in examples]
     pad_id = read_meta()["pad_id"]
     model, xm = state["model"], state["xm"]
     batches = build_batches(lengths, state["batch_size"], SEED, 0)
     if not batches:
-        raise StepError("no validation batches")
+        raise StepError("no validation example falls in a probed bucket")
     losses: list[float] = []
     model.eval()
     try:
@@ -1093,73 +1209,110 @@ def epoch_batches(lengths: list[int], batch_size: int) -> Iterator[tuple[int, in
             yield epoch, bucket, indices
 
 
-def run_training(path_name: str, state: dict[str, Any]) -> dict[str, Any]:
-    examples = load_rows(TRAIN_FILE)
+def write_partial(model: Any) -> None:
+    """Writes weights so far to PARTIAL_TMP, then swaps it in as PARTIAL, so a kill leaves no half write."""
+    state_dict = {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()}
+    shutil.rmtree(PARTIAL_TMP, ignore_errors=True)
+    if hasattr(model, "merge_and_unload"):
+        model.save_pretrained(PARTIAL_TMP, state_dict=state_dict)
+    else:
+        model.save_pretrained(PARTIAL_TMP, state_dict=state_dict, safe_serialization=True)
+    shutil.rmtree(PARTIAL, ignore_errors=True)
+    PARTIAL_TMP.rename(PARTIAL)
+
+
+def save_partial(state: dict[str, Any], metrics: dict[str, Any], step: int) -> None:
+    try:
+        write_partial(state["model"])
+    except Exception as error:  # recorded in metrics; a failed partial save never stops training
+        traceback.print_exc()
+        metrics.setdefault("partial_errors", []).append(f"step {step}: {tail(str(error))}")
+        return
+    metrics["partial_saved_at_step"] = step
+
+
+def loss_point(step: int, window: list[float], lr: float) -> dict[str, float]:
+    return {"step": step, "loss": round(sum(window) / len(window), 4), "lr": lr}
+
+
+def run_training(
+    state: dict[str, Any],
+    examples: list[dict[str, Any]],
+    total: int,
+    train_end: float,
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
+    path_name = state["path"]
     lengths = [len(example["input_ids"]) for example in examples]
     pad_id = read_meta()["pad_id"]
-    xm, batch_size = state["xm"], state["batch_size"]
     peak = LEARNING_RATE[path_name]
     optimizer = make_optimizer(state, peak)
-    micro_per_epoch = len(build_batches(lengths, batch_size, SEED, 0))
-    total = optimizer_steps(micro_per_epoch)
     started = step_started = time.perf_counter()
-    opt_step, micro_done, step_tokens, stopped = 0, 0, 0, False
+    last_partial = time.time()
+    opt_step, step_tokens, stopped = 0, 0, False
     window: list[float] = []
     times: list[float] = []
     tokens: list[int] = []
     curve: list[dict[str, float]] = []
-    for _epoch, bucket, indices in epoch_batches(lengths, batch_size):
+    for _epoch, bucket, indices in epoch_batches(lengths, state["batch_size"]):
+        if opt_step >= total:
+            break
         batch, real = next_batch(state, examples, bucket, indices, pad_id)
-        loss = causal_lm_loss(state, batch) / GRAD_ACCUM
-        loss.backward()
-        xm.mark_step()
-        value = float(loss.item())
-        check_finite(value, f"micro step {micro_done + 1}")
-        micro_done += 1
-        window.append(value)
-        step_tokens += real
-        if micro_done % GRAD_ACCUM:
-            continue
-        optimizer.step(lr_at(opt_step, total, peak))
-        xm.mark_step()
+        window.append(
+            train_step(state, optimizer, batch, lr_at(opt_step, total, peak), f"step {opt_step + 1}")
+        )
         opt_step += 1
+        step_tokens += real
         now = time.perf_counter()
         times.append(now - step_started)
         tokens.append(step_tokens)
         step_started, step_tokens = now, 0
         if opt_step % LOSS_LOG_EVERY == 0:
-            mean_loss = sum(window) / len(window) * GRAD_ACCUM
-            curve.append({"step": opt_step, "loss": round(mean_loss, 4), "lr": lr_at(opt_step, total, peak)})
-            log(f"step {opt_step}/{total} loss {mean_loss:.4f}")
+            curve.append(loss_point(opt_step, window, lr_at(opt_step, total, peak)))
+            log(f"step {opt_step}/{total} loss {curve[-1]['loss']:.4f}")
             window = []
-        if now - started > TRAIN_BUDGET_S[path_name]:
+        if time.time() > train_end:
             stopped = True
-            log("train budget reached; stopping early")
+            log("train deadline reached; stopping early")
             break
-    if micro_done % GRAD_ACCUM and not stopped:  # apply the gradients of a trailing odd micro batch
-        optimizer.step(lr_at(opt_step, total, peak))
-        xm.mark_step()
-        opt_step += 1
+        if time.time() - last_partial >= PARTIAL_EVERY_S:
+            save_partial(state, metrics, opt_step)
+            last_partial = time.time()
     return {
         "opt_step": opt_step,
-        "total": total,
-        "micro_done": micro_done,
-        "micro_per_epoch": micro_per_epoch,
         "stopped": stopped,
         "curve": curve,
         "times": times,
         "tokens": tokens,
+        "elapsed_s": round(time.perf_counter() - started, 1),
     }
 
 
-def train(path_name: str, state: dict[str, Any], metrics: dict[str, Any]) -> None:
-    run = run_training(path_name, state)
+def train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    path_name = state["path"]
+    examples, dropped = within_buckets(load_rows(TRAIN_FILE), state["active_buckets"])
+    metrics.update(examples_used=len(examples), examples_dropped=dropped)
+    lengths = [len(example["input_ids"]) for example in examples]
+    epoch_buckets = [bucket for bucket, _ in build_batches(lengths, state["batch_size"], SEED, 0)]
+    if not epoch_buckets:
+        raise StepError("no training example falls in a probed bucket")
+    steady = {int(bucket): entry["steady_s"] for bucket, entry in metrics["probe"].items()}
+    train_end = train_deadline(path_name, time.time(), state["deadline"])
+    total, mean_step = plan_steps(epoch_buckets, steady, train_end - time.time(), EPOCHS)
+    full = len(epoch_buckets) * EPOCHS
+    metrics.update(planned_steps=total, full_steps=full, mean_step_s_estimate=round(mean_step, 3))
+    if not is_dry(path_name) and total < MIN_EPOCH_FRACTION * len(epoch_buckets):
+        raise StepError(
+            f"only {total} of {full} steps fit in the time left; "
+            f"at least {MIN_EPOCH_FRACTION} of one epoch ({len(epoch_buckets)} batches) is required"
+        )
+    run = run_training(state, examples, total, train_end, metrics)
     median, tokens_per_s = throughput(run["times"], run["tokens"])
     metrics.update(
         {
             "optimizer_steps_done": run["opt_step"],
-            "total_optimizer_steps": run["total"],
-            "epochs_completed": round(run["micro_done"] / run["micro_per_epoch"], 3),
+            "total_optimizer_steps": total,
+            "epochs_completed": round(run["opt_step"] / len(epoch_buckets), 3),
             "stopped_by_budget": run["stopped"],
             "loss_curve": run["curve"],
             "median_step_s": median,
@@ -1175,6 +1328,9 @@ def train(path_name: str, state: dict[str, Any], metrics: dict[str, Any]) -> Non
 
 
 def peak_hbm(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    if state["spmd"]:
+        metrics["hbm_device0"] = "unavailable in SPMD mode"
+        return
     info = state["xm"].get_memory_info(state["device"])
     metrics["hbm_device0"] = {
         key: info[key] for key in ("bytes_used", "bytes_limit", "peak_bytes_used") if key in info
@@ -1198,27 +1354,34 @@ def save(state: dict[str, Any], metrics: dict[str, Any]) -> None:
     metrics["ckpt_kind"] = "merged_full_weights"
     if metrics["ckpt_gb"] > MAX_CKPT_GB:
         raise StepError(f"checkpoint is {metrics['ckpt_gb']} GB, over the {MAX_CKPT_GB} GB limit")
+    shutil.rmtree(PARTIAL, ignore_errors=True)  # the final checkpoint supersedes the partial one
 
 
 def worker_main(path_name: str) -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     result: dict[str, Any] = {"path": path_name, "stages": {}, "metrics": {}}
     result_file = OUT / f"worker_{path_name}.json"
-    state: dict[str, Any] = {}
+    deadline = float(os.environ.get(DEADLINE_ENV, time.time() + SESSION_BUDGET_S))
+    state: dict[str, Any] = {"path": path_name, "deadline": deadline}
+
+    def save_result() -> None:
+        result_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
 
     def step(name: str, action: Callable[[], Any]) -> Any:
         value = stage(result["stages"], name, action)
-        result_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        save_result()
         return value
 
     step("load_model", lambda: load_model(path_name, state))
+    if "cache_error" in state:
+        result["metrics"]["cache_error"] = state["cache_error"]
     if result["stages"]["load_model"] != "ok":
         return 1
-    step("probe", lambda: probe(state, result["metrics"]))
+    step("probe", lambda: probe(state, result["metrics"], save_result))
     if result["stages"]["probe"] != "ok":
         return 1
     step("eval_before", lambda: evaluate(state, result["metrics"], "val_loss_before"))
-    step("train", lambda: train(path_name, state, result["metrics"]))
+    step("train", lambda: train(state, result["metrics"]))
     if result["stages"]["train"] != "ok":
         return 1
     step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))

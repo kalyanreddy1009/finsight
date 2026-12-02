@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 import math
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -196,10 +197,10 @@ def test_build_batches_wraps_small_bucket_and_drops_overlong() -> None:
     assert sft.build_batches([9000], 2, 42, 0) == []
 
 
-def test_probe_batches_longest_first_one_per_bucket() -> None:
+def test_probe_batches_shortest_first_one_per_bucket() -> None:
     lengths = [100, 1500, 1600, 50]
 
-    assert sft.probe_batches(lengths, 2) == [(2048, [1, 2]), (1024, [0, 3])]
+    assert sft.probe_batches(lengths, 2) == [(1024, [0, 3]), (2048, [1, 2])]
     assert sft.probe_batches([100], 3) == [(1024, [0, 0, 0])]
 
 
@@ -216,10 +217,141 @@ def test_lr_at_follows_warmup_then_cosine_to_floor() -> None:
     assert all(later <= earlier + 1e-15 for earlier, later in zip(after, after[1:], strict=False))
 
 
-def test_optimizer_steps_rounds_up() -> None:
-    assert sft.optimizer_steps(5) == 5
-    assert sft.optimizer_steps(3) == 3
+def test_optimizer_steps_counts_every_micro_batch_with_accum_one() -> None:
+    assert sft.GRAD_ACCUM == 1
+    assert sft.optimizer_steps(5) == 10
+    assert sft.optimizer_steps(3, epochs=1, accum=1) == 3
     assert sft.optimizer_steps(3, epochs=1, accum=2) == 2
+
+
+def test_next_probe_fits_estimates_compile_growth_quadratically() -> None:
+    assert sft.next_probe_fits([], 8192, 0.0) is True
+    done = [(1024, 10.0)]
+
+    assert sft.next_probe_fits(done, 2048, 40.0) is True
+    assert sft.next_probe_fits(done, 2048, 39.9) is False
+    assert sft.next_probe_fits(done, 8192, 640.0) is True
+    assert sft.next_probe_fits(done, 8192, 639.0) is False
+
+
+def test_plan_steps_uses_the_full_plan_when_it_fits() -> None:
+    assert sft.plan_steps([1024, 2048], {1024: 1.0, 2048: 2.0}, 100.0, 2) == (4, 1.5)
+
+
+def test_plan_steps_trims_to_the_time_left_with_the_bucket_mix() -> None:
+    steps, mean = sft.plan_steps([3072, 3072, 8192], {3072: 2.0, 8192: 5.0}, 12.0, 2)
+
+    assert mean == pytest.approx(3.0)
+    assert steps == 4
+
+
+def test_plan_steps_with_zero_mean_or_no_time_left() -> None:
+    assert sft.plan_steps([1024], {1024: 0.0}, 5.0, 2) == (2, 0.0)
+    assert sft.plan_steps([1024], {1024: 2.0}, -5.0, 2) == (0, 2.0)
+    assert sft.plan_steps([], {}, 5.0, 2) == (0, 0.0)
+
+
+def test_within_buckets_keeps_only_probed_buckets() -> None:
+    examples = [{"input_ids": [0] * 100}, {"input_ids": [0] * 1500}, {"input_ids": [0] * 5000}]
+
+    kept, dropped = sft.within_buckets(examples, [1024])
+
+    assert kept == [examples[0]]
+    assert dropped == 2
+
+
+def test_worker_timeout_and_train_deadline_follow_the_session_deadline() -> None:
+    deadline = 30000.0
+
+    assert sft.worker_timeout("full_fsdp", 1000.0, deadline) == pytest.approx(
+        30000 - 1000 - sft.POST_WORKER_S
+    )
+    assert sft.worker_timeout("full_fsdp", 0.0, 10.0) == sft.MIN_WORKER_S
+    assert sft.train_deadline("lora_fsdp", 0.0, deadline) == pytest.approx(deadline - sft.FINISH_RESERVE_S)
+
+
+def test_dry_paths_keep_their_own_budget_and_timeout() -> None:
+    assert sft.worker_timeout("cpu_tiny", 0.0, 0.0) == 3 * 3600
+    assert sft.train_deadline("cpu_tiny", 100.0, 0.0) == 100.0 + 3600
+
+
+def test_fallback_is_not_started_when_the_session_is_nearly_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def failing_worker(path_name: str, deadline: float) -> dict[str, Any]:
+        calls.append(path_name)
+        return {"stages": {"load_model": "failed: out of memory"}, "metrics": {}}
+
+    class FakeClock:
+        @staticmethod
+        def time() -> float:
+            return 1000.0
+
+    monkeypatch.setattr(sft, "run_worker", failing_worker)
+    monkeypatch.setattr(sft, "time", FakeClock)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    details: dict[str, Any] = {"attempts": {}}
+    steps: dict[str, str] = {}
+
+    sft.run_paths(steps, details, deadline=1000.0 + sft.MIN_PATH_S - 1)
+
+    assert calls == [sft.PATHS[0]]
+    assert "fallback_stopped" in details
+    assert details["path_used"] is None
+    assert steps["load_model"] == "failed: out of memory"
+
+
+def test_fallback_runs_while_the_session_has_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def failing_worker(path_name: str, deadline: float) -> dict[str, Any]:
+        calls.append(path_name)
+        return {"stages": {"load_model": "failed: out of memory"}, "metrics": {}}
+
+    monkeypatch.setattr(sft, "run_worker", failing_worker)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    details: dict[str, Any] = {"attempts": {}}
+
+    sft.run_paths({}, details, deadline=time.time() + 10 * 3600)
+
+    assert calls == list(sft.PATHS)
+    assert "fallback_stopped" not in details
+
+
+def test_worker_receives_the_session_deadline_in_its_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class Finished:
+        returncode = 0
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Finished:
+        seen.update(kwargs)
+        return Finished()
+
+    deadline = time.time() + 20000
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft.subprocess, "run", fake_run)
+
+    sft.run_worker("full_fsdp", deadline)
+
+    assert seen["env"]["SFT_DEADLINE"] == str(deadline)
+    assert seen["env"]["PJRT_DEVICE"] == "TPU"
+    assert seen["timeout"] == pytest.approx(20000 - sft.POST_WORKER_S, abs=5)
+
+
+def test_peak_hbm_is_unavailable_in_spmd_mode() -> None:
+    class NoMemoryInfo:
+        def get_memory_info(self, device: Any) -> dict[str, int]:
+            raise AssertionError("memory info must not be read in SPMD mode")
+
+    metrics: dict[str, Any] = {}
+
+    sft.peak_hbm({"spmd": True, "xm": NoMemoryInfo(), "device": None}, metrics)
+
+    assert metrics["hbm_device0"] == "unavailable in SPMD mode"
 
 
 def test_throughput_skips_warmup_steps() -> None:
