@@ -1,0 +1,1263 @@
+"""Kaggle TPU SFT kernel: fine-tunes Qwen/Qwen3.5-2B on the FinSight tool-use dataset (finsight-sft-v1).
+
+Runs as a Kaggle script kernel (TPU and internet on, no GPU). Every stage records "ok" or "failed: <tail>"
+in OUT/summary.json. Stage order: env_report, install, build_sft, then the training paths, then (if the
+checkpoint saved) verify and gguf.
+
+Paths, tried in order. Each runs in its own worker process so a hang or crash cannot take down the run.
+The next path is tried only when the worker's load_model or probe stage failed. Once the probe passed,
+a later failure stops the run and is recorded without a fallback.
+  full_fsdp         torch_xla SPMD, full-parameter fine-tune, weights sharded over all chips
+  lora_fsdp         torch_xla SPMD, LoRA r=32, base weights sharded over all chips
+  lora_single_chip  torch_xla, LoRA r=32 on one chip
+
+Outputs: OUT/summary.json, CKPT (merged full weights), GGUF (q8_0).
+Worker mode:  sft.py --worker <path>     Reload check:  sft.py --verify
+Local dry run (SFT_DRY_RUN=1 tests LoRA, SFT_DRY_RUN=full tests full fine-tuning):
+    SFT_DRY_RUN=1 SFT_WORK=<dir> SFT_INPUT_ROOT=<dir> python sft.py
+"""
+
+from __future__ import annotations
+
+import gc
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import random
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from collections import Counter
+from collections.abc import Callable, Iterator
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+WORK = Path(os.environ.get("SFT_WORK", "/kaggle/working"))
+OUT = WORK / "sft"
+CKPT = OUT / "model"
+GGUF = OUT / "finsight-sft-q8_0.gguf"
+VERIFY_FILE = OUT / "verify.json"
+LLAMA = Path(tempfile.gettempdir()) / "llama.cpp"  # outside WORK: its files would join the output
+LLAMA_REPO = "https://github.com/ggml-org/llama.cpp"
+DATA_DIR = Path(tempfile.gettempdir()) / "sft_data"
+TRAIN_FILE = DATA_DIR / "train.jsonl"
+VAL_FILE = DATA_DIR / "val.jsonl"
+META_FILE = DATA_DIR / "meta.json"
+INPUT_ROOT = Path(os.environ.get("SFT_INPUT_ROOT", "/kaggle/input"))
+SRC_ROOT = Path("/kaggle/src")
+HF_REPO = "Qwen/Qwen3.5-2B"
+DRY_RUN_MODES = {"1": "cpu_tiny", "full": "cpu_tiny_full"}
+DRY_RUN_PATH = DRY_RUN_MODES.get(os.environ.get("SFT_DRY_RUN", ""))
+DRY_RUN = DRY_RUN_PATH is not None
+DRY_RUN_ROWS = 12
+DRY_RUN_CROPS = (1000, 1500)  # tokens kept per example: two buckets, short enough for bf16 on a CPU
+SOURCE_FILE = "train_sft.jsonl"
+DATASET_VARIANT = "sft"
+HOLDOUT_MARKER = "HOLDOUT_DO_NOT_TRAIN"
+TAIL_LINES = 20
+SEED = 42
+VAL_FRACTION = 0.03
+MAX_LEN = 8192
+BUCKETS = (1024, 2048, 3072, 4096, 6144, 8192)
+EPOCHS = 2
+GRAD_ACCUM = 2
+SINGLE_CHIP_BATCH = 2
+DRY_RUN_BATCH = 2
+PATHS = ("full_fsdp", "lora_fsdp", "lora_single_chip")
+SPMD_PATHS = ("full_fsdp", "lora_fsdp")
+LORA_PATHS = ("lora_fsdp", "lora_single_chip", "cpu_tiny")
+LEARNING_RATE = {
+    "full_fsdp": 1e-5,
+    "lora_fsdp": 2e-4,
+    "lora_single_chip": 2e-4,
+    "cpu_tiny": 1e-4,
+    "cpu_tiny_full": 1e-5,
+}
+MIN_LR_RATIO = 0.1
+WARMUP_FRACTION = 0.03
+MAX_GRAD_NORM = 1.0
+LORA_RANK = 32
+LORA_ALPHA = 64
+TRAIN_BUDGET_S = {
+    "full_fsdp": 5.0 * 3600,
+    "lora_fsdp": 5.0 * 3600,
+    "lora_single_chip": 4.0 * 3600,
+    "cpu_tiny": 3600,
+    "cpu_tiny_full": 3600,
+}
+DRY_RUN_TIMEOUT_S = 3 * 3600
+WORKER_OVERHEAD_S = 5400
+VERIFY_TIMEOUT_S = 1800
+VERIFY_PROMPTS = 5
+GENERATE_TOKENS = 96
+MAX_CKPT_GB = 6.0
+LOSS_LOG_EVERY = 10
+WARMUP_STEPS = 2
+TEMPLATE_ERROR_LIMIT = 0.01
+PAIR_OUTCOMES = ("kept", "template_error", "too_long", "no_labels")
+DRY_RUN_LAYERS = 4
+DRY_RUN_DIMS = {
+    "hidden_size": 256,
+    "intermediate_size": 512,
+    "num_attention_heads": 2,
+    "num_key_value_heads": 1,
+    "head_dim": 64,
+    "linear_num_key_heads": 2,
+    "linear_num_value_heads": 2,
+    "linear_key_head_dim": 32,
+    "linear_value_head_dim": 32,
+}
+IGNORE_INDEX = -100
+LOSS_CHUNK = 1024  # positions per logits chunk in causal_lm_loss
+PACKAGES = (
+    "python",
+    "torch",
+    "torch_xla",
+    "jax",
+    "jaxlib",
+    "transformers",
+    "peft",
+    "accelerate",
+    "tokenizers",
+)
+TRANSFORMERS_SPECS = ("transformers", "git+https://github.com/huggingface/transformers.git")
+TOKENIZER_FILES = (
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "merges.txt",
+    "chat_template.jinja",
+)
+WORKER_STAGES = ("load_model", "probe", "eval_before", "train", "eval_after", "report", "save")
+
+if DRY_RUN_PATH is not None:
+    PATHS = (DRY_RUN_PATH,)
+WORKER_TIMEOUT_S = {name: budget + WORKER_OVERHEAD_S for name, budget in TRAIN_BUDGET_S.items()}
+for _dry_path in DRY_RUN_MODES.values():
+    WORKER_TIMEOUT_S[_dry_path] = DRY_RUN_TIMEOUT_S
+
+RenderFn = Callable[[list[dict[str, Any]], list[dict[str, Any]], bool, bool], str]
+EncodeFn = Callable[[str], list[int]]
+
+
+class StepError(Exception):
+    """A stage failed. The message is the exact failing output tail."""
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def tail(text: str) -> str:
+    return "\n".join(text.splitlines()[-TAIL_LINES:])
+
+
+def run(
+    cmd: list[str],
+    env: dict[str, str] | None = None,
+    timeout: int | None = None,
+    cwd: Path | None = None,
+) -> str:
+    log("$ " + " ".join(cmd))
+    try:
+        result = subprocess.run(
+            cmd, env=env, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout
+        )  # fmt: skip
+    except subprocess.TimeoutExpired as error:
+        raise StepError(f"timed out after {timeout}s: {cmd[:3]}") from error
+    output = (result.stdout or "") + (result.stderr or "")
+    log(tail(output))
+    if result.returncode != 0:
+        raise StepError(f"exit {result.returncode}: {tail(output)}")
+    return result.stdout.strip()
+
+
+def stage(steps: dict[str, str], name: str, action: Callable[[], Any]) -> Any:
+    """Runs one stage. A failure is printed and recorded in steps; the result is None then."""
+    log(f"== stage {name}")
+    try:
+        value = action()
+    except Exception as error:  # recorded in the summary and printed here; not swallowed
+        traceback.print_exc()
+        steps[name] = f"failed: {tail(str(error))}"
+        return None
+    steps[name] = "ok"
+    return value
+
+
+# ---- pure helpers (unit tested without TPU, torch or transformers) ----
+
+
+def is_usable_sft(manifest: Path) -> bool:
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    folder = manifest.parent
+    return (
+        isinstance(data, dict)
+        and data.get("variant") == DATASET_VARIANT
+        and data.get("synthetic") is True
+        and data.get("holdout") is not True
+        and not (folder / HOLDOUT_MARKER).exists()
+        and (folder / SOURCE_FILE).is_file()
+    )
+
+
+def find_sft_root(root: Path | None = None) -> Path:
+    """The one mounted folder holding a usable (synthetic, non-holdout, unmarked) SFT dataset."""
+    search_root = INPUT_ROOT if root is None else root
+    folders = sorted(
+        {manifest.parent for manifest in search_root.rglob("manifest.json") if is_usable_sft(manifest)}
+    )
+    if not folders:
+        raise StepError(f"no usable sft dataset under {search_root}")
+    if len(folders) > 1:
+        raise StepError(f"more than one usable sft dataset: {[str(folder) for folder in folders]}")
+    return folders[0]
+
+
+def load_rows(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def strip_reasoning(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {key: value for key, value in message.items() if key != "reasoning_content"} for message in messages
+    ]
+
+
+def group_key(row: dict[str, Any]) -> str:
+    """Think and no-think copies of one conversation share this key."""
+    text = json.dumps(strip_reasoning(row["messages"]), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def split_train_val(
+    rows: list[dict[str, Any]], fraction: float, seed: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    keys = [group_key(row) for row in rows]
+    groups = sorted(set(keys))
+    random.Random(seed).shuffle(groups)
+    val_count = max(1, math.ceil(fraction * len(groups))) if groups else 0
+    val_keys = set(groups[:val_count])
+    train = [row for row, key in zip(rows, keys, strict=True) if key not in val_keys]
+    val = [row for row, key in zip(rows, keys, strict=True) if key in val_keys]
+    return train, val
+
+
+def uses_thinking(row: dict[str, Any]) -> bool:
+    return any(
+        message["role"] == "assistant" and bool(message.get("reasoning_content"))
+        for message in row["messages"]
+    )
+
+
+def turn_pairs(messages: list[dict[str, Any]]) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """(prompt messages, prompt plus this assistant turn) for every assistant message."""
+    return [
+        (messages[:index], messages[: index + 1])
+        for index, message in enumerate(messages)
+        if message["role"] == "assistant"
+    ]
+
+
+def mask_labels(prompt_ids: list[int], full_ids: list[int]) -> tuple[list[int], list[int], bool]:
+    """ids, labels (loss only after the shared prompt prefix), and whether the prompt diverged."""
+    shared = 0
+    for left, right in zip(prompt_ids, full_ids, strict=False):
+        if left != right:
+            break
+        shared += 1
+    labels = [IGNORE_INDEX] * shared + list(full_ids[shared:])
+    return list(full_ids), labels, shared < len(prompt_ids)
+
+
+def bucket_for(length: int, buckets: tuple[int, ...] = BUCKETS) -> int | None:
+    return next((bucket for bucket in sorted(buckets) if bucket >= length), None)
+
+
+def group_by_bucket(lengths: list[int], buckets: tuple[int, ...]) -> dict[int, list[int]]:
+    groups: dict[int, list[int]] = {}
+    for index, length in enumerate(lengths):
+        bucket = bucket_for(length, buckets)
+        if bucket is not None:
+            groups.setdefault(bucket, []).append(index)
+    return groups
+
+
+def build_batches(
+    lengths: list[int], batch_size: int, seed: int, epoch: int, buckets: tuple[int, ...] = BUCKETS
+) -> list[tuple[int, list[int]]]:
+    """Shuffled same-bucket batches of exactly batch_size indices; a short chunk wraps to the bucket start."""
+    rng = random.Random(seed * 1000 + epoch)
+    batches: list[tuple[int, list[int]]] = []
+    for bucket, indices in sorted(group_by_bucket(lengths, buckets).items()):
+        order = list(indices)
+        rng.shuffle(order)
+        for start in range(0, len(order), batch_size):
+            chunk = order[start : start + batch_size]
+            chunk += [order[offset % len(order)] for offset in range(batch_size - len(chunk))]
+            batches.append((bucket, chunk))
+    rng.shuffle(batches)
+    return batches
+
+
+def probe_batches(
+    lengths: list[int], batch_size: int, buckets: tuple[int, ...] = BUCKETS
+) -> list[tuple[int, list[int]]]:
+    """One batch per present bucket, longest bucket first, so every compiled shape is exercised."""
+    groups = group_by_bucket(lengths, buckets)
+    return [
+        (bucket, [groups[bucket][offset % len(groups[bucket])] for offset in range(batch_size)])
+        for bucket in sorted(groups, reverse=True)
+    ]
+
+
+def lr_at(step: int, total: int, peak: float) -> float:
+    """Linear warmup, then cosine from peak down to peak * MIN_LR_RATIO at the last step."""
+    warmup = max(1, round(total * WARMUP_FRACTION))
+    floor = peak * MIN_LR_RATIO
+    if step < warmup:
+        return peak * (step + 1) / warmup
+    decay_steps = max(1, total - 1 - warmup)
+    progress = min(1.0, max(0.0, (step - warmup) / decay_steps))
+    return floor + (peak - floor) * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def optimizer_steps(n_batches_per_epoch: int, epochs: int = EPOCHS, accum: int = GRAD_ACCUM) -> int:
+    return math.ceil(n_batches_per_epoch * epochs / accum)
+
+
+def first_tool_call_index(messages: list[dict[str, Any]]) -> int | None:
+    return next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message["role"] == "assistant" and message.get("tool_calls")
+        ),
+        None,
+    )
+
+
+def encode_pair(
+    prefix: list[dict[str, Any]],
+    upto: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    thinking: bool,
+    render_fn: RenderFn,
+    encode_fn: EncodeFn,
+) -> tuple[str, dict[str, Any] | None, bool]:
+    """(outcome, example or None, prefix_mismatch). Outcome is kept, template_error, too_long or no_labels."""
+    try:
+        prompt_text = render_fn(prefix, tools, True, thinking)
+        full_text = render_fn(upto, tools, False, thinking)
+    except Exception as error:  # counted as template_error in the stage summary; the detail is logged
+        log(f"template error, turn skipped: {type(error).__name__}: {tail(str(error))}")
+        return "template_error", None, False
+    ids, labels, mismatch = mask_labels(encode_fn(prompt_text), encode_fn(full_text))
+    if len(ids) > MAX_LEN:
+        return "too_long", None, False
+    if all(label == IGNORE_INDEX for label in labels):
+        return "no_labels", None, False
+    return "kept", {"input_ids": ids, "labels": labels}, mismatch
+
+
+def examples_from_rows(
+    rows: list[dict[str, Any]], render_fn: RenderFn, encode_fn: EncodeFn
+) -> tuple[list[dict[str, Any]], Counter[str]]:
+    examples: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
+    for row in rows:
+        thinking = uses_thinking(row)
+        for prefix, upto in turn_pairs(row["messages"]):
+            outcome, example, mismatch = encode_pair(
+                prefix, upto, row["tools"], thinking, render_fn, encode_fn
+            )
+            counts[outcome] += 1
+            if mismatch:
+                counts["prefix_mismatch"] += 1
+            if example is not None:
+                examples.append(example)
+    return examples, counts
+
+
+def verify_prompts(
+    val_rows: list[dict[str, Any]], render_fn: RenderFn, limit: int = VERIFY_PROMPTS
+) -> list[dict[str, str]]:
+    prompts: list[dict[str, str]] = []
+    for row in val_rows:
+        if len(prompts) >= limit:
+            break
+        messages = row["messages"]
+        index = first_tool_call_index(messages)
+        if index is None:
+            continue
+        try:
+            prompt = render_fn(messages[:index], row["tools"], True, False)
+        except Exception as error:  # the row is skipped; the detail is logged
+            log(f"verify prompt skipped: {type(error).__name__}: {tail(str(error))}")
+            continue
+        expected = messages[index]["tool_calls"][0]["function"]["name"]
+        prompts.append({"prompt": prompt, "expected_tool": expected})
+    return prompts
+
+
+def throughput(times: list[float], tokens: list[int]) -> tuple[float | None, float | None]:
+    """(median optimizer-step seconds, tokens per second), compile-warmup steps excluded."""
+    steady_times, steady_tokens = times[WARMUP_STEPS:], tokens[WARMUP_STEPS:]
+    if not steady_times:
+        steady_times, steady_tokens = times, tokens
+    seconds = sum(steady_times)
+    if not steady_times or seconds <= 0:
+        return None, None
+    return round(statistics.median(steady_times), 3), round(sum(steady_tokens) / seconds, 1)
+
+
+def parse_tool_name(text: str) -> str | None:
+    """Tool name of the first tool call in generated text, in either Qwen format; None if there is none."""
+    block = re.search(r"<tool_call>(.*?)(?:</tool_call>|$)", text, re.DOTALL)
+    if block is None:
+        return None
+    xml = re.search(r"<function=([\w.\-]+)>", block.group(1))
+    if xml:
+        return xml.group(1)
+    named = re.search(r'"name"\s*:\s*"([\w.\-]+)"', block.group(1))
+    return named.group(1) if named else None
+
+
+def assemble_summary(steps: dict[str, str], details: dict[str, Any]) -> dict[str, Any]:
+    failed = sorted(name for name, state in steps.items() if state != "ok")
+    return {"steps": steps, "failed_stages": failed, "overall": "ok" if not failed else "failed", **details}
+
+
+def dir_size_gb(path: Path) -> float:
+    return round(sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) / 1e9, 3)
+
+
+def jsonl(rows: list[dict[str, Any]]) -> str:
+    return "".join(json.dumps(row) + "\n" for row in rows)
+
+
+# ---- main process stages ----
+
+
+def package_versions() -> dict[str, str]:
+    code = (
+        "import json, sys, importlib.metadata as m\n"
+        f"out = {{'python': sys.version.split()[0]}}\n"
+        f"for name in {PACKAGES[1:]!r}:\n"
+        "    try:\n"
+        "        out[name] = m.version(name.replace('_', '-'))\n"
+        "    except m.PackageNotFoundError:\n"
+        "        out[name] = 'not installed'\n"
+        "print(json.dumps(out))\n"
+    )
+    return json.loads(run([sys.executable, "-c", code]).splitlines()[-1])
+
+
+def device_count(library: str) -> int | str:
+    snippets = {
+        "torch_xla": "import torch_xla.runtime as xr; print(xr.global_runtime_device_count())",
+        "jax": "import jax; print(jax.device_count())",
+    }
+    env = {**os.environ, "PJRT_DEVICE": "TPU"}
+    try:
+        return int(run([sys.executable, "-c", snippets[library]], env=env, timeout=300).splitlines()[-1])
+    except (StepError, ValueError) as error:
+        return f"unavailable: {tail(str(error))}"
+
+
+def env_report(details: dict[str, Any]) -> dict[str, Any]:
+    report: dict[str, Any] = {"versions": package_versions()}
+    report["tpu_devices"] = {library: device_count(library) for library in ("torch_xla", "jax")}
+    details["env"] = report
+    if not DRY_RUN and not any(isinstance(count, int) for count in report["tpu_devices"].values()):
+        raise StepError(f"no TPU device count from torch_xla or jax: {report['tpu_devices']}")
+    return report
+
+
+def config_check() -> str:
+    """Model type reported by the installed transformers for the target repo; raises when it is unknown."""
+    code = (
+        "from transformers import AutoConfig; import transformers\n"
+        f"c = AutoConfig.from_pretrained({HF_REPO!r})\n"
+        "print(transformers.__version__, c.model_type)\n"
+    )
+    return run([sys.executable, "-c", code], timeout=300).splitlines()[-1]
+
+
+def ensure_extras() -> str:
+    """The LoRA path needs peft and accelerate even when the preinstalled transformers works."""
+    missing = [name for name in ("peft", "accelerate") if importlib.util.find_spec(name) is None]
+    if missing:
+        run([sys.executable, "-m", "pip", "install", "-q", *missing], timeout=900)
+    if importlib.util.find_spec("torchao") is not None:  # peft refuses to load beside the image's old torchao
+        run([sys.executable, "-m", "pip", "uninstall", "-q", "-y", "torchao"], timeout=300)
+    return f"installed {missing}" if missing else "present"
+
+
+def install(details: dict[str, Any]) -> dict[str, Any]:
+    info: dict[str, Any] = {"attempts": [], "torch_before": package_versions()["torch"]}
+    details["install"] = info
+    for spec in (None, *TRANSFORMERS_SPECS):
+        label = spec or "preinstalled"
+        try:
+            if spec is not None:
+                run(
+                    [sys.executable, "-m", "pip", "install", "-q", "-U", spec, "peft", "accelerate"],
+                    timeout=900,
+                )
+            found = config_check()
+        except StepError as error:
+            info["attempts"].append({"spec": label, "result": f"failed: {tail(str(error))}"})
+            continue
+        info["attempts"].append({"spec": label, "result": found})
+        info["extras"] = ensure_extras()
+        info["transformers_used"] = found.split()[0]
+        info["torch_after"] = package_versions()["torch"]
+        return info
+    info["torch_after"] = package_versions()["torch"]
+    raise StepError(f"no transformers version loads {HF_REPO}: {info['attempts']}")
+
+
+def render_chat(
+    tokenizer: Any,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    generation: bool,
+    thinking: bool,
+) -> str:
+    return tokenizer.apply_chat_template(
+        messages,
+        tools=tools,
+        tokenize=False,
+        add_generation_prompt=generation,
+        enable_thinking=thinking,
+    )
+
+
+def encode_text(tokenizer: Any, text: str) -> list[int]:
+    return tokenizer(text, add_special_tokens=False)["input_ids"]
+
+
+def check_template_errors(counts: Counter[str]) -> None:
+    pairs = sum(counts[outcome] for outcome in PAIR_OUTCOMES)
+    errors = counts["template_error"]
+    if pairs == 0 or errors > TEMPLATE_ERROR_LIMIT * pairs:
+        raise StepError(f"chat template failed on {errors} of {pairs} turn pairs")
+
+
+def write_data(
+    train: list[dict[str, Any]], val: list[dict[str, Any]], pad_id: int, verify: list[dict[str, str]]
+) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    TRAIN_FILE.write_text(jsonl(train), encoding="utf-8")
+    VAL_FILE.write_text(jsonl(val), encoding="utf-8")
+    META_FILE.write_text(json.dumps({"pad_id": pad_id, "verify": verify}), encoding="utf-8")
+
+
+def crop_for_dry_run(examples: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last tokens of each example (the labelled ones), cycling through DRY_RUN_CROPS."""
+    sizes = (DRY_RUN_CROPS[index % len(DRY_RUN_CROPS)] for index in range(len(examples)))
+    return [
+        {key: values[-size:] for key, values in example.items()}
+        for example, size in zip(examples, sizes, strict=True)
+    ]
+
+
+def build_sft(details: dict[str, Any]) -> dict[str, Any]:
+    from transformers import AutoTokenizer  # imported after install so the new version is used
+
+    root = find_sft_root()
+    rows = load_rows(root / SOURCE_FILE)
+    if DRY_RUN:
+        rows = rows[:DRY_RUN_ROWS]
+    tokenizer = AutoTokenizer.from_pretrained(HF_REPO)
+    render_fn: RenderFn = partial(render_chat, tokenizer)
+    encode_fn: EncodeFn = partial(encode_text, tokenizer)
+    train_rows, val_rows = split_train_val(rows, VAL_FRACTION, SEED)
+    train_examples, train_counts = examples_from_rows(train_rows, render_fn, encode_fn)
+    val_examples, val_counts = examples_from_rows(val_rows, render_fn, encode_fn)
+    check_template_errors(train_counts + val_counts)
+    if DRY_RUN:
+        train_examples, val_examples = crop_for_dry_run(train_examples), crop_for_dry_run(val_examples)
+    if not train_examples:
+        raise StepError("no train example has assistant tokens inside the length limit")
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+    write_data(
+        train_examples, val_examples, pad_id, verify_prompts(train_rows if DRY_RUN else val_rows, render_fn)
+    )
+    histogram = Counter(bucket_for(len(example["input_ids"])) for example in train_examples)
+    details["sft"] = {
+        "rows": len(rows),
+        "train_rows": len(train_rows),
+        "val_rows": len(val_rows),
+        "train_counts": dict(train_counts),
+        "val_counts": dict(val_counts),
+        "train_examples": len(train_examples),
+        "val_examples": len(val_examples),
+        "bucket_histogram": dict(histogram),
+    }
+    return details["sft"]
+
+
+def script_path() -> Path:
+    candidate = Path(globals().get("__file__", ""))
+    if candidate.is_file():
+        return candidate
+    matches = sorted(SRC_ROOT.rglob("sft.py"))
+    if matches:
+        return matches[0]
+    raise StepError("cannot locate sft.py to start worker processes")
+
+
+def run_worker(path_name: str) -> dict[str, Any]:
+    """Runs one training path in a child process; returns what it recorded, even after a timeout."""
+    result_file = OUT / f"worker_{path_name}.json"
+    result_file.unlink(missing_ok=True)
+    log_file = OUT / f"worker_{path_name}.log"
+    env = {**os.environ, "PJRT_DEVICE": "CPU" if DRY_RUN else "TPU"}
+    problem = None
+    with log_file.open("w", encoding="utf-8") as handle:
+        try:
+            code = subprocess.run(
+                [sys.executable, str(script_path()), "--worker", path_name],
+                env=env,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                timeout=WORKER_TIMEOUT_S[path_name],
+                check=False,
+            )
+            if code.returncode != 0:
+                problem = f"worker exit {code.returncode}"
+        except subprocess.TimeoutExpired:
+            problem = f"worker timed out after {WORKER_TIMEOUT_S[path_name]}s"
+    log(tail(log_file.read_text(encoding="utf-8", errors="replace")))
+    result = json.loads(result_file.read_text(encoding="utf-8")) if result_file.is_file() else {"stages": {}}
+    if problem:
+        result["worker_problem"] = problem
+    return result
+
+
+def needs_fallback(result: dict[str, Any]) -> bool:
+    """Only a failed load_model or probe moves on to the next path."""
+    stages = result.get("stages", {})
+    return stages.get("load_model") != "ok" or stages.get("probe") != "ok"
+
+
+def run_paths(steps: dict[str, str], details: dict[str, Any]) -> str | None:
+    """Tries each path until one passes its probe. Copies that path's stage results into steps."""
+    last: dict[str, Any] = {}
+    for path_name in PATHS:
+        log(f"== path {path_name}")
+        last = run_worker(path_name)
+        details["attempts"][path_name] = {
+            "stages": last.get("stages", {}),
+            "metrics": last.get("metrics", {}),
+            "worker_problem": last.get("worker_problem"),
+        }
+        if not needs_fallback(last):
+            details["path_used"] = path_name
+            break
+    else:
+        details["path_used"] = None
+    for name in WORKER_STAGES:
+        steps[name] = last.get("stages", {}).get(name, "failed: not reached")
+    return details["path_used"]
+
+
+def verify_failed(result: dict[str, Any], dry_run: bool) -> bool:
+    """No prompt ran, or none gave a tool call. A dry run's random model only has to run."""
+    return result["total"] == 0 or (not dry_run and result["parsed"] == 0)
+
+
+def verify_stage(details: dict[str, Any]) -> dict[str, Any]:
+    env = {**os.environ, "PJRT_DEVICE": "CPU", "JAX_PLATFORMS": "cpu"}
+    VERIFY_FILE.unlink(missing_ok=True)
+    run([sys.executable, str(script_path()), "--verify"], env=env, timeout=VERIFY_TIMEOUT_S)
+    result = json.loads(VERIFY_FILE.read_text(encoding="utf-8"))
+    details["verify"] = result
+    if verify_failed(result, DRY_RUN):
+        raise StepError(f"no verify prompt produced a parsable tool call: {result}")
+    return result
+
+
+def clone_llama() -> bool:
+    run(["git", "clone", "--depth", "1", LLAMA_REPO, str(LLAMA)])
+    run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "-q",
+            "-r",
+            "requirements/requirements-convert_hf_to_gguf.txt",
+        ],
+        cwd=LLAMA,
+    )
+    return True
+
+
+def convert_gguf() -> bool:
+    run(
+        [
+            sys.executable,
+            str(LLAMA / "convert_hf_to_gguf.py"),
+            str(CKPT),
+            "--outtype",
+            "q8_0",
+            "--outfile",
+            str(GGUF),
+        ],
+    )
+    return True
+
+
+def gguf_stage(details: dict[str, Any]) -> float:
+    clone_llama()
+    convert_gguf()
+    details["gguf_gb"] = round(GGUF.stat().st_size / 1e9, 3)
+    return details["gguf_gb"]
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    steps: dict[str, str] = {}
+    details: dict[str, Any] = {"model": HF_REPO, "attempts": {}, "dry_run": DRY_RUN}
+    stage(steps, "env_report", lambda: env_report(details))
+    if stage(steps, "install", lambda: install(details)) is not None:
+        if stage(steps, "build_sft", lambda: build_sft(details)) is not None:
+            run_paths(steps, details)
+            if steps.get("save") == "ok":
+                stage(steps, "verify", lambda: verify_stage(details))
+                stage(steps, "gguf", lambda: gguf_stage(details))
+    summary = assemble_summary(steps, details)
+    (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    log(json.dumps(summary, indent=2))
+    return 0 if summary["overall"] == "ok" else 1
+
+
+# ---- worker process (needs torch and transformers; never imported by the tests) ----
+
+
+class CpuXla:
+    """Stands in for torch_xla.core.xla_model in the local dry run."""
+
+    @staticmethod
+    def mark_step() -> None:
+        return None
+
+    @staticmethod
+    def get_memory_info(device: Any) -> dict[str, int]:
+        return {"bytes_used": 0, "bytes_limit": 0, "peak_bytes_used": 0}
+
+
+def read_meta() -> dict[str, Any]:
+    return json.loads(META_FILE.read_text(encoding="utf-8"))
+
+
+def is_spmd(path_name: str) -> bool:
+    return path_name in SPMD_PATHS
+
+
+def is_dry(path_name: str) -> bool:
+    return path_name in DRY_RUN_MODES.values()
+
+
+def uses_lora(path_name: str) -> bool:
+    return path_name in LORA_PATHS
+
+
+def trainable_params(model: Any) -> list[Any]:
+    return [param for param in model.parameters() if param.requires_grad]
+
+
+def check_finite(value: float, where: str) -> None:
+    if not math.isfinite(value):
+        raise StepError(f"loss is not finite at {where}")
+
+
+def shard_tensor(tensor: Any, mesh: Any, shards: int, xs: Any) -> bool:
+    """FSDP-style: shard a 2D+ tensor along its first dimension divisible by the chip count."""
+    if tensor.ndim < 2:
+        return False
+    axis = next((index for index, size in enumerate(tensor.shape) if size % shards == 0), None)
+    if axis is None:
+        return False
+    xs.mark_sharding(tensor, mesh, tuple("fsdp" if index == axis else None for index in range(tensor.ndim)))
+    return True
+
+
+def shard_params(model: Any, mesh: Any, shards: int, xs: Any) -> int:
+    return sum(shard_tensor(param, mesh, shards, xs) for param in model.parameters())
+
+
+class MasterAdamW:
+    """AdamW on fp32 master copies of the trainable parameters.
+
+    bf16 keeps 8 significant bits, so a 1e-5 update to a 0.02 weight rounds away to nothing. The model stays
+    bf16 for forward and backward; updates accumulate in fp32 and the result is copied back after each step.
+    A parameter that is already fp32 (a LoRA adapter) is its own master and costs no extra memory.
+    """
+
+    def __init__(self, params: list[Any], lr: float, shard: Callable[[Any], Any] | None = None) -> None:
+        import torch
+
+        self.params, self.shard, self.started = params, shard, False
+        self.masters = [p if p.dtype == torch.float32 else p.detach().float() for p in params]
+        for param, master in zip(params, self.masters, strict=True):
+            if master is not param:
+                master.requires_grad_(True)
+                self._shard(master)
+        self.optimizer = torch.optim.AdamW(self.masters, lr=lr, weight_decay=0.0)
+
+    def _shard(self, tensor: Any) -> None:
+        if self.shard is not None:
+            self.shard(tensor)
+
+    def step(self, lr: float) -> None:
+        import torch
+
+        for param, master in zip(self.params, self.masters, strict=True):
+            if master is not param and param.grad is not None:
+                master.grad = param.grad.detach().float()
+        for group in self.optimizer.param_groups:
+            group["lr"] = lr
+        torch.nn.utils.clip_grad_norm_(self.masters, MAX_GRAD_NORM)
+        self.optimizer.step()
+        if not self.started:  # the first step creates the moments; unsharded they would fill every chip
+            for moments in self.optimizer.state.values():
+                for tensor in moments.values():
+                    self._shard(tensor)
+            self.started = True
+        with torch.no_grad():
+            for param, master in zip(self.params, self.masters, strict=True):
+                if master is not param:
+                    param.copy_(master)
+                    param.grad = None
+        self.optimizer.zero_grad(set_to_none=True)
+
+
+def make_optimizer(state: dict[str, Any], lr: float) -> MasterAdamW:
+    shard = None
+    if state["spmd"]:
+        shard = partial(shard_tensor, mesh=state["mesh"], shards=state["chips"], xs=state["xs"])
+    return MasterAdamW(trainable_params(state["model"]), lr, shard)
+
+
+def use_xla_checkpointing(model: Any, checkpoint_fn: Any) -> int:
+    """Point every checkpointed layer at torch_xla's checkpoint.
+
+    torch.utils.checkpoint looks up a `torch.xla` device module that torch_xla 2.8 does not register,
+    so the first backward pass fails with "module 'torch' has no attribute 'xla'".
+    """
+    count = 0
+    for module in model.modules():
+        if hasattr(module, "_gradient_checkpointing_func"):
+            module._gradient_checkpointing_func = checkpoint_fn
+            count += 1
+    if count == 0:
+        raise StepError("no gradient-checkpointed layers found; transformers changed how it checkpoints")
+    return count
+
+
+def load_causal_lm(source: Any) -> Any:
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    try:
+        return AutoModelForCausalLM.from_pretrained(source, dtype=torch.bfloat16)
+    except TypeError:  # older transformers name the argument torch_dtype
+        return AutoModelForCausalLM.from_pretrained(source, torch_dtype=torch.bfloat16)
+
+
+def tiny_model() -> Any:
+    """Dry run only: the target architecture, narrowed and shortened, random weights, bf16, on CPU.
+
+    Four layers keep one full-attention layer next to the linear-attention ones (full_attention_interval 4).
+    """
+    import torch
+    from transformers import AutoConfig, AutoModelForCausalLM
+
+    config = AutoConfig.from_pretrained(HF_REPO)
+    targets = [config] + [getattr(config, name) for name in ("text_config",) if hasattr(config, name)]
+    for target in targets:
+        if hasattr(target, "num_hidden_layers"):
+            target.num_hidden_layers = DRY_RUN_LAYERS
+        if isinstance(getattr(target, "layer_types", None), list):
+            target.layer_types = target.layer_types[:DRY_RUN_LAYERS]
+        for name, value in DRY_RUN_DIMS.items():
+            if hasattr(target, name):
+                setattr(target, name, value)
+    torch.manual_seed(SEED)
+    return AutoModelForCausalLM.from_config(config, dtype=torch.bfloat16)
+
+
+def setup_spmd(state: dict[str, Any]) -> None:
+    import numpy as np
+    import torch_xla.distributed.spmd as xs
+    import torch_xla.runtime as xr
+
+    xr.use_spmd()
+    chips = xr.global_runtime_device_count()
+    state.update(mesh=xs.Mesh(np.arange(chips), (chips,), ("fsdp",)), chips=chips, xs=xs, batch_size=chips)
+
+
+def enable_checkpointing(model: Any, path_name: str) -> int:
+    model.config.use_cache = False
+    # Recompute activations in backward: otherwise every layer keeps its attention scores and HBM runs out.
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
+    # Reentrant checkpointing only gives gradients if the layer inputs need them; LoRA freezes the embeddings.
+    model.enable_input_require_grads()
+    if is_dry(path_name):
+        return count_checkpointed_layers(model)
+    from torch_xla.utils.checkpoint import checkpoint as xla_checkpoint
+
+    return use_xla_checkpointing(model, partial(xla_checkpoint, use_reentrant=True))
+
+
+def count_checkpointed_layers(model: Any) -> int:
+    count = sum(1 for module in model.modules() if hasattr(module, "_gradient_checkpointing_func"))
+    if count == 0:
+        raise StepError("no gradient-checkpointed layers found; transformers changed how it checkpoints")
+    return count
+
+
+def apply_lora(model: Any) -> Any:
+    from peft import LoraConfig, get_peft_model
+
+    config = LoraConfig(
+        r=LORA_RANK, lora_alpha=LORA_ALPHA, target_modules="all-linear", task_type="CAUSAL_LM"
+    )
+    return get_peft_model(model, config)
+
+
+def load_model(path_name: str, state: dict[str, Any]) -> None:
+    state["spmd"] = is_spmd(path_name)
+    if is_dry(path_name):
+        import torch
+
+        state.update(chips=1, batch_size=DRY_RUN_BATCH, device=torch.device("cpu"), xm=CpuXla())
+        model = tiny_model()
+    else:
+        import torch_xla.core.xla_model as xm
+
+        if state["spmd"]:
+            setup_spmd(state)
+        else:
+            state.update(chips=1, batch_size=SINGLE_CHIP_BATCH)
+        model = load_causal_lm(HF_REPO)
+        state.update(device=xm.xla_device(), xm=xm)
+    state["checkpointed_layers"] = enable_checkpointing(model, path_name)
+    state["checkpoint_fn"] = loss_checkpoint_fn(path_name)
+    if uses_lora(path_name):
+        model = apply_lora(model)
+    model.to(state["device"])
+    if state["spmd"]:
+        state["sharded_params"] = shard_params(model, state["mesh"], state["chips"], state["xs"])
+    state["model"] = model
+
+
+def loss_checkpoint_fn(path_name: str) -> Any:
+    """Recompute function for the chunked loss: torch_xla's on TPU (see use_xla_checkpointing)."""
+    if is_dry(path_name):
+        from torch.utils.checkpoint import checkpoint
+
+        return partial(checkpoint, use_reentrant=False)
+    from torch_xla.utils.checkpoint import checkpoint as xla_checkpoint
+
+    return partial(xla_checkpoint, use_reentrant=True)
+
+
+def output_parts(model: Any) -> tuple[Any, Any]:
+    """(backbone, lm_head) of a causal LM, looking through a peft wrapper."""
+    inner = model.get_base_model() if hasattr(model, "get_base_model") else model
+    return inner.model, inner.get_output_embeddings()
+
+
+def causal_lm_loss(state: dict[str, Any], batch: dict[str, Any]) -> Any:
+    """Mean next-token loss over labelled tokens, with logits built LOSS_CHUNK positions at a time.
+
+    Full logits for 8192 tokens x a 248k vocabulary are about 16 GB in fp32 per two sequences, more than a
+    TPU v5e chip holds. Each chunk is recomputed in backward, so only one chunk of logits is alive at once.
+    """
+    import torch
+    import torch.nn.functional as functional
+
+    backbone, head = output_parts(state["model"])
+    hidden = backbone(input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]).last_hidden_state
+    hidden, labels = hidden[:, :-1], batch["labels"][:, 1:]
+
+    def chunk_loss(chunk_hidden: Any, chunk_labels: Any) -> Any:
+        logits = head(chunk_hidden).float()
+        return functional.cross_entropy(
+            logits.reshape(-1, logits.size(-1)),
+            chunk_labels.reshape(-1),
+            ignore_index=IGNORE_INDEX,
+            reduction="sum",
+        )
+
+    recompute = state["checkpoint_fn"] if torch.is_grad_enabled() else (lambda fn, *args: fn(*args))
+    total = hidden.new_zeros((), dtype=torch.float32)
+    for start in range(0, hidden.size(1), LOSS_CHUNK):
+        end = start + LOSS_CHUNK
+        total = total + recompute(chunk_loss, hidden[:, start:end], labels[:, start:end])
+    return total / (labels != IGNORE_INDEX).sum().clamp(min=1)
+
+
+def next_batch(
+    state: dict[str, Any], examples: list[dict[str, Any]], bucket: int, indices: list[int], pad_id: int
+) -> tuple[dict[str, Any], int]:
+    import torch
+
+    picked = [examples[index] for index in indices]
+    columns: dict[str, list[list[int]]] = {"input_ids": [], "labels": [], "attention_mask": []}
+    for example in picked:
+        gap = bucket - len(example["input_ids"])
+        columns["input_ids"].append(example["input_ids"] + [pad_id] * gap)
+        columns["labels"].append(example["labels"] + [IGNORE_INDEX] * gap)
+        columns["attention_mask"].append([1] * len(example["input_ids"]) + [0] * gap)
+    batch = {key: torch.tensor(value, dtype=torch.long).to(state["device"]) for key, value in columns.items()}
+    if state["spmd"]:
+        for tensor in batch.values():
+            state["xs"].mark_sharding(tensor, state["mesh"], ("fsdp", None))
+    return batch, sum(len(example["input_ids"]) for example in picked)
+
+
+def probe(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    """Compiles every bucket shape once with a zero-learning-rate optimizer, so OOM surfaces early."""
+    examples = load_rows(TRAIN_FILE)
+    lengths = [len(example["input_ids"]) for example in examples]
+    pad_id = read_meta()["pad_id"]
+    model, xm = state["model"], state["xm"]
+    throwaway = make_optimizer(state, 0.0)
+    model.train()
+    seconds: dict[str, float] = {}
+    for bucket, indices in probe_batches(lengths, state["batch_size"]):
+        begun = time.perf_counter()
+        batch, _ = next_batch(state, examples, bucket, indices, pad_id)
+        loss = causal_lm_loss(state, batch)
+        loss.backward()
+        throwaway.step(0.0)
+        xm.mark_step()
+        value = float(loss.item())
+        check_finite(value, f"probe bucket {bucket}")
+        seconds[str(bucket)] = round(time.perf_counter() - begun, 2)
+        log(f"probe bucket {bucket}: loss {value:.4f} {seconds[str(bucket)]:.2f}s")
+    metrics["probe_s"] = seconds
+    del throwaway
+    gc.collect()
+
+
+def mean_val_loss(state: dict[str, Any]) -> float:
+    import torch
+
+    examples = load_rows(VAL_FILE)
+    lengths = [len(example["input_ids"]) for example in examples]
+    pad_id = read_meta()["pad_id"]
+    model, xm = state["model"], state["xm"]
+    batches = build_batches(lengths, state["batch_size"], SEED, 0)
+    if not batches:
+        raise StepError("no validation batches")
+    losses: list[float] = []
+    model.eval()
+    try:
+        with torch.no_grad():
+            for bucket, indices in batches:
+                batch, _ = next_batch(state, examples, bucket, indices, pad_id)
+                value = float(causal_lm_loss(state, batch).item())
+                xm.mark_step()
+                check_finite(value, "validation")
+                losses.append(value)
+    finally:
+        model.train()
+    return sum(losses) / len(losses)
+
+
+def evaluate(state: dict[str, Any], metrics: dict[str, Any], key: str) -> None:
+    metrics[key] = round(mean_val_loss(state), 4)
+
+
+def epoch_batches(lengths: list[int], batch_size: int) -> Iterator[tuple[int, int, list[int]]]:
+    for epoch in range(EPOCHS):
+        for bucket, indices in build_batches(lengths, batch_size, SEED, epoch):
+            yield epoch, bucket, indices
+
+
+def run_training(path_name: str, state: dict[str, Any]) -> dict[str, Any]:
+    examples = load_rows(TRAIN_FILE)
+    lengths = [len(example["input_ids"]) for example in examples]
+    pad_id = read_meta()["pad_id"]
+    xm, batch_size = state["xm"], state["batch_size"]
+    peak = LEARNING_RATE[path_name]
+    optimizer = make_optimizer(state, peak)
+    micro_per_epoch = len(build_batches(lengths, batch_size, SEED, 0))
+    total = optimizer_steps(micro_per_epoch)
+    started = step_started = time.perf_counter()
+    opt_step, micro_done, step_tokens, stopped = 0, 0, 0, False
+    window: list[float] = []
+    times: list[float] = []
+    tokens: list[int] = []
+    curve: list[dict[str, float]] = []
+    for _epoch, bucket, indices in epoch_batches(lengths, batch_size):
+        batch, real = next_batch(state, examples, bucket, indices, pad_id)
+        loss = causal_lm_loss(state, batch) / GRAD_ACCUM
+        loss.backward()
+        xm.mark_step()
+        value = float(loss.item())
+        check_finite(value, f"micro step {micro_done + 1}")
+        micro_done += 1
+        window.append(value)
+        step_tokens += real
+        if micro_done % GRAD_ACCUM:
+            continue
+        optimizer.step(lr_at(opt_step, total, peak))
+        xm.mark_step()
+        opt_step += 1
+        now = time.perf_counter()
+        times.append(now - step_started)
+        tokens.append(step_tokens)
+        step_started, step_tokens = now, 0
+        if opt_step % LOSS_LOG_EVERY == 0:
+            mean_loss = sum(window) / len(window) * GRAD_ACCUM
+            curve.append({"step": opt_step, "loss": round(mean_loss, 4), "lr": lr_at(opt_step, total, peak)})
+            log(f"step {opt_step}/{total} loss {mean_loss:.4f}")
+            window = []
+        if now - started > TRAIN_BUDGET_S[path_name]:
+            stopped = True
+            log("train budget reached; stopping early")
+            break
+    if micro_done % GRAD_ACCUM and not stopped:  # apply the gradients of a trailing odd micro batch
+        optimizer.step(lr_at(opt_step, total, peak))
+        xm.mark_step()
+        opt_step += 1
+    return {
+        "opt_step": opt_step,
+        "total": total,
+        "micro_done": micro_done,
+        "micro_per_epoch": micro_per_epoch,
+        "stopped": stopped,
+        "curve": curve,
+        "times": times,
+        "tokens": tokens,
+    }
+
+
+def train(path_name: str, state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    run = run_training(path_name, state)
+    median, tokens_per_s = throughput(run["times"], run["tokens"])
+    metrics.update(
+        {
+            "optimizer_steps_done": run["opt_step"],
+            "total_optimizer_steps": run["total"],
+            "epochs_completed": round(run["micro_done"] / run["micro_per_epoch"], 3),
+            "stopped_by_budget": run["stopped"],
+            "loss_curve": run["curve"],
+            "median_step_s": median,
+            "tokens_per_s": tokens_per_s,
+            "batch_size": state["batch_size"],
+            "grad_accum": GRAD_ACCUM,
+            "learning_rate": LEARNING_RATE[path_name],
+            "chips": state["chips"],
+            "checkpointed_layers": state["checkpointed_layers"],
+            "sharded_params": state.get("sharded_params"),
+        }
+    )
+
+
+def peak_hbm(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    info = state["xm"].get_memory_info(state["device"])
+    metrics["hbm_device0"] = {
+        key: info[key] for key in ("bytes_used", "bytes_limit", "peak_bytes_used") if key in info
+    }
+    if not metrics["hbm_device0"]:
+        raise StepError(f"memory info had no usable keys: {sorted(info)}")
+
+
+def save(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    from huggingface_hub import snapshot_download
+
+    model = state["model"]
+    if hasattr(model, "merge_and_unload"):
+        model = model.merge_and_unload()
+    model = model.to("cpu")
+    CKPT.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(CKPT, safe_serialization=True)
+    # The original files: re-saving renames the tokenizer class to one llama.cpp's transformers cannot load.
+    snapshot_download(HF_REPO, allow_patterns=list(TOKENIZER_FILES), local_dir=CKPT)
+    metrics["ckpt_gb"] = dir_size_gb(CKPT)
+    metrics["ckpt_kind"] = "merged_full_weights"
+    if metrics["ckpt_gb"] > MAX_CKPT_GB:
+        raise StepError(f"checkpoint is {metrics['ckpt_gb']} GB, over the {MAX_CKPT_GB} GB limit")
+
+
+def worker_main(path_name: str) -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    result: dict[str, Any] = {"path": path_name, "stages": {}, "metrics": {}}
+    result_file = OUT / f"worker_{path_name}.json"
+    state: dict[str, Any] = {}
+
+    def step(name: str, action: Callable[[], Any]) -> Any:
+        value = stage(result["stages"], name, action)
+        result_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return value
+
+    step("load_model", lambda: load_model(path_name, state))
+    if result["stages"]["load_model"] != "ok":
+        return 1
+    step("probe", lambda: probe(state, result["metrics"]))
+    if result["stages"]["probe"] != "ok":
+        return 1
+    step("eval_before", lambda: evaluate(state, result["metrics"], "val_loss_before"))
+    step("train", lambda: train(path_name, state, result["metrics"]))
+    if result["stages"]["train"] != "ok":
+        return 1
+    step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
+    step("report", lambda: peak_hbm(state, result["metrics"]))
+    step("save", lambda: save(state, result["metrics"]))
+    return 0
+
+
+def verify_main() -> int:
+    """Reload the saved checkpoint on CPU and generate for each verify prompt. Writes OUT/verify.json."""
+    import torch
+    from transformers import AutoTokenizer
+
+    prompts = read_meta()["verify"]
+    tokenizer = AutoTokenizer.from_pretrained(CKPT)
+    model = load_causal_lm(str(CKPT))
+    model.eval()
+    results = []
+    for item in prompts:
+        inputs = tokenizer(item["prompt"], return_tensors="pt", add_special_tokens=False)
+        with torch.no_grad():
+            output = model.generate(**inputs, max_new_tokens=GENERATE_TOKENS, do_sample=False)
+        text = tokenizer.decode(output[0][inputs["input_ids"].shape[1] :], skip_special_tokens=False)
+        results.append({"expected_tool": item["expected_tool"], "tool_name": parse_tool_name(text)})
+    verdict = {
+        "results": results,
+        "parsed": sum(result["tool_name"] is not None for result in results),
+        "matched": sum(result["tool_name"] == result["expected_tool"] for result in results),
+        "total": len(results),
+    }
+    OUT.mkdir(parents=True, exist_ok=True)
+    VERIFY_FILE.write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    log(json.dumps(verdict))
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--worker" and sys.argv[2] in PATHS:
+        raise SystemExit(worker_main(sys.argv[2]))
+    if sys.argv[1:] == ["--verify"]:
+        raise SystemExit(verify_main())
+    raise SystemExit(main())
