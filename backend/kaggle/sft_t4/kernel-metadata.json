@@ -1,0 +1,14 @@
+{
+  "id": "pavanmasani/finsight-sft-t4",
+  "title": "finsight-sft-t4",
+  "code_file": "sft.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": ["pavanmasani/finsight-sft-v1"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

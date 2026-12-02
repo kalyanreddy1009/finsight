@@ -808,3 +808,438 @@ def test_rows_with_the_same_question_but_other_data_stay_on_one_side() -> None:
     assert not questions(train) & questions(val)
     assert len(val) == 9
     assert sft.group_key(row("  How  MUCH?", "a")) == sft.group_key(row("how much?", "b"))
+
+
+def load_with_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Any:
+    monkeypatch.delenv("SFT_DRY_RUN", raising=False)
+    monkeypatch.delenv("SFT_ACCEL", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    return load_kernel("sft_kernel_accel")
+
+
+def test_detect_accel_reads_the_env_and_rejects_other_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SFT_ACCEL", "gpu")
+    assert sft.detect_accel() == "gpu"
+    monkeypatch.setenv("SFT_ACCEL", "tpu")
+    assert sft.detect_accel() == "tpu"
+    monkeypatch.setenv("SFT_ACCEL", "cuda")
+    with pytest.raises(ValueError, match="cuda"):
+        sft.detect_accel()
+
+
+def test_detect_accel_without_env_looks_for_the_gpu_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SFT_ACCEL", raising=False)
+    monkeypatch.setattr(sft.Path, "exists", lambda self: self.as_posix() == "/dev/nvidia0")
+    assert sft.detect_accel() == "gpu"
+    monkeypatch.setattr(sft.Path, "exists", lambda self: False)
+    assert sft.detect_accel() == "tpu"
+
+
+def test_paths_follow_the_accelerator(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SFT_DRY_RUN", raising=False)
+    gpu = load_with_env(monkeypatch, SFT_ACCEL="gpu")
+    tpu = load_with_env(monkeypatch, SFT_ACCEL="tpu")
+
+    assert gpu.PATHS == ("lora_cuda",)
+    assert tpu.PATHS == ("full_fsdp", "lora_fsdp", "lora_single_chip")
+
+
+def test_every_per_path_table_knows_the_cuda_path() -> None:
+    assert sft.LEARNING_RATE["lora_cuda"] == sft.LEARNING_RATE["lora_single_chip"]
+    assert sft.uses_lora("lora_cuda")
+    assert sft.is_cuda("lora_cuda") and not sft.is_cuda("lora_single_chip")
+
+
+def test_worker_env_drops_pjrt_and_pins_one_gpu_only_on_the_cuda_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PJRT_DEVICE", "TPU")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+
+    cuda_env = sft.worker_env(123.0, "lora_cuda")
+    tpu_env = sft.worker_env(123.0, "full_fsdp")
+
+    assert "PJRT_DEVICE" not in cuda_env and cuda_env["CUDA_VISIBLE_DEVICES"] == "0"
+    assert tpu_env["PJRT_DEVICE"] == "TPU" and "CUDA_VISIBLE_DEVICES" not in tpu_env
+    assert cuda_env["SFT_DEADLINE"] == tpu_env["SFT_DEADLINE"] == "123.0"
+
+
+class FakeScaler:
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+        self.updates: list[Any] = []
+
+    def get_scale(self) -> float:
+        return 4096.0
+
+    def scale(self, loss: Any) -> Any:
+        self.calls.append("scale")
+        return loss
+
+    def unscale_(self, optimizer: Any) -> None:
+        self.calls.append("unscale_")
+
+    def update(self, new_scale: Any = None) -> None:
+        self.calls.append("update")
+        self.updates.append(new_scale)
+
+    def step(self, optimizer: Any) -> None:
+        raise AssertionError("scaler.step must never be called")
+
+
+class FakeLoss:
+    def __init__(self, value: float, calls: list[str]) -> None:
+        self.value, self.calls = value, calls
+
+    def backward(self) -> None:
+        self.calls.append("backward")
+
+    def item(self) -> float:
+        return self.value
+
+
+class FakeNorm:
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def item(self) -> float:
+        return self.value
+
+
+class FakeOptimizer:
+    def __init__(self, calls: list[str], norm: float) -> None:
+        self.calls, self.norm = calls, norm
+        self.optimizer = object()
+        self.params: list[Any] = []
+        self.masters: list[Any] = []
+
+    def grad_norm(self) -> FakeNorm:
+        self.calls.append("grad_norm")
+        return FakeNorm(self.norm)
+
+    def step(self, lr: float) -> None:
+        self.calls.append("step")
+
+    def drop_grads(self) -> None:
+        self.calls.append("drop_grads")
+
+
+class FakeXm:
+    @staticmethod
+    def mark_step() -> None:
+        return None
+
+
+def run_scaled_step(monkeypatch: pytest.MonkeyPatch, loss: float, norm: float) -> tuple[float, list[str]]:
+    calls: list[str] = []
+    monkeypatch.setattr(sft, "forward_loss", lambda state, batch: FakeLoss(loss, calls))
+    state = {"xm": FakeXm(), "scaler": FakeScaler(calls)}
+    value = sft.train_step(state, FakeOptimizer(calls, norm), {}, 0.1, "step 1")
+    return value, calls
+
+
+def test_scaler_path_unscales_before_the_norm_and_never_calls_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    value, calls = run_scaled_step(monkeypatch, loss=2.0, norm=0.5)
+
+    assert value == 2.0
+    assert calls == ["scale", "backward", "unscale_", "grad_norm", "step", "update"]
+
+
+def test_scaler_path_skips_a_non_finite_gradient_and_shrinks_the_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    value, calls = run_scaled_step(monkeypatch, loss=2.0, norm=math.inf)
+
+    assert math.isnan(value)
+    assert calls[-3:] == ["grad_norm", "drop_grads", "update"]
+    assert "step" not in calls
+
+
+def test_probe_round_retries_a_skipped_fp16_step_only_on_the_cuda_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcomes = iter([math.nan, math.nan, 2.0])
+    monkeypatch.setattr(sft, "train_step", lambda *args: next(outcomes))
+
+    value, seconds, skipped = sft.probe_round({"path": "lora_cuda"}, None, {}, "probe")
+
+    assert value == 2.0 and skipped == 2 and seconds >= 0.0
+
+
+def test_probe_round_fails_at_once_on_the_tpu_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[float] = []
+
+    def skipped(*args: Any) -> float:
+        calls.append(math.nan)
+        return math.nan
+
+    monkeypatch.setattr(sft, "train_step", skipped)
+
+    with pytest.raises(sft.StepError, match="not finite"):
+        sft.probe_round({"path": "full_fsdp"}, None, {}, "probe")
+    assert len(calls) == 1
+
+
+def test_tpu_train_step_is_unchanged_without_a_scaler(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(sft, "forward_loss", lambda state, batch: FakeLoss(2.0, calls))
+
+    value = sft.train_step({"xm": FakeXm()}, FakeOptimizer(calls, 0.5), {}, 0.1, "step 1")
+
+    assert value == 2.0
+    assert calls == ["backward", "grad_norm", "step"]
+
+
+def test_projected_epoch_hours_sums_steady_bucket_seconds() -> None:
+    histogram = {1024: 100, 2048: 50, None: 7}
+    steady = {1024: 2.0, 2048: 4.0}
+
+    assert sft.projected_epoch_hours(histogram, steady, batch_size=2) == pytest.approx(
+        (100 * 2.0 + 50 * 4.0) / 2 / 3600
+    )
+
+
+def test_cuda_kernel_metadata_matches_the_sft_kernel_but_targets_gpu() -> None:
+    base = json.loads((KERNEL_DIR / "kernel-metadata.json").read_text(encoding="utf-8"))
+    t4 = json.loads((KERNEL_DIR.parent / "sft_t4" / "kernel-metadata.json").read_text(encoding="utf-8"))
+
+    assert t4["id"] == "pavanmasani/finsight-sft-t4" and t4["title"] == "finsight-sft-t4"
+    assert t4["enable_gpu"] is True and t4["enable_tpu"] is False
+    assert t4["code_file"] == "sft.py"
+    assert t4["dataset_sources"] == base["dataset_sources"]
+    assert t4["is_private"] is True and "sealed" not in json.dumps(t4).lower()
+
+
+def test_cuda_worker_env_sets_expandable_segments_only_on_the_cuda_path() -> None:
+    assert sft.worker_env(1.0, "lora_cuda")["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:True"
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in sft.worker_env(1.0, "full_fsdp")
+
+
+def test_non_finite_loss_keeps_the_loss_scale(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    scaler = FakeScaler(calls)
+    monkeypatch.setattr(sft, "forward_loss", lambda state, batch: FakeLoss(math.nan, calls))
+    state = {"xm": FakeXm(), "scaler": scaler}
+
+    sft.train_step(state, FakeOptimizer(calls, 0.5), {}, 0.1, "step 1")
+
+    assert calls == ["scale", "backward", "unscale_", "grad_norm", "drop_grads", "update"]
+    assert scaler.updates == [4096.0]
+    assert state["scaler_scale"] == 4096.0
+
+
+def test_finite_loss_with_bad_gradient_shrinks_the_scale_through_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    scaler = FakeScaler(calls)
+    monkeypatch.setattr(sft, "forward_loss", lambda state, batch: FakeLoss(2.0, calls))
+
+    sft.train_step({"xm": FakeXm(), "scaler": scaler}, FakeOptimizer(calls, math.inf), {}, 0.1, "step 1")
+
+    assert scaler.updates == [None]
+
+
+def test_training_metrics_report_the_loss_scale_on_the_cuda_path_only() -> None:
+    record = {"curve": [], "times": [1.0, 1.0, 1.0], "tokens": [10, 10, 10], "stopped": False}
+    base = {"progress": {"opt_step": 3}, "batch_size": 1, "path": "lora_cuda", "chips": 1}
+    base["checkpointed_layers"] = 2
+
+    cuda = sft.training_metrics({**base, "scaler": object(), "scaler_scale": 512.0}, record, 3, 3)
+    tpu = sft.training_metrics({**base, "path": "full_fsdp"}, record, 3, 3)
+
+    assert cuda["loss_scale"] == 512.0
+    assert "loss_scale" not in tpu
+
+
+class FakeProbeOptimizer:
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    def drop_grads(self) -> None:
+        self.calls.append("drop_grads")
+
+
+def probe_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, calls: list[str]
+) -> dict[str, Any]:
+    rows = tmp_path / "train.jsonl"
+    rows.write_text(json.dumps({"input_ids": [1] * 100, "labels": [1] * 100}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(sft, "TRAIN_FILE", rows)
+    monkeypatch.setattr(sft, "make_optimizer", lambda state, lr: FakeProbeOptimizer(calls))
+
+    class Model:
+        def train(self) -> None:
+            return None
+
+    return {"path": path, "deadline": time.time() + 20000, "batch_size": 1, "model": Model()}
+
+
+def test_probe_error_drops_grads_and_fails_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    metrics: dict[str, Any] = {}
+
+    def failing(*args: Any) -> None:
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(sft, "probe_bucket", failing)
+
+    with pytest.raises(sft.StepError, match="keep"):
+        sft.probe(probe_state(tmp_path, monkeypatch, "full_fsdp", calls), metrics, lambda: None)
+
+    assert calls == ["drop_grads"]
+    assert metrics["probe_error"]["bucket"] == 1024
+
+
+def test_probe_error_on_the_cuda_path_also_empties_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    calls: list[str] = []
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append("empty_cache"))
+
+    def failing(*args: Any) -> None:
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(sft, "probe_bucket", failing)
+
+    with pytest.raises(sft.StepError):
+        sft.probe(probe_state(tmp_path, monkeypatch, "lora_cuda", calls), {}, lambda: None)
+
+    assert calls == ["drop_grads", "empty_cache"]
+
+
+def test_probe_records_skipped_attempts_on_the_cuda_path_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(sft, "probe_bucket", lambda *args: ([1.0, 0.5, 0.5], 3))
+
+    cuda_metrics: dict[str, Any] = {}
+    sft.probe(probe_state(tmp_path, monkeypatch, "lora_cuda", []), cuda_metrics, lambda: None)
+    tpu_metrics: dict[str, Any] = {}
+    sft.probe(probe_state(tmp_path, monkeypatch, "full_fsdp", []), tpu_metrics, lambda: None)
+
+    assert cuda_metrics["probe"]["1024"]["skipped_attempts"] == 3
+    assert "skipped_attempts" not in tpu_metrics["probe"]["1024"]
+
+
+def pipeline_details_run(
+    monkeypatch: pytest.MonkeyPatch,
+    worker_stages: dict[str, str],
+    worker_metrics: dict[str, Any],
+    histogram: dict[Any, int],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    monkeypatch.setattr(sft, "PROBE_ONLY", True)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft, "env_report", lambda details: {})
+    monkeypatch.setattr(sft, "install", lambda details: {})
+
+    def build(details: dict[str, Any]) -> dict[str, Any]:
+        details["sft"] = {"bucket_histogram": histogram}
+        return details["sft"]
+
+    monkeypatch.setattr(sft, "build_sft", build)
+    monkeypatch.setattr(
+        sft,
+        "run_worker",
+        lambda path_name, deadline: {"stages": dict(worker_stages), "metrics": copy.deepcopy(worker_metrics)},
+    )
+    steps: dict[str, str] = {}
+    details: dict[str, Any] = {"attempts": {}, "dry_run": False}
+    sft.run_pipeline(steps, details, time.time() + 10 * 3600)
+    return steps, details
+
+
+def probe_timings(steady: dict[str, float]) -> dict[str, Any]:
+    return {
+        "batch_size": 2,
+        "probe": {
+            str(bucket): {"rounds_s": [2.0, s, s], "compile_s": 1.0, "steady_s": s}
+            for bucket, s in steady.items()
+        },
+        "hbm_device0": {"peak_bytes_used": 5},
+        "kept_share": 1.0,
+    }
+
+
+def test_probe_only_success_reports_the_projection_and_keeps_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps, details = pipeline_details_run(
+        monkeypatch,
+        {"load_model": "ok", "probe": "ok", "report": "ok"},
+        probe_timings({1024: 1.0, 2048: 2.0}),
+        {1024: 100, 2048: 50},
+    )
+
+    summary = sft.assemble_summary(steps, details)
+
+    assert summary["overall"] == "ok" and summary["failed_stages"] == []
+    assert steps["report"] == "ok" and steps["probe_summary"] == "ok"
+    assert not {"eval_before", "train", "eval_after", "save"} & set(steps)
+    assert details["probe_only"] is True
+    assert details["projected_epoch_h"] == pytest.approx(0.028)
+    assert "projected_epoch_h_covered_only" not in details
+    assert details["covered_buckets"] == [1024, 2048]
+    assert details["uncovered_buckets"] == [] and details["uncovered_examples"] == 0
+    assert details["peak_gpu_memory"] == {"peak_bytes_used": 5}
+
+
+def test_probe_only_gate_failure_keeps_the_timings_and_nulls_the_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timings = probe_timings({1024: 1.0})
+    timings["kept_share"] = 0.25
+    steps, details = pipeline_details_run(
+        monkeypatch,
+        {"load_model": "ok", "probe": "failed: probe gate", "report": "ok"},
+        timings,
+        {1024: 100, 2048: 300},
+    )
+
+    summary = sft.assemble_summary(steps, details)
+
+    assert summary["overall"] == "failed" and summary["failed_stages"] == ["probe"]
+    assert steps["probe_summary"] == "ok" and steps["report"] == "ok"
+    assert details["path_used"] is None
+    assert details["covered_buckets"] == [1024]
+    assert details["uncovered_buckets"] == [2048] and details["uncovered_examples"] == 300
+    assert details["kept_share"] == 0.25
+    assert details["projected_epoch_h"] is None
+    assert details["projected_epoch_h_covered_only"] == pytest.approx(0.014)
+
+
+def test_probe_summary_refuses_when_there_is_no_timing() -> None:
+    details: dict[str, Any] = {"attempts": {}, "path_used": None, "sft": {"bucket_histogram": {}}}
+    with pytest.raises(sft.StepError):
+        sft.probe_summary(details)
+
+    details["attempts"] = {"full_fsdp": {"metrics": {"batch_size": 2}}}
+    with pytest.raises(sft.StepError):
+        sft.probe_summary(details)
+
+
+def test_worker_records_the_batch_size_and_memory_when_the_probe_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "PROBE_ONLY", True)
+
+    def load(path_name: str, state: dict[str, Any]) -> None:
+        state["batch_size"] = 2
+
+    def failing_probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint: Any) -> None:
+        raise sft.StepError("probe gate")
+
+    monkeypatch.setattr(sft, "load_model", load)
+    monkeypatch.setattr(sft, "probe", failing_probe)
+    monkeypatch.setattr(sft, "peak_hbm", lambda state, metrics: metrics.update(hbm_device0={"peak": 1}))
+
+    code = sft.worker_main("lora_cuda")
+
+    result = json.loads((tmp_path / "worker_lora_cuda.json").read_text(encoding="utf-8"))
+    assert code == 1
+    assert result["metrics"]["batch_size"] == 2
+    assert result["metrics"]["hbm_device0"] == {"peak": 1}
+    assert result["stages"]["report"] == "ok" and "eval_before" not in result["stages"]

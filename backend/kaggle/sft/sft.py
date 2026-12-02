@@ -57,6 +57,19 @@ HF_REPO = "Qwen/Qwen3.5-2B"
 DRY_RUN_MODES = {"1": "cpu_tiny", "full": "cpu_tiny_full"}
 DRY_RUN_PATH = DRY_RUN_MODES.get(os.environ.get("SFT_DRY_RUN", ""))
 DRY_RUN = DRY_RUN_PATH is not None
+
+
+def detect_accel() -> str:
+    """'gpu' or 'tpu': SFT_ACCEL when set, else a GPU device node means a Kaggle T4 kernel."""
+    value = os.environ.get("SFT_ACCEL", "")
+    if value in ("tpu", "gpu"):
+        return value
+    if value:
+        raise ValueError(f"SFT_ACCEL must be 'tpu' or 'gpu', not {value!r}")
+    return "gpu" if Path("/dev/nvidia0").exists() else "tpu"
+
+
+ACCEL = detect_accel()
 DRY_RUN_ROWS = 6
 DRY_RUN_CROPS = (1000, 1500)  # tokens kept per example: two buckets, short enough for bf16 on a CPU
 SOURCE_FILE = "train_sft.jsonl"
@@ -71,16 +84,20 @@ EPOCHS = 2
 GRAD_ACCUM = 1  # one compiled backward variant per bucket; accumulation would double the graph count
 SINGLE_CHIP_BATCH = 2
 DRY_RUN_BATCH = 2
-PATHS = ("full_fsdp", "lora_fsdp", "lora_single_chip")
+CUDA_PATH = "lora_cuda"
+CUDA_BATCH = 1
+CUDA_MAX_BAD_STEPS = 20  # fp16 scale search: consecutive skipped steps before a run is abandoned
 SPMD_PATHS = ("full_fsdp", "lora_fsdp")
-LORA_PATHS = ("lora_fsdp", "lora_single_chip", "cpu_tiny")
+LORA_PATHS = ("lora_fsdp", "lora_single_chip", "cpu_tiny", CUDA_PATH)
 LEARNING_RATE = {
     "full_fsdp": 1e-5,
     "lora_fsdp": 2e-4,
     "lora_single_chip": 2e-4,
+    CUDA_PATH: 2e-4,
     "cpu_tiny": 1e-4,
     "cpu_tiny_full": 1e-5,
 }
+PROBE_ONLY = os.environ.get("SFT_PROBE_ONLY") == "1"
 MIN_LR_RATIO = 0.1
 WARMUP_FRACTION = 0.03
 MAX_GRAD_NORM = 1.0
@@ -148,6 +165,10 @@ WORKER_STAGES = ("load_model", "probe", "eval_before", "train", "eval_after", "r
 
 if DRY_RUN_PATH is not None:
     PATHS = (DRY_RUN_PATH,)
+elif ACCEL == "gpu":
+    PATHS = (CUDA_PATH,)
+else:
+    PATHS = ("full_fsdp", "lora_fsdp", "lora_single_chip")
 
 RenderFn = Callable[[list[dict[str, Any]], list[dict[str, Any]], bool, bool], str]
 EncodeFn = Callable[[str], list[int]]
@@ -558,13 +579,37 @@ def device_count(library: str) -> int | str:
         return f"unavailable: {tail(str(error))}"
 
 
+def cuda_device() -> dict[str, Any]:
+    """CUDA availability and device name, read in a child process; raises when no GPU is usable."""
+    code = (
+        "import json, torch\n"
+        "ok = torch.cuda.is_available()\n"
+        "print(json.dumps({'available': ok, 'name': torch.cuda.get_device_name(0) if ok else None}))\n"
+    )
+    device = json.loads(run([sys.executable, "-c", code], timeout=300).splitlines()[-1])
+    if not device["available"]:
+        raise StepError("torch.cuda.is_available() is False; the GPU accelerator has no usable device")
+    return device
+
+
 def env_report(details: dict[str, Any]) -> dict[str, Any]:
     report: dict[str, Any] = {"versions": package_versions()}
+    if ACCEL == "gpu" and not DRY_RUN:
+        report["cuda"] = cuda_device()
+        details["env"] = report
+        return report
     report["tpu_devices"] = {library: device_count(library) for library in ("torch_xla", "jax")}
     details["env"] = report
     if not DRY_RUN and not any(isinstance(count, int) for count in report["tpu_devices"].values()):
         raise StepError(f"no TPU device count from torch_xla or jax: {report['tpu_devices']}")
     return report
+
+
+def projected_epoch_hours(histogram: dict[Any, int], steady: dict[int, float], batch_size: int) -> float:
+    """Hours for one epoch over the kept examples, from each bucket's steady step seconds."""
+    kept = [(int(bucket), count) for bucket, count in histogram.items() if bucket is not None]
+    seconds = sum(count * steady[bucket] for bucket, count in kept if bucket in steady)
+    return seconds / batch_size / 3600
 
 
 def config_check() -> str:
@@ -707,13 +752,16 @@ def script_path() -> Path:
     raise StepError("cannot locate sft.py to start worker processes")
 
 
-def worker_env(deadline: float) -> dict[str, str]:
-    """Environment for a worker: the device and the session deadline it must stop training by."""
-    return {
-        **os.environ,
-        "PJRT_DEVICE": "CPU" if DRY_RUN else "TPU",
-        DEADLINE_ENV: str(deadline),
-    }
+def worker_env(deadline: float, path_name: str = "") -> dict[str, str]:
+    """Environment for a worker: its device and the session deadline it must stop training by."""
+    env = {**os.environ, DEADLINE_ENV: str(deadline)}
+    if is_cuda(path_name):
+        env.pop("PJRT_DEVICE", None)
+        env["CUDA_VISIBLE_DEVICES"] = "0"
+        env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"  # less fragmentation on a 16 GB T4
+    else:
+        env["PJRT_DEVICE"] = "CPU" if DRY_RUN else "TPU"
+    return env
 
 
 def read_worker_result(result_file: Path) -> dict[str, Any]:
@@ -737,7 +785,7 @@ def run_worker(path_name: str, deadline: float) -> dict[str, Any]:
         try:
             code = subprocess.run(
                 [sys.executable, str(script_path()), "--worker", path_name],
-                env=worker_env(deadline),
+                env=worker_env(deadline, path_name),
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 timeout=timeout,
@@ -852,6 +900,42 @@ def quality_stage(details: dict[str, Any]) -> dict[str, Any]:
     return details["quality"]
 
 
+def probe_attempt_metrics(details: dict[str, Any]) -> dict[str, Any]:
+    """Metrics of the path used, or of the last path attempted when none passed its probe."""
+    attempted = list(details["attempts"])
+    path = details.get("path_used") or (attempted[-1] if attempted else None)
+    if path is None:
+        raise StepError("no worker attempt to summarize")
+    metrics = details["attempts"][path]["metrics"]
+    if not metrics.get("probe") or "batch_size" not in metrics:
+        raise StepError(f"{path} recorded no probe timings")
+    return metrics
+
+
+def probe_summary(details: dict[str, Any]) -> dict[str, Any]:
+    """Timing result of a probe-only run: bucket seconds, coverage, peak memory, projected epoch hours."""
+    metrics = probe_attempt_metrics(details)
+    steady = {int(bucket): entry["steady_s"] for bucket, entry in metrics["probe"].items()}
+    counts = details["sft"]["bucket_histogram"].items()
+    histogram = {bucket: count for bucket, count in counts if bucket is not None and count > 0}
+    uncovered = sorted(bucket for bucket in histogram if bucket not in steady)
+    hours = projected_epoch_hours(histogram, steady, metrics["batch_size"])
+    details.update(
+        probe_only=True,
+        probe_s=metrics["probe"],
+        peak_gpu_memory=metrics.get("hbm_device0"),
+        covered_buckets=sorted(steady),
+        uncovered_buckets=uncovered,
+        uncovered_examples=sum(histogram[bucket] for bucket in uncovered),
+        kept_share=metrics.get("kept_share"),
+    )
+    if uncovered:
+        details.update(projected_epoch_h=None, projected_epoch_h_covered_only=round(hours, 3))
+    else:
+        details["projected_epoch_h"] = round(hours, 3)
+    return {"projected_epoch_h": details["projected_epoch_h"]}
+
+
 def run_pipeline(steps: dict[str, str], details: dict[str, Any], deadline: float) -> None:
     stage(steps, "env_report", lambda: env_report(details))
     if stage(steps, "install", lambda: install(details)) is None:
@@ -859,6 +943,11 @@ def run_pipeline(steps: dict[str, str], details: dict[str, Any], deadline: float
     if stage(steps, "build_sft", lambda: build_sft(details)) is None:
         return
     stage(steps, "run_paths", lambda: run_paths(steps, details, deadline))
+    if PROBE_ONLY:
+        for name in ("eval_before", "train", "eval_after", "save"):  # a timing run never reaches these
+            steps.pop(name, None)
+        stage(steps, "probe_summary", lambda: probe_summary(details))
+        return
     if steps.get("save") == "ok":
         stage(steps, "quality", lambda: quality_stage(details))
         stage(steps, "verify", lambda: verify_stage(details))
@@ -870,7 +959,7 @@ def run_pipeline(steps: dict[str, str], details: dict[str, Any], deadline: float
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     steps: dict[str, str] = {}
-    details: dict[str, Any] = {"model": HF_REPO, "attempts": {}, "dry_run": DRY_RUN}
+    details: dict[str, Any] = {"model": HF_REPO, "attempts": {}, "dry_run": DRY_RUN, "accel": ACCEL}
     deadline = time.time() + SESSION_BUDGET_S
     try:
         run_pipeline(steps, details, deadline)
@@ -896,6 +985,21 @@ class CpuXla:
         return {"bytes_used": 0, "bytes_limit": 0, "peak_bytes_used": 0}
 
 
+class CudaXla(CpuXla):
+    """Stands in for torch_xla.core.xla_model on the CUDA path: no lazy graph, memory from torch.cuda."""
+
+    @staticmethod
+    def get_memory_info(device: Any) -> dict[str, int]:
+        import torch
+
+        free, total = torch.cuda.mem_get_info(device)
+        return {
+            "bytes_used": total - free,
+            "bytes_limit": total,
+            "peak_bytes_used": torch.cuda.max_memory_allocated(device),
+        }
+
+
 def read_meta() -> dict[str, Any]:
     return json.loads(META_FILE.read_text(encoding="utf-8"))
 
@@ -906,6 +1010,10 @@ def is_spmd(path_name: str) -> bool:
 
 def is_dry(path_name: str) -> bool:
     return path_name in DRY_RUN_MODES.values()
+
+
+def is_cuda(path_name: str) -> bool:
+    return path_name == CUDA_PATH
 
 
 def uses_lora(path_name: str) -> bool:
@@ -1020,14 +1128,15 @@ def use_xla_checkpointing(model: Any, checkpoint_fn: Any) -> int:
     return count
 
 
-def load_causal_lm(source: Any) -> Any:
+def load_causal_lm(source: Any, dtype: Any = None) -> Any:
     import torch
     from transformers import AutoModelForCausalLM
 
+    dtype = torch.bfloat16 if dtype is None else dtype
     try:
-        return AutoModelForCausalLM.from_pretrained(source, dtype=torch.bfloat16)
+        return AutoModelForCausalLM.from_pretrained(source, dtype=dtype)
     except TypeError:  # older transformers name the argument torch_dtype
-        return AutoModelForCausalLM.from_pretrained(source, torch_dtype=torch.bfloat16)
+        return AutoModelForCausalLM.from_pretrained(source, torch_dtype=dtype)
 
 
 def tiny_model() -> Any:
@@ -1068,7 +1177,7 @@ def enable_checkpointing(model: Any, path_name: str) -> int:
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
     # Reentrant checkpointing only gives gradients if the layer inputs need them; LoRA freezes the embeddings.
     model.enable_input_require_grads()
-    if is_dry(path_name):
+    if is_dry(path_name) or is_cuda(path_name):
         return count_checkpointed_layers(model)
     from torch_xla.utils.checkpoint import checkpoint as xla_checkpoint
 
@@ -1109,6 +1218,13 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
 
         state.update(chips=1, batch_size=DRY_RUN_BATCH, device=torch.device("cpu"), xm=CpuXla())
         model = tiny_model()
+    elif is_cuda(path_name):
+        import torch
+
+        if not torch.cuda.is_available():
+            raise StepError("torch.cuda.is_available() is False in the worker")
+        state.update(chips=1, batch_size=CUDA_BATCH, device=torch.device("cuda:0"), xm=CudaXla())
+        model = load_causal_lm(HF_REPO, torch.float16)
     else:
         import torch_xla.core.xla_model as xm
 
@@ -1126,12 +1242,26 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
     model.to(state["device"])
     if state["spmd"]:
         state["sharded_params"] = shard_params(model, state["mesh"], state["chips"], state["xs"])
+    if is_cuda(path_name):
+        check_trainable_fp32(model)
+        import torch
+
+        state["scaler"] = torch.amp.GradScaler("cuda")
     state["model"] = model
+
+
+def check_trainable_fp32(model: Any) -> None:
+    """fp16 training keeps adapter weights in fp32; a half-precision trainable weight is a silent bug."""
+    import torch
+
+    for name, param in model.named_parameters():
+        if param.requires_grad and param.dtype != torch.float32:
+            raise StepError(f"trainable parameter {name} is {param.dtype}, not float32")
 
 
 def loss_checkpoint_fn(path_name: str) -> Any:
     """Recompute function for the chunked loss: torch_xla's on TPU (see use_xla_checkpointing)."""
-    if is_dry(path_name):
+    if is_dry(path_name) or is_cuda(path_name):
         from torch.utils.checkpoint import checkpoint
 
         return partial(checkpoint, use_reentrant=False)
@@ -1201,35 +1331,92 @@ def train_step(state: dict[str, Any], optimizer: Any, batch: dict[str, Any], lr:
     A non-finite loss or gradient skips the update, drops the gradients and returns a non-finite value;
     the caller decides whether that is fatal.
     """
-    xm = state["xm"]
-    loss = causal_lm_loss(state, batch)
-    loss.backward()
+    xm, scaler = state["xm"], state.get("scaler")
+    loss = forward_loss(state, batch)
+    if scaler is None:
+        loss.backward()
+    else:
+        require_shared_masters(optimizer)
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer.optimizer)  # the norm and the update must see unscaled gradients
     norm = optimizer.grad_norm()
     xm.mark_step()
     value, grad_norm = float(loss.item()), float(norm.item())
     if not (math.isfinite(value) and math.isfinite(grad_norm)):
         log(f"non-finite loss {value} or gradient norm {grad_norm} at {where}: update skipped")
         optimizer.drop_grads()
+        if scaler is not None:
+            if math.isfinite(value):
+                scaler.update()  # a finite loss with a bad gradient: the scale shrinks
+            else:
+                scaler.update(scaler.get_scale())  # a non-finite loss says nothing about the scale: keep it
+            state["scaler_scale"] = scaler.get_scale()
         xm.mark_step()
         return value if math.isfinite(grad_norm) else math.nan
-    optimizer.step(lr)
+    optimizer.step(lr)  # never scaler.step: MasterAdamW clips and updates the unscaled gradients
+    if scaler is not None:
+        scaler.update()
+        state["scaler_scale"] = scaler.get_scale()
     xm.mark_step()
     return value
 
 
+def require_shared_masters(optimizer: Any) -> None:
+    """The fp16 scaler unscales the optimizer's own tensors; a separate fp32 master would miss that."""
+    if any(master is not param for param, master in zip(optimizer.params, optimizer.masters, strict=True)):
+        raise StepError("fp16 training needs fp32 trainable parameters that are their own masters")
+
+
+def forward_loss(state: dict[str, Any], batch: dict[str, Any]) -> Any:
+    """The causal loss; on the fp16 CUDA path it runs under autocast, everywhere else it is plain."""
+    if state.get("scaler") is None:
+        return causal_lm_loss(state, batch)
+    import torch
+
+    with torch.autocast("cuda", dtype=torch.float16):
+        return causal_lm_loss(state, batch)
+
+
 def probe_bucket(
     state: dict[str, Any], optimizer: Any, examples: list[dict[str, Any]], bucket: int, indices: list[int]
-) -> list[float]:
-    """Seconds of each probe round on one bucket's batch; the first round includes the compile."""
+) -> tuple[list[float], int]:
+    """(seconds of each probe round, skipped attempts). Each round times only its successful attempt."""
     batch, _ = next_batch(state, examples, bucket, indices, read_meta()["pad_id"])
     rounds: list[float] = []
+    skipped = 0
     for _ in range(PROBE_ROUNDS):
+        _, seconds, round_skips = probe_round(state, optimizer, batch, f"probe bucket {bucket}")
+        rounds.append(seconds)
+        skipped += round_skips
+    log(f"probe bucket {bucket}: rounds {rounds}, skipped {skipped}")
+    return rounds, skipped
+
+
+def probe_round(
+    state: dict[str, Any], optimizer: Any, batch: dict[str, Any], where: str
+) -> tuple[float, float, int]:
+    """(loss, seconds of the successful attempt, skipped attempts). On the fp16 CUDA path a skipped step
+    (the loss scale is still searching) is retried."""
+    attempts = CUDA_MAX_BAD_STEPS if is_cuda(state.get("path", "")) else 1
+    value, seconds, skipped = math.nan, 0.0, 0
+    for _ in range(attempts):
         begun = time.perf_counter()
-        where = f"probe bucket {bucket}"
-        check_finite(train_step(state, optimizer, batch, PROBE_LR, where), where)
-        rounds.append(round(time.perf_counter() - begun, 2))
-    log(f"probe bucket {bucket}: rounds {rounds}")
-    return rounds
+        value = train_step(state, optimizer, batch, PROBE_LR, where)
+        seconds = round(time.perf_counter() - begun, 2)
+        if math.isfinite(value):
+            break
+        skipped += 1
+    check_finite(value, where)
+    return value, seconds, skipped
+
+
+def release_probe_bucket(state: dict[str, Any], optimizer: Any) -> None:
+    """Drops a failed bucket's gradients; on the CUDA path also returns its cached blocks to the device."""
+    optimizer.drop_grads()
+    if is_cuda(state.get("path", "")):
+        import torch
+
+        torch.cuda.empty_cache()
 
 
 def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Callable[[], None]) -> None:
@@ -1251,20 +1438,31 @@ def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Cal
             metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
             log(f"probe stopped before bucket {bucket}: its compile would not fit the time left")
             break
+        failed = False
         try:
-            rounds = probe_bucket(state, optimizer, examples, bucket, indices)
+            rounds, skipped = probe_bucket(state, optimizer, examples, bucket, indices)
         except Exception as error:  # this bucket and longer ones are dropped; the coverage gate decides
             traceback.print_exc()
             metrics["probe_error"] = {"bucket": bucket, "error": tail(str(error))}
             metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
+            failed = True
+        if failed:  # after the except block, so the failed step's tensors are no longer referenced
+            release_probe_bucket(state, optimizer)
             break
         done.append((bucket, rounds[0]))
-        metrics["probe"][str(bucket)] = {
+        entry: dict[str, Any] = {
             "rounds_s": rounds,
             "compile_s": round(max(0.0, rounds[0] - rounds[-1]), 2),
             "steady_s": rounds[-1],
         }
+        if is_cuda(state["path"]):
+            entry["skipped_attempts"] = skipped
+        metrics["probe"][str(bucket)] = entry
         checkpoint_result()
+        if is_cuda(state["path"]):
+            import torch
+
+            torch.cuda.empty_cache()  # T4 has 16 GB: release the previous bucket's allocator blocks
     state["active_buckets"] = [bucket for bucket, _ in done]
     del optimizer
     gc.collect()
@@ -1299,7 +1497,7 @@ def mean_val_loss(state: dict[str, Any]) -> float:
         with torch.no_grad():
             for bucket, indices in batches:
                 batch, _ = next_batch(state, examples, bucket, indices, pad_id)
-                value = float(causal_lm_loss(state, batch).item())
+                value = float(forward_loss(state, batch).item())
                 xm.mark_step()
                 check_finite(value, "validation")
                 losses.append(value)
@@ -1373,7 +1571,7 @@ def run_training(
         if not math.isfinite(value):
             bad_streak += 1
             metrics["skipped_steps"] = metrics.get("skipped_steps", 0) + 1
-            if bad_streak >= MAX_BAD_STEPS:
+            if bad_streak >= (CUDA_MAX_BAD_STEPS if is_cuda(path_name) else MAX_BAD_STEPS):
                 raise StepError(f"{bad_streak} non-finite losses in a row, last at step {opt_step + 1}")
             continue
         bad_streak = 0
@@ -1402,7 +1600,7 @@ def training_metrics(
 ) -> dict[str, Any]:
     median, tokens_per_s = throughput(record["times"], record["tokens"])
     opt_step = state["progress"]["opt_step"]
-    return {
+    metrics = {
         "optimizer_steps_done": opt_step,
         "total_optimizer_steps": total,
         "epochs_completed": round(opt_step / epoch_len, 3),
@@ -1417,6 +1615,9 @@ def training_metrics(
         "checkpointed_layers": state["checkpointed_layers"],
         "sharded_params": state.get("sharded_params"),
     }
+    if state.get("scaler") is not None:  # fp16 path only: where the loss scale ended
+        metrics["loss_scale"] = state.get("scaler_scale")
+    return metrics
 
 
 def train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
@@ -1496,7 +1697,11 @@ def worker_main(path_name: str) -> int:
         result["metrics"]["cache_error"] = state["cache_error"]
     if result["stages"]["load_model"] != "ok":
         return 1
+    result["metrics"]["batch_size"] = state.get("batch_size")
     step("probe", lambda: probe(state, result["metrics"], save_result))
+    if PROBE_ONLY:  # timing run: the probe's numbers and the memory peak are the result, pass or fail
+        step("report", lambda: peak_hbm(state, result["metrics"]))
+        return 0 if result["stages"]["probe"] == "ok" else 1
     if result["stages"]["probe"] != "ok":
         return 1
     step("eval_before", lambda: evaluate(state, result["metrics"], "val_loss_before"))
