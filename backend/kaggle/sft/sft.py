@@ -2277,18 +2277,24 @@ def worker_main(path_name: str) -> int:
         destroy_process_group(state, result, save_result)
 
 
+def verify_target() -> tuple[str, str]:
+    """(device, dtype name) for verify. fla rejects CPU tensors, so a GPU kernel verifies on its GPU."""
+    return ("cuda", "float16") if ACCEL == "gpu" and not DRY_RUN else ("cpu", "bfloat16")
+
+
 def verify_main() -> int:
-    """Reload the saved checkpoint on CPU and generate for each verify prompt. Writes OUT/verify.json."""
+    """Reload the saved checkpoint and generate for each verify prompt. Writes OUT/verify.json."""
     import torch
     from transformers import AutoTokenizer
 
     prompts = read_meta()["verify"]
     tokenizer = AutoTokenizer.from_pretrained(CKPT)
-    model = load_causal_lm(str(CKPT))
+    device, dtype_name = verify_target()
+    model = load_causal_lm(str(CKPT), getattr(torch, dtype_name)).to(device)
     model.eval()
     results = []
     for item in prompts:
-        inputs = tokenizer(item["prompt"], return_tensors="pt", add_special_tokens=False)
+        inputs = tokenizer(item["prompt"], return_tensors="pt", add_special_tokens=False).to(device)
         with torch.no_grad():
             output = model.generate(**inputs, max_new_tokens=GENERATE_TOKENS, do_sample=False)
         text = tokenizer.decode(output[0][inputs["input_ids"].shape[1] :], skip_special_tokens=False)

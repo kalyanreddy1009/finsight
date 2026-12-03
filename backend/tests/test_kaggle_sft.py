@@ -1959,3 +1959,20 @@ def test_a_skipped_non_finite_step_still_checks_the_deadline(monkeypatch: pytest
     assert record["stopped"] is True
     assert metrics["skipped_steps"] == 1
     assert seen["saves"] == [(1, False)]
+
+
+@pytest.mark.parametrize(("accel", "expected"), [("gpu", ("cuda", "float16")), ("tpu", ("cpu", "bfloat16"))])
+def test_verify_runs_on_the_gpu_only_on_gpu_kernels(
+    monkeypatch: pytest.MonkeyPatch, accel: str, expected: tuple[str, str]
+) -> None:
+    monkeypatch.setattr(sft, "ACCEL", accel)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+
+    assert sft.verify_target() == expected
+
+
+def test_verify_dry_run_stays_on_the_cpu_on_a_gpu_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sft, "ACCEL", "gpu")
+    monkeypatch.setattr(sft, "DRY_RUN", True)
+
+    assert sft.verify_target() == ("cpu", "bfloat16")
