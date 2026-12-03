@@ -839,9 +839,11 @@ def test_detect_accel_without_env_looks_for_the_gpu_device(monkeypatch: pytest.M
 def test_paths_follow_the_accelerator(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SFT_DRY_RUN", raising=False)
     gpu = load_with_env(monkeypatch, SFT_ACCEL="gpu")
+    single = load_with_env(monkeypatch, SFT_ACCEL="gpu", SFT_GPUS="1")
     tpu = load_with_env(monkeypatch, SFT_ACCEL="tpu")
 
-    assert gpu.PATHS == ("lora_cuda",)
+    assert gpu.PATHS == ("lora_cuda2",)  # SFT_GPUS defaults to 2 (contract change: was ("lora_cuda",))
+    assert single.PATHS == ("lora_cuda",)
     assert tpu.PATHS == ("full_fsdp", "lora_fsdp", "lora_single_chip")
 
 
@@ -1243,3 +1245,717 @@ def test_worker_records_the_batch_size_and_memory_when_the_probe_fails(
     assert result["metrics"]["batch_size"] == 2
     assert result["metrics"]["hbm_device0"] == {"peak": 1}
     assert result["stages"]["report"] == "ok" and "eval_before" not in result["stages"]
+
+
+# ---- cuda2: data-parallel path, process supervision, resume (torch tests skip without torch) ----
+
+FAKE_WORKER = """import json, os
+rank = int(os.environ["SFT_RANK"])
+if rank == 1 and os.environ.get("SFT_TEST_FAIL_RANK1"):
+    raise SystemExit(2)
+name = "worker_lora_cuda2" if rank == 0 else f"worker_lora_cuda2_rank{rank}"
+out = {"path": "lora_cuda2", "stages": {"load_model": "ok"}, "metrics": {"rank": rank}}
+out["metrics"]["visible"] = os.environ["CUDA_VISIBLE_DEVICES"]
+with open(os.path.join(os.environ["SFT_TEST_OUT"], name + ".json"), "w", encoding="utf-8") as handle:
+    json.dump(out, handle)
+"""
+
+GLOO_CHILD = """import importlib.util, json, os, sys
+import torch
+
+spec = importlib.util.spec_from_file_location("sft_gloo_child", sys.argv[1])
+sft = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sft)
+
+rank = int(os.environ["SFT_RANK"])
+state = {"path": "lora_cuda2", "rank": rank, "world": 2, "xm": sft.CpuXla()}
+state["scaler"] = torch.amp.GradScaler("cpu")
+sft.init_gloo(state)
+torch.manual_seed(100 + rank)  # different initial weights on each rank
+model = torch.nn.Linear(2, 1)
+params = list(model.parameters())
+before = [p.detach().tolist() for p in params]
+sft.sync_params(state, params)
+synced = [p.detach().tolist() for p in params]
+
+sft.forward_loss = lambda s, batch: model(batch["x"]).sum()
+x = torch.tensor([[rank + 1.0, 2.0]])
+model(x).sum().backward()
+raw = [p.grad.detach().tolist() for p in params]
+sft.average_grads(state, params)
+averaged = [p.grad.detach().tolist() for p in params]
+for p in params:
+    p.grad = None
+mean = sft.mean_across(state, [float(rank)])
+agreed = sft.agree(state, rank == 1)
+none = sft.agree(state, False)
+from0 = sft.from_rank0(state, [10.0 + rank])
+
+optimizer = sft.MasterAdamW(params, lr=0.1)
+bad = torch.tensor([[float("nan"), 2.0]]) if rank == 1 else x
+nan_value = sft.train_step(state, optimizer, {"x": bad}, 0.1, "nan step")
+after_nan = [p.detach().tolist() for p in params]
+scale_nan = state["scaler"].get_scale()
+sft.train_step(state, optimizer, {"x": x}, 0.1, "finite step")
+final = [p.detach().tolist() for p in params]
+out = {
+    "before": before, "synced": synced, "raw": raw, "averaged": averaged, "mean": mean,
+    "agreed": agreed, "none": none, "from0": from0, "nan_value": nan_value,
+    "after_nan": after_nan, "scale_nan": scale_nan, "final": final,
+    "scale_final": state["scaler"].get_scale(),
+}
+with open(sys.argv[2], "w", encoding="utf-8") as handle:
+    json.dump(out, handle)
+torch.distributed.destroy_process_group()
+"""
+
+
+def spawn_child(seconds: float, exit_code: int) -> Any:
+    import subprocess
+    import sys
+
+    code = f"import sys, time; time.sleep({seconds}); sys.exit({exit_code})"
+    return subprocess.Popen([sys.executable, "-c", code])
+
+
+def flatten(value: Any) -> list[float]:
+    if isinstance(value, list):
+        return [item for element in value for item in flatten(element)]
+    return [value]
+
+
+def make_cuda2_state(torch: Any, seed: int, rank: int = 0) -> tuple[dict[str, Any], Any, Any]:
+    torch.manual_seed(seed)
+    model = torch.nn.Linear(2, 1)
+    state: dict[str, Any] = {
+        "path": sft.CUDA2_PATH,
+        "rank": rank,
+        "world": 1,
+        "xm": sft.CpuXla(),
+        "model": model,
+        "scaler": torch.amp.GradScaler("cpu"),
+        "signature": "sig",
+        "total_steps": 6,
+        "progress": {"opt_step": 0, "consumed": 0},
+        "record": {"curve": []},
+    }
+    return state, model, sft.MasterAdamW(list(model.parameters()), lr=0.05)
+
+
+@pytest.fixture
+def fast_supervisor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sft, "POLL_S", 0.05)
+    monkeypatch.setattr(sft, "PEER_GRACE_S", 0.5)
+    monkeypatch.setattr(sft, "PEER_EXIT_S", 0.5)
+
+
+def test_gpu_paths_and_session_hours_read_their_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SFT_GPUS", raising=False)
+    assert sft.gpu_paths() == ("lora_cuda2",)
+    monkeypatch.setenv("SFT_GPUS", "1")
+    assert sft.gpu_paths() == ("lora_cuda",)
+    monkeypatch.setenv("SFT_GPUS", "4")
+    with pytest.raises(ValueError, match="SFT_GPUS"):
+        sft.gpu_paths()
+    monkeypatch.delenv("SFT_SESSION_H", raising=False)
+    assert sft.session_budget_s() == 8 * 3600
+    monkeypatch.setenv("SFT_SESSION_H", "2.5")
+    assert sft.session_budget_s() == 2.5 * 3600
+    for bad in ("0", "-1", "nan", "inf", "soon"):
+        monkeypatch.setenv("SFT_SESSION_H", bad)
+        with pytest.raises(ValueError):
+            sft.session_budget_s()
+
+
+def test_cuda2_is_a_cuda_lora_path_with_one_epoch_and_its_learning_rate() -> None:
+    assert sft.is_cuda(sft.CUDA2_PATH) and sft.is_cuda2(sft.CUDA2_PATH)
+    assert sft.is_cuda(sft.CUDA_PATH) and not sft.is_cuda2(sft.CUDA_PATH)
+    assert sft.uses_lora(sft.CUDA2_PATH)
+    assert sft.epochs_for(sft.CUDA2_PATH) == 1
+    assert sft.epochs_for("full_fsdp") == sft.epochs_for(sft.CUDA_PATH) == sft.EPOCHS
+    assert sft.LEARNING_RATE[sft.CUDA2_PATH] == 2e-4
+
+
+def test_worker_stem_keeps_rank_zero_names_and_suffixes_rank_one() -> None:
+    assert sft.worker_stem("lora_cuda2", 0) == "worker_lora_cuda2"
+    assert sft.worker_stem("lora_cuda2", 1) == "worker_lora_cuda2_rank1"
+
+
+def test_rank_env_pins_each_rank_to_its_gpu_and_shares_the_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PJRT_DEVICE", "TPU")
+    for rank in (0, 1):
+        env = sft.rank_env(123.0, "lora_cuda2", rank, 4321)
+        assert env["SFT_RANK"] == str(rank) and env["SFT_WORLD"] == "2"
+        assert env["CUDA_VISIBLE_DEVICES"] == str(rank)
+        assert env["MASTER_ADDR"] == "127.0.0.1" and env["MASTER_PORT"] == "4321"
+        assert env["SFT_DEADLINE"] == "123.0" and "PJRT_DEVICE" not in env
+
+
+def test_next_batch_gives_each_rank_its_slice_and_one_process_keeps_all() -> None:
+    torch = pytest.importorskip("torch")
+    examples = [{"input_ids": [i + 1, i + 2], "labels": [i + 1, i + 2]} for i in range(4)]
+    picked = {}
+    for rank in (0, 1):
+        state = {"device": torch.device("cpu"), "spmd": False, "rank": rank, "world": 2}
+        batch, _ = sft.next_batch(state, examples, 2, [0, 1, 2, 3], 0)
+        picked[rank] = batch["input_ids"][:, 0].tolist()
+    assert picked == {0: [1, 3], 1: [2, 4]}
+    solo, _ = sft.next_batch({"device": torch.device("cpu"), "spmd": False}, examples, 2, [0, 1, 2, 3], 0)
+    assert tuple(solo["input_ids"].shape) == (4, 2)
+
+
+def test_supervisor_reports_no_problem_when_both_ranks_exit_zero(fast_supervisor: None) -> None:
+    procs = [spawn_child(0.1, 0), spawn_child(0.1, 0)]
+    assert sft.supervise_pair(procs, timeout_s=30) == [None, None]
+
+
+def test_supervisor_kills_rank_zero_after_rank_one_fails(fast_supervisor: None) -> None:
+    procs = [spawn_child(60, 0), spawn_child(0.1, 3)]
+    problems = sft.supervise_pair(procs, timeout_s=30)
+    assert problems[0].startswith("killed: rank 1 failed")
+    assert problems[1] == "worker exit 3"
+    assert all(proc.poll() is not None for proc in procs)
+
+
+def test_supervisor_gives_rank_one_time_to_follow_a_rank_zero_exit(fast_supervisor: None) -> None:
+    procs = [spawn_child(0.1, 1), spawn_child(60, 0)]
+    problems = sft.supervise_pair(procs, timeout_s=30)
+    assert problems[0] == "worker exit 1"
+    assert problems[1].startswith("killed: rank 0 exited")
+    assert all(proc.poll() is not None for proc in procs)
+
+
+def test_supervisor_waits_for_rank_zero_after_rank_one_exits_cleanly(fast_supervisor: None) -> None:
+    procs = [spawn_child(0.8, 0), spawn_child(0.1, 0)]
+    assert sft.supervise_pair(procs, timeout_s=30) == [None, None]
+
+
+def test_supervisor_kills_both_ranks_at_the_timeout(fast_supervisor: None) -> None:
+    procs = [spawn_child(60, 0), spawn_child(60, 0)]
+    problems = sft.supervise_pair(procs, timeout_s=1)
+    assert all(problem.startswith("killed: timed out") for problem in problems)
+    assert all(proc.poll() is not None for proc in procs)
+
+
+def test_cuda2_launch_returns_rank_zero_and_names_rank_one_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast_supervisor: None
+) -> None:
+    script = tmp_path / "fake_worker.py"
+    script.write_text(FAKE_WORKER, encoding="utf-8")
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft, "script_path", lambda: script)
+    monkeypatch.setenv("SFT_TEST_OUT", str(tmp_path))
+    monkeypatch.delenv("SFT_TEST_FAIL_RANK1", raising=False)
+
+    result = sft.run_worker(sft.CUDA2_PATH, time.time() + 20000)
+
+    assert result["stages"] == {"load_model": "ok"}
+    assert result["metrics"] == {"rank": 0, "visible": "0"}
+    assert "worker_problem" not in result
+    rank_one = json.loads((tmp_path / "worker_lora_cuda2_rank1.json").read_text(encoding="utf-8"))
+    assert rank_one["metrics"] == {"rank": 1, "visible": "1"}
+    assert (tmp_path / "worker_lora_cuda2.log").is_file()
+    assert (tmp_path / "worker_lora_cuda2_rank1.log").is_file()
+
+
+def test_cuda2_launch_reports_a_failed_rank_in_worker_problem(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fast_supervisor: None
+) -> None:
+    script = tmp_path / "fake_worker.py"
+    script.write_text(FAKE_WORKER, encoding="utf-8")
+    monkeypatch.setattr(sft, "OUT", tmp_path)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft, "script_path", lambda: script)
+    monkeypatch.setenv("SFT_TEST_OUT", str(tmp_path))
+    monkeypatch.setenv("SFT_TEST_FAIL_RANK1", "1")
+
+    result = sft.run_worker(sft.CUDA2_PATH, time.time() + 20000)
+
+    assert "rank 1: worker exit 2" in result["worker_problem"]
+
+
+def test_two_gloo_ranks_average_gradients_and_skip_together_on_nan(tmp_path: Path) -> None:
+    import os
+    import socket
+    import subprocess
+    import sys
+
+    pytest.importorskip("torch")
+    if sys.platform == "win32":  # gloo cannot create a device for this host name here; Kaggle runs Linux
+        pytest.skip("gloo fails with 'unsupported gloo device' on Windows; this test runs on Linux")
+    script = tmp_path / "gloo_child.py"
+    script.write_text(GLOO_CHILD, encoding="utf-8")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    outs = [tmp_path / f"rank{rank}.json" for rank in (0, 1)]
+    procs = []
+    for rank in (0, 1):
+        env = {**os.environ, "SFT_RANK": str(rank), "SFT_WORLD": "2"}
+        env.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port))
+        command = [sys.executable, str(script), str(KERNEL_FILE), str(outs[rank])]
+        procs.append(subprocess.Popen(command, env=env))
+    assert [proc.wait(timeout=120) for proc in procs] == [0, 0]
+    rank0, rank1 = (json.loads(out.read_text(encoding="utf-8")) for out in outs)
+
+    assert rank0["before"] != rank1["before"]  # different initial weights
+    assert rank0["synced"] == rank1["synced"] == rank0["before"]  # every rank takes rank 0's
+    expected = [(a + b) / 2 for a, b in zip(flatten(rank0["raw"]), flatten(rank1["raw"]), strict=True)]
+    assert flatten(rank0["averaged"]) == pytest.approx(expected)
+    assert flatten(rank1["averaged"]) == pytest.approx(expected)
+    assert rank0["mean"] == rank1["mean"] == [0.5]
+    assert rank0["agreed"] is True and rank1["agreed"] is True
+    assert rank0["none"] is False and rank1["none"] is False
+    assert rank0["from0"] == rank1["from0"] == [10.0]
+    assert math.isnan(rank0["nan_value"]) and math.isnan(rank1["nan_value"])
+    assert rank0["after_nan"] == rank1["after_nan"] == rank0["synced"]  # the skipped step changed nothing
+    assert rank0["scale_nan"] == rank1["scale_nan"]
+    assert flatten(rank0["final"]) == pytest.approx(flatten(rank1["final"]), abs=1e-7)
+    assert rank0["scale_final"] == rank1["scale_final"]
+    assert flatten(rank0["final"]) != flatten(rank0["after_nan"])  # the finite step did move the weights
+
+
+def test_average_grads_refuses_a_parameter_without_gradient() -> None:
+    torch = pytest.importorskip("torch")
+    param = torch.nn.Parameter(torch.zeros(2))
+    with pytest.raises(sft.StepError, match="no gradient"):
+        sft.average_grads({"world": 2}, [param])
+
+
+def test_resume_round_trip_matches_an_uninterrupted_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(sft, "RESUME_DIR", tmp_path / "resume")
+    monkeypatch.setattr(sft, "RESUME_FILE", tmp_path / "resume" / "state.pt")
+    monkeypatch.setattr(sft, "forward_loss", lambda state, batch: state["model"](batch["x"]).pow(2).mean())
+    batches = [{"x": torch.tensor([[i + 1.0, -0.5 * i]])} for i in range(6)]
+
+    def run(state: dict[str, Any], optimizer: Any, start: int, stop: int) -> None:
+        for index in range(start, stop):
+            value = sft.train_step(state, optimizer, batches[index], 0.05, f"step {index + 1}")
+            assert math.isfinite(value)
+            state["progress"]["opt_step"] += 1
+            state["progress"]["consumed"] += 1
+
+    straight, _, straight_opt = make_cuda2_state(torch, 0)
+    run(straight, straight_opt, 0, 6)
+
+    first, _, first_opt = make_cuda2_state(torch, 0)
+    run(first, first_opt, 0, 3)
+    sft.save_resume(first, first_opt, 3, {"val_loss_before": 1.5, "skipped_steps": 0})
+
+    second, second_model, second_opt = make_cuda2_state(torch, 999)  # other weights: only the save can match
+    second["resume_state"] = sft.load_resume(sft.RESUME_FILE)
+    metrics: dict[str, Any] = {}
+    assert sft.apply_resume(second, metrics) is False
+    sft.restore_optimizer(second_opt, second.pop("resume_state"))
+    run(second, second_opt, 3, 6)
+
+    assert second["progress"] == {"opt_step": 6, "consumed": 6}
+    assert metrics["resumed_from_step"] == 3 and metrics["val_loss_before"] == 1.5
+    for left, right in zip(straight["model"].parameters(), second_model.parameters(), strict=True):
+        assert torch.allclose(left, right, atol=1e-7)
+
+
+def test_resume_refuses_another_signature_and_rank_one_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(sft, "RESUME_DIR", tmp_path / "resume")
+    monkeypatch.setattr(sft, "RESUME_FILE", tmp_path / "resume" / "state.pt")
+    state, _, optimizer = make_cuda2_state(torch, 0, rank=1)
+    sft.save_resume(state, optimizer, 0, {})
+    assert not sft.RESUME_FILE.exists()
+
+    state["rank"] = 0
+    sft.save_resume(state, optimizer, 0, {})
+    saved = sft.load_resume(sft.RESUME_FILE)
+    sft.check_resume(saved, "sig")
+    with pytest.raises(sft.StepError, match="does not match this run's other"):
+        sft.check_resume(saved, "other")
+
+
+def test_find_resume_returns_none_one_or_raises_for_many(tmp_path: Path) -> None:
+    assert sft.find_resume(tmp_path) is None
+    one = tmp_path / "a" / "resume" / "state.pt"
+    one.parent.mkdir(parents=True)
+    one.write_bytes(b"x")
+    stray = tmp_path / "b" / "other" / "state.pt"
+    stray.parent.mkdir(parents=True)
+    stray.write_bytes(b"x")
+    assert sft.find_resume(tmp_path) == one
+    two = tmp_path / "c" / "resume" / "state.pt"
+    two.parent.mkdir(parents=True)
+    two.write_bytes(b"x")
+    with pytest.raises(sft.StepError, match="more than one resume state"):
+        sft.find_resume(tmp_path)
+
+
+def test_training_signature_changes_with_data_schedule_and_buckets() -> None:
+    base = sft.training_signature([10, 20], 2, [1024, 2048], 1, 2e-4, 5)
+    assert base == sft.training_signature([10, 20], 2, [1024, 2048], 1, 2e-4, 5)
+    assert base != sft.training_signature([10, 21], 2, [1024, 2048], 1, 2e-4, 5)
+    assert base != sft.training_signature([10, 20], 2, [1024, 2048], 1, 2e-4, 6)
+    assert base != sft.training_signature([10, 20], 2, [1024], 1, 2e-4, 5)
+
+
+def test_session_gate_needs_a_tenth_of_the_epoch_or_all_that_is_left() -> None:
+    sft.check_session_fits(fits=100, total=1000, opt_step=0)
+    with pytest.raises(sft.StepError, match="at least 100"):
+        sft.check_session_fits(fits=99, total=1000, opt_step=0)
+    sft.check_session_fits(fits=5, total=1000, opt_step=995)
+    sft.check_session_fits(fits=0, total=1000, opt_step=1000)
+
+
+def test_a_paused_run_skips_quality_verify_and_gguf(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[str] = []
+    resume_file = tmp_path / "state.pt"
+    resume_file.write_bytes(b"x")
+    monkeypatch.setattr(sft, "RESUME_FILE", resume_file)
+    stages = {
+        "load_model": "ok",
+        "probe": "ok",
+        "eval_before": "ok",
+        "train": "ok",
+        "eval_after": sft.PAUSED_STAGE,
+        "report": sft.PAUSED_STAGE,
+        "save": sft.PAUSED_STAGE,
+    }
+    monkeypatch.setattr(sft, "PROBE_ONLY", False)
+    monkeypatch.setattr(sft, "DRY_RUN", False)
+    monkeypatch.setattr(sft, "env_report", lambda details: {})
+    monkeypatch.setattr(sft, "install", lambda details: {})
+    monkeypatch.setattr(sft, "build_sft", lambda details: {})
+    worker = {"stages": stages, "metrics": {"paused": True}}
+    monkeypatch.setattr(sft, "run_worker", lambda path_name, deadline: worker)
+    for name in ("quality_stage", "verify_stage", "gguf_stage"):
+        monkeypatch.setattr(sft, name, lambda details, name=name: calls.append(name))
+    steps: dict[str, str] = {}
+    details: dict[str, Any] = {"attempts": {}, "dry_run": False}
+
+    sft.run_pipeline(steps, details, time.time() + 10 * 3600)
+
+    summary = sft.assemble_summary(steps, details)
+    assert calls == []
+    assert details["paused"] is True and details["resume_file"] == str(sft.RESUME_FILE)
+    assert summary["overall"] == "paused" and summary["failed_stages"] == []
+    assert sft.assemble_summary({"train": "failed: x", "save": sft.PAUSED_STAGE}, {})["overall"] == "failed"
+
+
+def test_install_fla_builds_the_pip_and_import_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util as module_util
+
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], env: Any = None, timeout: Any = None, cwd: Any = None) -> str:
+        commands.append(cmd)
+        return "torch 2.8.0 triton 3.4.0 fla 0.6.0"
+
+    monkeypatch.setattr(sft, "run", fake_run)
+    monkeypatch.setattr(module_util, "find_spec", lambda name: None if name == "einops" else object())
+
+    assert sft.install_fla() == "torch 2.8.0 triton 3.4.0 fla 0.6.0"
+    assert "--no-deps" in commands[0] and commands[0][-2:] == list(sft.FLA_SPECS)
+    assert commands[1][-1] == "einops"
+    assert "chunk_gated_delta_rule" in commands[2][-1]
+    assert len(commands) == 3
+
+
+@pytest.mark.parametrize(
+    ("accel", "dry", "called"), [("gpu", False, True), ("tpu", False, False), ("gpu", True, False)]
+)
+def test_install_adds_fla_only_on_a_real_gpu_run(
+    monkeypatch: pytest.MonkeyPatch, accel: str, dry: bool, called: bool
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(sft, "ACCEL", accel)
+    monkeypatch.setattr(sft, "DRY_RUN", dry)
+    monkeypatch.setattr(sft, "package_versions", lambda: {"torch": "2.8.0"})
+    monkeypatch.setattr(sft, "config_check", lambda: "5.0.0 qwen3_5")
+    monkeypatch.setattr(sft, "ensure_extras", lambda: "present")
+    monkeypatch.setattr(sft, "install_fla", lambda: calls.append("fla") or "fla ok")
+
+    info = sft.install({})
+
+    assert (calls == ["fla"]) is called
+    assert ("fla" in info) is called
+
+
+# ---- review round 1: probe gate, train failure, pause only after a saved state, gate order, deadline ----
+
+
+class ProbeModel:
+    def train(self) -> None:
+        return None
+
+
+def probe_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rows = [{"input_ids": [0] * 10}, {"input_ids": [0] * 1500}]
+    train_file = tmp_path / "train.jsonl"
+    train_file.write_text(sft.jsonl(rows), encoding="utf-8")
+    monkeypatch.setattr(sft, "TRAIN_FILE", train_file)
+    monkeypatch.setattr(sft, "make_optimizer", lambda state, lr: None)
+    monkeypatch.setattr(
+        sft, "probe_bucket", lambda state, optimizer, examples, bucket, indices: ([1.0] * 3, 0)
+    )
+    monkeypatch.setattr(sft, "next_probe_fits", lambda done, bucket, seconds_left: False)
+
+
+def test_cuda2_probe_keeps_every_bucket_even_when_the_time_gate_says_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("torch")
+    probe_file(monkeypatch, tmp_path)
+    state: dict[str, Any] = {"path": sft.CUDA2_PATH, "deadline": time.time() + 36000, "batch_size": 2}
+    state.update(model=ProbeModel(), rank=0, world=1)
+    metrics: dict[str, Any] = {}
+
+    sft.probe(state, metrics, lambda: None)
+
+    assert state["active_buckets"] == [1024, 2048]
+    assert sorted(metrics["probe"]) == ["1024", "2048"]
+
+
+def test_non_cuda2_probe_still_stops_at_the_time_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    probe_file(monkeypatch, tmp_path)
+    state: dict[str, Any] = {"path": "full_fsdp", "deadline": time.time() + 36000, "batch_size": 2}
+    state.update(model=ProbeModel(), rank=0, world=1)
+
+    with pytest.raises(sft.StepError, match="keep"):
+        sft.probe(state, {}, lambda: None)
+
+
+def test_cuda2_probe_error_is_recorded_and_reraised(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    probe_file(monkeypatch, tmp_path)
+    monkeypatch.setattr(sft, "next_probe_fits", lambda done, bucket, seconds_left: True)
+
+    def failing(
+        state: Any, optimizer: Any, examples: Any, bucket: int, indices: Any
+    ) -> tuple[list[float], int]:
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(sft, "probe_bucket", failing)
+    state: dict[str, Any] = {"path": sft.CUDA2_PATH, "deadline": time.time() + 36000, "batch_size": 2}
+    state.update(model=ProbeModel(), rank=0, world=1)
+    metrics: dict[str, Any] = {}
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        sft.probe(state, metrics, lambda: None)
+    assert metrics["probe_error"] == {"bucket": 1024, "error": "out of memory"}
+
+
+def test_cuda2_train_failure_saves_nothing_and_returns_one_on_every_rank(tmp_path: Path) -> None:
+    calls: list[str] = []
+    saved: list[int] = []
+    for rank in (0, 1):
+        result: dict[str, Any] = {"stages": {"train": "failed: x"}, "metrics": {}}
+        state = {"path": sft.CUDA2_PATH, "rank": rank, "progress": {"opt_step": 5}}
+        code = sft.train_failed(
+            sft.CUDA2_PATH,
+            state,
+            result,
+            lambda name, action: calls.append(name),
+            lambda rank=rank: saved.append(rank),
+        )
+        assert code == 1
+        assert result["stages"]["eval_after"] == "failed: not reached"
+        assert result["stages"]["save"] == "failed: not reached"
+    assert calls == [] and saved == [0, 1]
+
+
+def test_pausing_save_failure_on_rank_zero_fails_and_never_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(sft, "save_resume", broken)
+    state: dict[str, Any] = {"rank": 0, "world": 1, "progress": {"opt_step": 2, "consumed": 2}}
+    metrics: dict[str, Any] = {}
+    with pytest.raises(RuntimeError, match="disk full"):
+        sft.close_cuda2_session(state, None, metrics, 4, 4)
+    assert "paused" not in metrics
+
+
+def test_rank_one_fails_with_rank_zero_when_rank_zero_could_not_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sft, "save_resume", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sft, "from_rank0", lambda state, values: [0.0])
+    state: dict[str, Any] = {"rank": 1, "world": 2, "progress": {"opt_step": 2, "consumed": 2}}
+    metrics: dict[str, Any] = {}
+    with pytest.raises(sft.StepError, match="could not save"):
+        sft.close_cuda2_session(state, None, metrics, 4, 4)
+    assert "paused" not in metrics
+
+
+def test_a_saved_pause_sets_paused_and_a_finished_run_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sft, "save_resume", lambda *args, **kwargs: None)
+    paused: dict[str, Any] = {}
+    sft.close_cuda2_session(
+        {"rank": 0, "world": 1, "progress": {"opt_step": 2, "consumed": 2}}, None, paused, 4, 4
+    )
+    finished: dict[str, Any] = {}
+    sft.close_cuda2_session(
+        {"rank": 0, "world": 1, "progress": {"opt_step": 4, "consumed": 4}}, None, finished, 4, 4
+    )
+    assert paused["paused"] is True and finished["paused"] is False
+
+
+def test_failed_train_with_a_paused_mark_is_not_paused_and_reports_the_resume_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    resume_file = tmp_path / "state.pt"
+    resume_file.write_bytes(b"x")
+    worker = {
+        "stages": {"load_model": "ok", "probe": "ok", "train": "failed: x"},
+        "metrics": {"paused": True},
+    }
+    monkeypatch.setattr(sft, "RESUME_FILE", resume_file)
+    monkeypatch.setattr(sft, "run_worker", lambda path_name, deadline: worker)
+    details: dict[str, Any] = {"attempts": {}}
+
+    sft.run_paths({}, details, deadline=time.time() + 10 * 3600)
+
+    assert "paused" not in details
+    assert details["resume_file"] == str(resume_file)
+
+
+def test_cuda2_train_is_gated_before_the_saved_state_is_applied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("torch")
+    rows = [{"input_ids": [0] * 10} for _ in range(40)]
+    train_file = tmp_path / "train.jsonl"
+    train_file.write_text(sft.jsonl(rows), encoding="utf-8")
+    monkeypatch.setattr(sft, "TRAIN_FILE", train_file)
+    monkeypatch.setattr(sft, "plan_steps", lambda batch_buckets, steady, seconds_left, epochs: (1, 1.0))
+
+    def must_not_run(state: Any, metrics: Any) -> bool:
+        raise AssertionError("apply_resume ran before the session gate")
+
+    monkeypatch.setattr(sft, "apply_resume", must_not_run)
+    state: dict[str, Any] = {"path": sft.CUDA2_PATH, "deadline": time.time() + 36000, "batch_size": 2}
+    state.update(active_buckets=[1024], rank=0, world=1, model=None)
+    metrics: dict[str, Any] = {"probe": {"1024": {"steady_s": 1.0}}}
+
+    with pytest.raises(sft.StepError, match="at least"):
+        sft.train(state, metrics)
+
+
+def test_release_probe_bucket_resets_the_scaler_unscale_state() -> None:
+    calls: list[Any] = []
+
+    class FakeScaler:
+        def get_scale(self) -> float:
+            return 4.0
+
+        def update(self, new_scale: float | None = None) -> None:
+            calls.append(new_scale)
+
+    class FakeOptimizer:
+        def drop_grads(self) -> None:
+            calls.append("drop")
+
+    sft.release_probe_bucket({"path": "full_fsdp", "scaler": FakeScaler()}, FakeOptimizer())
+    assert calls == ["drop", 4.0]
+
+
+def test_dist_timeouts_allow_slow_model_downloads() -> None:
+    assert sft.DIST_TIMEOUT_S == 900
+    assert sft.PEER_GRACE_S == 1200
+
+
+def run_stubs(
+    monkeypatch: pytest.MonkeyPatch, stop_after: int | None, nan_at: int | None = None
+) -> dict[str, Any]:
+    """Replaces the batch builder, the step, the clock and the saves; records what training did."""
+    seen: dict[str, Any] = {"built": [], "steps": [], "saves": [], "partials": [], "clock": 0.0}
+
+    class Clock:
+        @staticmethod
+        def time() -> float:
+            return seen["clock"]
+
+        @staticmethod
+        def perf_counter() -> float:
+            return 0.0
+
+    def fake_next(state: Any, examples: Any, bucket: int, indices: Any, pad_id: int) -> tuple[Any, int]:
+        seen["built"].append(tuple(indices))
+        return {"indices": tuple(indices)}, 1
+
+    def fake_step(state: Any, optimizer: Any, batch: Any, lr: float, where: str) -> float:
+        seen["steps"].append((batch["indices"], lr))
+        if stop_after is not None and len(seen["steps"]) == stop_after:
+            seen["clock"] = 100.0  # past train_end: the deadline fires after this step
+        return math.nan if nan_at == len(seen["steps"]) else 1.0
+
+    def fake_save(state: Any, optimizer: Any, consumed: int, metrics: Any, finished: bool = False) -> None:
+        seen["saves"].append((consumed, finished))
+
+    monkeypatch.setattr(sft, "time", Clock)
+    monkeypatch.setattr(sft, "next_batch", fake_next)
+    monkeypatch.setattr(sft, "train_step", fake_step)
+    monkeypatch.setattr(sft, "make_optimizer", lambda state, lr: None)
+    monkeypatch.setattr(sft, "read_meta", lambda: {"pad_id": 0})
+    monkeypatch.setattr(sft, "save_resume", fake_save)
+    monkeypatch.setattr(sft, "save_partial", lambda state, metrics, step: seen["partials"].append(step))
+    monkeypatch.setattr(sft, "PARTIAL_EVERY_S", 0)
+    monkeypatch.setattr(sft, "RESUME_EVERY_S", 10**9)
+    return seen
+
+
+def run_state(consumed: int, opt_step: int) -> dict[str, Any]:
+    return {
+        "path": sft.CUDA2_PATH,
+        "rank": 0,
+        "world": 1,
+        "batch_size": 2,
+        "progress": {"opt_step": opt_step, "consumed": consumed},
+    }
+
+
+def fresh_record() -> dict[str, Any]:
+    return {"curve": [], "times": [], "tokens": [], "stopped": False}
+
+
+def test_pause_then_resume_trains_exactly_the_remaining_batches_with_their_lrs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    examples = [{"input_ids": [0] * 10, "labels": [0] * 10} for _ in range(8)]
+    lengths = [10] * 8
+    expected = [tuple(indices) for _, _, indices in sft.epoch_batches(lengths, 2, 1)]
+    peak, total = sft.LEARNING_RATE[sft.CUDA2_PATH], len(expected)
+    seen = run_stubs(monkeypatch, stop_after=2)
+
+    first_metrics: dict[str, Any] = {}
+    sft.run_training(run_state(0, 0), examples, total, 50.0, first_metrics, fresh_record())
+
+    assert [batch for batch, _ in seen["steps"]] == expected[:2]
+    assert [lr for _, lr in seen["steps"]] == [sft.lr_at(0, total, peak), sft.lr_at(1, total, peak)]
+    assert first_metrics["paused"] is True and seen["saves"] == [(2, False)]
+
+    seen_resumed = run_stubs(monkeypatch, stop_after=None)
+    second_metrics: dict[str, Any] = {}
+    sft.run_training(run_state(2, 2), examples, total, 50.0, second_metrics, fresh_record())
+
+    assert seen_resumed["built"] == expected[2:]  # the first two batches were skipped without tensors
+    assert [batch for batch, _ in seen_resumed["steps"]] == expected[2:]
+    assert [lr for _, lr in seen_resumed["steps"]] == [sft.lr_at(2, total, peak), sft.lr_at(3, total, peak)]
+    assert second_metrics["paused"] is False and seen_resumed["saves"] == [(4, True)]
+    assert seen_resumed["partials"] == []  # cuda2 writes no hourly partial: the resume state replaces it
+
+
+def test_a_skipped_non_finite_step_still_checks_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    examples = [{"input_ids": [0] * 10, "labels": [0] * 10} for _ in range(8)]
+    seen = run_stubs(monkeypatch, stop_after=1, nan_at=1)
+    record = fresh_record()
+    metrics: dict[str, Any] = {}
+
+    sft.run_training(run_state(0, 0), examples, 4, 50.0, metrics, record)
+
+    assert record["stopped"] is True
+    assert metrics["skipped_steps"] == 1
+    assert seen["saves"] == [(1, False)]

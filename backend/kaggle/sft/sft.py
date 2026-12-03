@@ -28,6 +28,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
@@ -36,6 +37,7 @@ import time
 import traceback
 from collections import Counter
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -69,6 +71,24 @@ def detect_accel() -> str:
     return "gpu" if Path("/dev/nvidia0").exists() else "tpu"
 
 
+def gpu_paths() -> tuple[str, ...]:
+    """SFT_GPUS=2 (default) trains data-parallel on two T4s; SFT_GPUS=1 on one."""
+    value = os.environ.get("SFT_GPUS", "2")
+    if value == "2":
+        return (CUDA2_PATH,)
+    if value == "1":
+        return (CUDA_PATH,)
+    raise ValueError(f"SFT_GPUS must be '1' or '2', not {value!r}")
+
+
+def session_budget_s() -> float:
+    """SFT_SESSION_H: the Kaggle session length in hours, from main() start (default 8)."""
+    hours = float(os.environ.get("SFT_SESSION_H", "8"))
+    if not (math.isfinite(hours) and hours > 0):
+        raise ValueError(f"SFT_SESSION_H must be a positive number of hours, not {hours!r}")
+    return hours * 3600.0
+
+
 ACCEL = detect_accel()
 DRY_RUN_ROWS = 6
 DRY_RUN_CROPS = (1000, 1500)  # tokens kept per example: two buckets, short enough for bf16 on a CPU
@@ -87,13 +107,28 @@ DRY_RUN_BATCH = 2
 CUDA_PATH = "lora_cuda"
 CUDA_BATCH = 1
 CUDA_MAX_BAD_STEPS = 20  # fp16 scale search: consecutive skipped steps before a run is abandoned
+CUDA2_PATH = "lora_cuda2"  # two T4s, one process each, data parallel over gloo on the CPU
+CUDA2_WORLD = 2
+DIST_TIMEOUT_S = 900  # gloo rendezvous and collective timeout
+RESUME_EVERY_S = 1800  # cuda2: resume state is saved this often, and at every pause
+PEER_GRACE_S = 1200  # rank 0 gets this long to stop after rank 1 failed
+PEER_EXIT_S = 60  # rank 1 gets this long to finish after rank 0 exited
+POLL_S = 0.5  # supervisor poll interval
+RESUME_DIR = OUT / "resume"
+RESUME_FILE = RESUME_DIR / "state.pt"
+RESUME_VERSION = 1
+RESUME_METRICS = ("val_loss_before", "skipped_steps")
+MIN_SESSION_FRACTION = 0.1  # cuda2: a session must fit at least this share of the epoch
+PAUSED_STAGE = "skipped: paused"
+FLA_SPECS = ("flash-linear-attention==0.6.0", "fla-core==0.6.0")
 SPMD_PATHS = ("full_fsdp", "lora_fsdp")
-LORA_PATHS = ("lora_fsdp", "lora_single_chip", "cpu_tiny", CUDA_PATH)
+LORA_PATHS = ("lora_fsdp", "lora_single_chip", "cpu_tiny", CUDA_PATH, CUDA2_PATH)
 LEARNING_RATE = {
     "full_fsdp": 1e-5,
     "lora_fsdp": 2e-4,
     "lora_single_chip": 2e-4,
     CUDA_PATH: 2e-4,
+    CUDA2_PATH: 2e-4,
     "cpu_tiny": 1e-4,
     "cpu_tiny_full": 1e-5,
 }
@@ -103,7 +138,7 @@ WARMUP_FRACTION = 0.03
 MAX_GRAD_NORM = 1.0
 LORA_RANK = 32
 LORA_ALPHA = 64
-SESSION_BUDGET_S = 8.0 * 3600  # whole Kaggle session, from main() start
+SESSION_BUDGET_S = session_budget_s()  # whole Kaggle session, from main() start
 FINISH_RESERVE_S = 5400  # kept free for eval_after, save, verify and gguf
 POST_WORKER_S = 3000  # kept free after the worker for verify and gguf
 MAX_BAD_STEPS = 5  # consecutive non-finite training losses before the run is abandoned
@@ -166,7 +201,7 @@ WORKER_STAGES = ("load_model", "probe", "eval_before", "train", "eval_after", "r
 if DRY_RUN_PATH is not None:
     PATHS = (DRY_RUN_PATH,)
 elif ACCEL == "gpu":
-    PATHS = (CUDA_PATH,)
+    PATHS = gpu_paths()
 else:
     PATHS = ("full_fsdp", "lora_fsdp", "lora_single_chip")
 
@@ -514,8 +549,50 @@ def parse_tool_name(text: str) -> str | None:
 
 
 def assemble_summary(steps: dict[str, str], details: dict[str, Any]) -> dict[str, Any]:
-    failed = sorted(name for name, state in steps.items() if state != "ok")
-    return {"steps": steps, "failed_stages": failed, "overall": "ok" if not failed else "failed", **details}
+    """A paused run (cuda2 session ended early, resume state saved) is neither ok nor failed."""
+    failed = sorted(name for name, state in steps.items() if state not in ("ok", PAUSED_STAGE))
+    if failed:
+        overall = "failed"
+    elif PAUSED_STAGE in steps.values():
+        overall = "paused"
+    else:
+        overall = "ok"
+    return {"steps": steps, "failed_stages": failed, "overall": overall, **details}
+
+
+def epochs_for(path_name: str) -> int:
+    """cuda2 trains one epoch (the schedule spans it); every other path trains EPOCHS."""
+    return 1 if path_name == CUDA2_PATH else EPOCHS
+
+
+def training_signature(
+    lengths: list[int], batch_size: int, active: list[int], epochs: int, peak: float, total: int
+) -> str:
+    """Identifies the run a resume state belongs to; a change in data, batching or schedule changes it."""
+    lengths_digest = hashlib.sha256(json.dumps(lengths).encode("utf-8")).hexdigest()
+    fields = [
+        SEED,
+        len(lengths),
+        lengths_digest,
+        batch_size,
+        active,
+        epochs,
+        LORA_RANK,
+        LORA_ALPHA,
+        HF_REPO,
+        peak,
+        total,
+    ]
+    return hashlib.sha256(json.dumps(fields).encode("utf-8")).hexdigest()
+
+
+def find_resume(root: Path | None = None) -> Path | None:
+    """The one resume state (a state.pt inside a folder named resume) under the input root, or None."""
+    search_root = INPUT_ROOT if root is None else root
+    found = sorted(path for path in search_root.rglob("state.pt") if path.parent.name == "resume")
+    if len(found) > 1:
+        raise StepError(f"more than one resume state: {[str(path) for path in found]}")
+    return found[0] if found else None
 
 
 def dir_size_gb(path: Path) -> float:
@@ -632,6 +709,22 @@ def ensure_extras() -> str:
     return f"installed {missing}" if missing else "present"
 
 
+def install_fla() -> str:
+    """flash-linear-attention kernels for Qwen3.5's linear-attention layers. Without them transformers runs
+    a slow path silently, so an import failure here stops the run."""
+    run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", *FLA_SPECS], timeout=900)
+    missing = [name for name in ("einops", "triton") if importlib.util.find_spec(name) is None]
+    if missing:
+        run([sys.executable, "-m", "pip", "install", "-q", *missing], timeout=900)
+    code = (
+        "import importlib.metadata as m, torch, triton\n"
+        "from fla.ops.gated_delta_rule import chunk_gated_delta_rule\n"
+        "print('torch', torch.__version__, 'triton', triton.__version__, "
+        "'fla', m.version('flash-linear-attention'))\n"
+    )
+    return run([sys.executable, "-c", code], timeout=300).splitlines()[-1]
+
+
 def install(details: dict[str, Any]) -> dict[str, Any]:
     info: dict[str, Any] = {"attempts": [], "torch_before": package_versions()["torch"]}
     details["install"] = info
@@ -649,6 +742,8 @@ def install(details: dict[str, Any]) -> dict[str, Any]:
             continue
         info["attempts"].append({"spec": label, "result": found})
         info["extras"] = ensure_extras()
+        if ACCEL == "gpu" and not DRY_RUN:
+            info["fla"] = install_fla()
         info["transformers_used"] = found.split()[0]
         info["torch_after"] = package_versions()["torch"]
         return info
@@ -774,8 +869,112 @@ def read_worker_result(result_file: Path) -> dict[str, Any]:
         return {"stages": {}, "worker_problem": f"unreadable worker result: {tail(str(error))}"}
 
 
+def worker_stem(path_name: str, rank: int) -> str:
+    """File stem of one worker's result and log; rank 0 keeps the single-process names."""
+    return f"worker_{path_name}" if rank == 0 else f"worker_{path_name}_rank{rank}"
+
+
+def free_port() -> int:
+    """A TCP port nobody listens on right now, for the gloo rendezvous (a small race is accepted)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def rank_env(deadline: float, path_name: str, rank: int, port: int) -> dict[str, str]:
+    """Environment of one cuda2 rank: its own GPU, its rank, and the shared rendezvous address."""
+    env = worker_env(deadline, path_name)
+    env.update(
+        SFT_RANK=str(rank),
+        SFT_WORLD=str(CUDA2_WORLD),
+        MASTER_ADDR="127.0.0.1",
+        MASTER_PORT=str(port),
+        CUDA_VISIBLE_DEVICES=str(rank),
+    )
+    return env
+
+
+def reap_all(procs: list[subprocess.Popen[bytes]]) -> None:
+    """Kills every process still running and waits for all of them, so none outlives its supervisor."""
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+    for proc in procs:
+        proc.wait()
+
+
+def supervise_pair(procs: list[subprocess.Popen[bytes]], timeout_s: float) -> list[str | None]:
+    """Waits for both ranks and returns each rank's problem (None when it exited 0 untouched).
+
+    Rank 0 decides the run. When it exits, rank 1 gets PEER_EXIT_S to follow; when rank 1 fails first,
+    rank 0 gets PEER_GRACE_S. Whatever is still running at timeout_s is killed.
+    """
+    killed: dict[int, str] = {}
+    due: dict[int, tuple[float, str]] = {}
+    started = time.monotonic()
+    try:
+        while any(proc.poll() is None for proc in procs):
+            now = time.monotonic()
+            if now - started > timeout_s:
+                for rank, proc in enumerate(procs):
+                    if proc.poll() is None:
+                        killed[rank] = f"timed out after {timeout_s:.0f}s"
+                break
+            codes = [proc.poll() for proc in procs]
+            if codes[0] is not None and codes[1] is None:
+                due.setdefault(1, (now + PEER_EXIT_S, "rank 0 exited and rank 1 did not follow"))
+            if codes[1] not in (None, 0) and codes[0] is None:
+                due.setdefault(0, (now + PEER_GRACE_S, "rank 1 failed and rank 0 did not stop"))
+            for rank, (when, reason) in list(due.items()):
+                if now >= when and procs[rank].poll() is None:
+                    killed[rank] = reason
+                    procs[rank].kill()
+            time.sleep(POLL_S)
+    finally:
+        reap_all(procs)
+    problems: list[str | None] = []
+    for rank, proc in enumerate(procs):
+        if rank in killed:
+            problems.append(f"killed: {killed[rank]}")
+        elif proc.returncode != 0:
+            problems.append(f"worker exit {proc.returncode}")
+        else:
+            problems.append(None)
+    return problems
+
+
+def run_cuda2_workers(path_name: str, deadline: float) -> dict[str, Any]:
+    """Two data-parallel rank processes on one host; rank 0's result is the path's result."""
+    timeout = worker_timeout(path_name, time.time(), deadline)
+    port = free_port()
+    stems = [worker_stem(path_name, rank) for rank in range(CUDA2_WORLD)]
+    for stem in stems:
+        (OUT / f"{stem}.json").unlink(missing_ok=True)
+    handles = [(OUT / f"{stem}.log").open("w", encoding="utf-8") for stem in stems]
+    procs: list[subprocess.Popen[bytes]] = []
+    try:
+        for rank in range(CUDA2_WORLD):
+            command = [sys.executable, str(script_path()), "--worker", path_name]
+            env = rank_env(deadline, path_name, rank, port)
+            procs.append(subprocess.Popen(command, env=env, stdout=handles[rank], stderr=subprocess.STDOUT))
+        problems = supervise_pair(procs, timeout)
+    finally:
+        reap_all(procs)
+        for handle in handles:
+            handle.close()
+    for stem in stems:
+        log(tail((OUT / f"{stem}.log").read_text(encoding="utf-8", errors="replace")))
+    result = read_worker_result(OUT / f"{stems[0]}.json")
+    messages = [f"rank {rank}: {problem}" for rank, problem in enumerate(problems) if problem]
+    if messages:
+        result["worker_problem"] = "; ".join(messages)
+    return result
+
+
 def run_worker(path_name: str, deadline: float) -> dict[str, Any]:
     """Runs one training path in a child process; returns what it recorded, even after a timeout."""
+    if is_cuda2(path_name):
+        return run_cuda2_workers(path_name, deadline)
     result_file = OUT / f"worker_{path_name}.json"
     result_file.unlink(missing_ok=True)
     log_file = OUT / f"worker_{path_name}.log"
@@ -830,6 +1029,10 @@ def run_paths(steps: dict[str, str], details: dict[str, Any], deadline: float) -
             break
     for name in WORKER_STAGES:
         steps[name] = last.get("stages", {}).get(name, "failed: not reached")
+    if RESUME_FILE.exists():
+        details["resume_file"] = str(RESUME_FILE)
+    if last.get("metrics", {}).get("paused") and last.get("stages", {}).get("train") == "ok":
+        details["paused"] = True  # cuda2 session ended early; only a successful train can pause
     return details["path_used"]
 
 
@@ -943,6 +1146,8 @@ def run_pipeline(steps: dict[str, str], details: dict[str, Any], deadline: float
     if stage(steps, "build_sft", lambda: build_sft(details)) is None:
         return
     stage(steps, "run_paths", lambda: run_paths(steps, details, deadline))
+    if details.get("paused"):  # no quality, verify or gguf until the run is finished
+        return
     if PROBE_ONLY:
         for name in ("eval_before", "train", "eval_after", "save"):  # a timing run never reaches these
             steps.pop(name, None)
@@ -967,7 +1172,7 @@ def main() -> int:
         summary = assemble_summary(steps, details)
         write_json_atomic(OUT / "summary.json", summary)
         log(json.dumps(summary, indent=2))
-    return 0 if summary["overall"] == "ok" else 1
+    return 0 if summary["overall"] in ("ok", "paused") else 1
 
 
 # ---- worker process (needs torch and transformers; never imported by the tests) ----
@@ -1013,11 +1218,121 @@ def is_dry(path_name: str) -> bool:
 
 
 def is_cuda(path_name: str) -> bool:
-    return path_name == CUDA_PATH
+    return path_name in (CUDA_PATH, CUDA2_PATH)
+
+
+def is_cuda2(path_name: str) -> bool:
+    return path_name == CUDA2_PATH
 
 
 def uses_lora(path_name: str) -> bool:
     return path_name in LORA_PATHS
+
+
+# ---- data parallel helpers: each is a no-op on one process, so every other path is unchanged ----
+
+
+def world_size(state: dict[str, Any]) -> int:
+    return int(state.get("world", 1))
+
+
+def init_gloo(state: dict[str, Any]) -> None:
+    """Joins the two-process gloo group over env:// (collectives run on CPU tensors; LoRA is small)."""
+    import torch.distributed as dist
+
+    rank, world = int(os.environ["SFT_RANK"]), int(os.environ["SFT_WORLD"])
+    dist.init_process_group(
+        "gloo",
+        init_method="env://",
+        rank=rank,
+        world_size=world,
+        timeout=timedelta(seconds=DIST_TIMEOUT_S),
+    )
+    state.update(rank=rank, world=world, dist_ready=True)
+
+
+def destroy_process_group(
+    state: dict[str, Any], result: dict[str, Any], save_result: Callable[[], None]
+) -> None:
+    """Tears the group down. A teardown error is recorded and never replaces the worker's exit code."""
+    if not state.get("dist_ready"):
+        return
+    import torch.distributed as dist
+
+    try:
+        dist.destroy_process_group()
+    except Exception as error:  # recorded in the worker result; it must not mask the exit code
+        traceback.print_exc()
+        result["metrics"]["dist_destroy_error"] = tail(str(error))
+        save_result()
+
+
+def sync_params(state: dict[str, Any], params: list[Any]) -> None:
+    """Every rank takes rank 0's values (LoRA A starts random, so the processes would otherwise differ)."""
+    if world_size(state) == 1:
+        return
+    import torch
+    import torch.distributed as dist
+
+    with torch.no_grad():
+        for param in params:
+            host = param.detach().cpu().clone()
+            dist.broadcast(host, src=0)
+            param.copy_(host)
+
+
+def average_grads(state: dict[str, Any], params: list[Any]) -> None:
+    """Replaces every gradient with the mean over ranks, through one flat fp32 CPU tensor (one collective)."""
+    world = world_size(state)
+    if world == 1:
+        return
+    if any(param.grad is None for param in params):
+        raise StepError("a trainable parameter has no gradient on a data-parallel step")
+    import torch
+    import torch.distributed as dist
+
+    with torch.no_grad():
+        flat = torch.cat([param.grad.detach().float().reshape(-1).cpu() for param in params])
+        dist.all_reduce(flat, op=dist.ReduceOp.SUM)
+        flat /= world
+        offset = 0
+        for param in params:
+            count = param.grad.numel()
+            piece = flat[offset : offset + count].view_as(param.grad)
+            param.grad.copy_(piece.to(param.grad.device, param.grad.dtype))
+            offset += count
+
+
+def mean_across(state: dict[str, Any], values: list[float]) -> list[float]:
+    """Mean of each value over the ranks; a NaN on any rank comes out NaN on all of them."""
+    world = world_size(state)
+    if world == 1:
+        return list(values)
+    import torch
+    import torch.distributed as dist
+
+    tensor = torch.tensor(values, dtype=torch.float64)
+    dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
+    return [float(value) for value in (tensor / world).tolist()]
+
+
+def agree(state: dict[str, Any], flag: bool) -> bool:
+    """True on every rank when any rank says True, so all ranks take the same branch."""
+    if world_size(state) == 1:
+        return flag
+    return mean_across(state, [1.0 if flag else 0.0])[0] > 0.0
+
+
+def from_rank0(state: dict[str, Any], values: list[float]) -> list[float]:
+    """Rank 0's values on every rank. Every rank passes a list of the same length."""
+    if world_size(state) == 1:
+        return list(values)
+    import torch
+    import torch.distributed as dist
+
+    tensor = torch.tensor(values, dtype=torch.float64)
+    dist.broadcast(tensor, src=0)
+    return [float(value) for value in tensor.tolist()]
 
 
 def trainable_params(model: Any) -> list[Any]:
@@ -1223,7 +1538,17 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
 
         if not torch.cuda.is_available():
             raise StepError("torch.cuda.is_available() is False in the worker")
-        state.update(chips=1, batch_size=CUDA_BATCH, device=torch.device("cuda:0"), xm=CudaXla())
+        if is_cuda2(path_name):
+            init_gloo(state)
+        state.setdefault("rank", 0)
+        world = CUDA2_WORLD if is_cuda2(path_name) else 1
+        state.update(
+            world=world,
+            chips=world,
+            batch_size=CUDA_BATCH * world,
+            device=torch.device("cuda:0"),
+            xm=CudaXla(),
+        )
         model = load_causal_lm(HF_REPO, torch.float16)
     else:
         import torch_xla.core.xla_model as xm
@@ -1240,6 +1565,7 @@ def load_model(path_name: str, state: dict[str, Any]) -> None:
     if uses_lora(path_name):
         model = apply_lora(model)
     model.to(state["device"])
+    sync_params(state, trainable_params(model))
     if state["spmd"]:
         state["sharded_params"] = shard_params(model, state["mesh"], state["chips"], state["xs"])
     if is_cuda(path_name):
@@ -1311,7 +1637,8 @@ def next_batch(
 ) -> tuple[dict[str, Any], int]:
     import torch
 
-    picked = [examples[index] for index in indices]
+    own = indices[state.get("rank", 0) :: world_size(state)]  # this rank's share of the global batch
+    picked = [examples[index] for index in own]
     columns: dict[str, list[list[int]]] = {"input_ids": [], "labels": [], "attention_mask": []}
     for example in picked:
         gap = bucket - len(example["input_ids"])
@@ -1338,10 +1665,14 @@ def train_step(state: dict[str, Any], optimizer: Any, batch: dict[str, Any], lr:
     else:
         require_shared_masters(optimizer)
         scaler.scale(loss).backward()
+    # before unscale: an inf or nan on one rank then reaches every rank, so all of them skip together
+    average_grads(state, optimizer.params)
+    if scaler is not None:
         scaler.unscale_(optimizer.optimizer)  # the norm and the update must see unscaled gradients
     norm = optimizer.grad_norm()
     xm.mark_step()
-    value, grad_norm = float(loss.item()), float(norm.item())
+    value = mean_across(state, [float(loss.item())])[0]
+    grad_norm = float(norm.item())
     if not (math.isfinite(value) and math.isfinite(grad_norm)):
         log(f"non-finite loss {value} or gradient norm {grad_norm} at {where}: update skipped")
         optimizer.drop_grads()
@@ -1413,6 +1744,8 @@ def probe_round(
 def release_probe_bucket(state: dict[str, Any], optimizer: Any) -> None:
     """Drops a failed bucket's gradients; on the CUDA path also returns its cached blocks to the device."""
     optimizer.drop_grads()
+    if state.get("scaler") is not None:  # a half-finished unscale_ must not leak into the next optimizer
+        state["scaler"].update(state["scaler"].get_scale())
     if is_cuda(state.get("path", "")):
         import torch
 
@@ -1434,14 +1767,21 @@ def probe(state: dict[str, Any], metrics: dict[str, Any], checkpoint_result: Cal
     done: list[tuple[int, float]] = []
     metrics.update(probe={}, dropped_buckets=[])
     for position, (bucket, indices) in enumerate(batches):
-        if not next_probe_fits(done, bucket, probe_end - time.time()):
+        # cuda2 probes every bucket: a time-dependent bucket set would change the resume signature
+        if not is_cuda2(state["path"]) and not next_probe_fits(done, bucket, probe_end - time.time()):
             metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
             log(f"probe stopped before bucket {bucket}: its compile would not fit the time left")
             break
         failed = False
         try:
             rounds, skipped = probe_bucket(state, optimizer, examples, bucket, indices)
+            rounds = from_rank0(
+                state, rounds
+            )  # one set of timings for both ranks: the steady step time is shared
         except Exception as error:  # this bucket and longer ones are dropped; the coverage gate decides
+            if is_cuda2(state["path"]):
+                metrics["probe_error"] = {"bucket": bucket, "error": tail(str(error))}
+                raise  # one rank dropping a bucket alone would leave the other waiting in a collective
             traceback.print_exc()
             metrics["probe_error"] = {"bucket": bucket, "error": tail(str(error))}
             metrics["dropped_buckets"] = [dropped for dropped, _ in batches[position:]]
@@ -1497,7 +1837,7 @@ def mean_val_loss(state: dict[str, Any]) -> float:
         with torch.no_grad():
             for bucket, indices in batches:
                 batch, _ = next_batch(state, examples, bucket, indices, pad_id)
-                value = float(forward_loss(state, batch).item())
+                value = mean_across(state, [float(forward_loss(state, batch).item())])[0]
                 xm.mark_step()
                 check_finite(value, "validation")
                 losses.append(value)
@@ -1510,8 +1850,10 @@ def evaluate(state: dict[str, Any], metrics: dict[str, Any], key: str) -> None:
     metrics[key] = round(mean_val_loss(state), 4)
 
 
-def epoch_batches(lengths: list[int], batch_size: int) -> Iterator[tuple[int, int, list[int]]]:
-    for epoch in range(EPOCHS):
+def epoch_batches(
+    lengths: list[int], batch_size: int, epochs: int = EPOCHS
+) -> Iterator[tuple[int, int, list[int]]]:
+    for epoch in range(epochs):
         for bucket, indices in build_batches(lengths, batch_size, SEED, epoch):
             yield epoch, bucket, indices
 
@@ -1529,6 +1871,8 @@ def write_partial(model: Any) -> None:
 
 
 def save_partial(state: dict[str, Any], metrics: dict[str, Any], step: int) -> None:
+    if state.get("rank", 0) != 0:  # only rank 0 writes files
+        return
     try:
         write_partial(state["model"])
     except Exception as error:  # recorded in metrics; a failed partial save never stops training
@@ -1541,6 +1885,135 @@ def save_partial(state: dict[str, Any], metrics: dict[str, Any], step: int) -> N
 
 def loss_point(step: int, window: list[float], lr: float) -> dict[str, float]:
     return {"step": step, "loss": round(sum(window) / len(window), 4), "lr": lr}
+
+
+# ---- cuda2 resume: a session that runs out of time saves what it needs to continue in the next one ----
+
+
+def save_resume(
+    state: dict[str, Any], optimizer: Any, consumed: int, metrics: dict[str, Any], finished: bool = False
+) -> None:
+    """Writes what a later session needs to continue this run (rank 0 only), via a temp file."""
+    import torch
+
+    if state.get("rank", 0) != 0:
+        return
+    RESUME_DIR.mkdir(parents=True, exist_ok=True)
+    trainable = [(name, param) for name, param in state["model"].named_parameters() if param.requires_grad]
+    payload = {
+        "version": RESUME_VERSION,
+        "signature": state["signature"],
+        "opt_step": state["progress"]["opt_step"],
+        "consumed": consumed,
+        "total": state["total_steps"],
+        "params": {name: param.detach().float().cpu() for name, param in trainable},
+        "optimizer": optimizer.optimizer.state_dict(),
+        "started": optimizer.started,
+        "scaler": state["scaler"].state_dict(),
+        "metrics": {key: metrics[key] for key in RESUME_METRICS if key in metrics},
+        "loss_curve": state["record"]["curve"],
+        "finished": finished,
+    }
+    temp = RESUME_DIR / "state.pt.tmp"
+    torch.save(payload, temp)
+    os.replace(temp, RESUME_FILE)
+
+
+def periodic_resume(state: dict[str, Any], optimizer: Any, consumed: int, metrics: dict[str, Any]) -> None:
+    """A failed periodic save is recorded and training goes on; the next save comes one interval later."""
+    try:
+        save_resume(state, optimizer, consumed, metrics)
+    except Exception as error:  # recorded in metrics; a failed periodic save never stops training
+        traceback.print_exc()
+        metrics.setdefault("resume_errors", []).append(
+            f"step {state['progress']['opt_step']}: {tail(str(error))}"
+        )
+
+
+def close_cuda2_session(
+    state: dict[str, Any], optimizer: Any, metrics: dict[str, Any], stream_len: int, total: int
+) -> None:
+    """Saves the resume state when the session ends. A session that stopped short is paused, not failed."""
+    progress = state["progress"]
+    finished = progress["consumed"] >= stream_len or progress["opt_step"] >= total
+    error: Exception | None = None
+    try:
+        save_resume(state, optimizer, progress["consumed"], metrics, finished=finished)
+    except Exception as failure:  # re-raised below, after rank 0's outcome reached every rank
+        error = failure
+    saved = from_rank0(state, [0.0 if error is not None else 1.0])[0] > 0.5
+    if error is not None:
+        raise error
+    if not saved:
+        raise StepError("rank 0 could not save the resume state")
+    metrics["paused"] = not finished
+
+
+def load_resume(path: Path) -> dict[str, Any]:
+    """Reads a resume state with weights_only, so only plain data and tensors can be unpickled."""
+    import torch
+
+    return torch.load(path, map_location="cpu", weights_only=True)
+
+
+def check_resume(saved: dict[str, Any], signature: str) -> None:
+    if saved.get("version") != RESUME_VERSION:
+        raise StepError(f"resume state version {saved.get('version')!r} is not version {RESUME_VERSION}")
+    if saved.get("signature") != signature:
+        raise StepError(
+            f"resume state signature {saved.get('signature')} does not match this run's {signature}"
+        )
+
+
+def restore_params(model: Any, saved: dict[str, Any]) -> None:
+    import torch
+
+    current = {name: param for name, param in model.named_parameters() if param.requires_grad}
+    missing, extra = sorted(set(current) - set(saved)), sorted(set(saved) - set(current))
+    if missing or extra:
+        raise StepError(f"resume state parameters differ: missing {missing}, extra {extra}")
+    with torch.no_grad():
+        for name, param in current.items():
+            param.copy_(saved[name])
+
+
+def restore_optimizer(optimizer: Any, saved: dict[str, Any]) -> None:
+    """load_state_dict casts every state tensor to its parameter's device."""
+    optimizer.optimizer.load_state_dict(saved["optimizer"])
+    optimizer.started = saved["started"]
+
+
+def check_ranks_agree(state: dict[str, Any]) -> None:
+    """Both ranks must resume at the same optimizer step and batch, or they would train different data."""
+    progress = state["progress"]
+    mine = [float(progress["opt_step"]), float(progress["consumed"])]
+    if agree(state, from_rank0(state, mine) != mine):
+        raise StepError(f"ranks resume at different positions; this rank is at {mine}")
+
+
+def apply_resume(state: dict[str, Any], metrics: dict[str, Any]) -> bool:
+    """Restores an earlier session's state on this rank. True when that session had finished the epoch."""
+    saved = state.get("resume_state")
+    if saved is None:
+        return False
+    check_resume(saved, state["signature"])
+    restore_params(state["model"], saved["params"])
+    state["progress"].update(opt_step=saved["opt_step"], consumed=saved["consumed"])
+    state["record"]["curve"] = list(saved["loss_curve"])
+    state["scaler"].load_state_dict(saved["scaler"])
+    state["scaler_scale"] = state["scaler"].get_scale()
+    metrics.update({key: saved["metrics"][key] for key in RESUME_METRICS})
+    metrics["resumed_from_step"] = saved["opt_step"]
+    sync_params(state, trainable_params(state["model"]))
+    check_ranks_agree(state)
+    return bool(saved["finished"])
+
+
+def check_session_fits(fits: int, total: int, opt_step: int) -> None:
+    """A cuda2 session must fit a useful share of what is left; a shorter one is not worth its load time."""
+    needed = min(total - opt_step, MIN_SESSION_FRACTION * total)
+    if fits < needed:
+        raise StepError(f"only {fits} steps fit in the time left; at least {needed:.0f} are required")
 
 
 def run_training(
@@ -1560,11 +2033,19 @@ def run_training(
     pad_id = read_meta()["pad_id"]
     peak = LEARNING_RATE[path_name]
     optimizer = make_optimizer(state, peak)
-    last_partial, step_tokens, window, bad_streak = time.time(), 0, [], 0
+    if state.get("resume_state") is not None:
+        restore_optimizer(optimizer, state.pop("resume_state"))
+    cuda2 = is_cuda2(path_name)
+    batches = list(epoch_batches(lengths, state["batch_size"], epochs_for(path_name)))
+    last_partial, last_resume = time.time(), time.time()
+    step_tokens, window, bad_streak = 0, [], 0
     step_started = time.perf_counter()
-    for _epoch, bucket, indices in epoch_batches(lengths, state["batch_size"]):
+    for index, (_epoch, bucket, indices) in enumerate(batches):
         if progress["opt_step"] >= total:
             break
+        if index < progress["consumed"]:  # trained in an earlier session: skipped without building tensors
+            continue
+        progress["consumed"] = index + 1
         batch, real = next_batch(state, examples, bucket, indices, pad_id)
         opt_step = progress["opt_step"]
         value = train_step(state, optimizer, batch, lr_at(opt_step, total, peak), f"step {opt_step + 1}")
@@ -1573,26 +2054,31 @@ def run_training(
             metrics["skipped_steps"] = metrics.get("skipped_steps", 0) + 1
             if bad_streak >= (CUDA_MAX_BAD_STEPS if is_cuda(path_name) else MAX_BAD_STEPS):
                 raise StepError(f"{bad_streak} non-finite losses in a row, last at step {opt_step + 1}")
-            continue
-        bad_streak = 0
-        window.append(value)
-        progress["opt_step"] = opt_step = opt_step + 1
-        step_tokens += real
-        now = time.perf_counter()
-        record["times"].append(now - step_started)
-        record["tokens"].append(step_tokens)
-        step_started, step_tokens = now, 0
-        if opt_step % LOSS_LOG_EVERY == 0:
-            record["curve"].append(loss_point(opt_step, window, lr_at(opt_step, total, peak)))
-            log(f"step {opt_step}/{total} loss {record['curve'][-1]['loss']:.4f}")
-            window = []
-        if time.time() > train_end:
+        else:
+            bad_streak = 0
+            window.append(value)
+            progress["opt_step"] = opt_step = opt_step + 1
+            step_tokens += real
+            now = time.perf_counter()
+            record["times"].append(now - step_started)
+            record["tokens"].append(step_tokens)
+            step_started, step_tokens = now, 0
+            if opt_step % LOSS_LOG_EVERY == 0:
+                record["curve"].append(loss_point(opt_step, window, lr_at(opt_step, total, peak)))
+                log(f"step {opt_step}/{total} loss {record['curve'][-1]['loss']:.4f}")
+                window = []
+        if agree(state, time.time() > train_end):  # every rank stops at the same step, skipped ones too
             record["stopped"] = True
             log("train deadline reached; stopping early")
             break
-        if time.time() - last_partial >= PARTIAL_EVERY_S:
-            save_partial(state, metrics, opt_step)
+        if not cuda2 and time.time() - last_partial >= PARTIAL_EVERY_S:  # cuda2 resume state replaces it
+            save_partial(state, metrics, progress["opt_step"])
             last_partial = time.time()
+        if cuda2 and agree(state, time.time() - last_resume >= RESUME_EVERY_S):
+            periodic_resume(state, optimizer, progress["consumed"], metrics)
+            last_resume = time.time()
+    if cuda2:
+        close_cuda2_session(state, optimizer, metrics, len(batches), total)
 
 
 def training_metrics(
@@ -1622,26 +2108,47 @@ def training_metrics(
 
 def train(state: dict[str, Any], metrics: dict[str, Any]) -> None:
     path_name = state["path"]
-    examples, dropped = within_buckets(load_rows(TRAIN_FILE), state["active_buckets"])
+    cuda2 = is_cuda2(path_name)
+    all_examples = load_rows(TRAIN_FILE)
+    examples, dropped = within_buckets(all_examples, state["active_buckets"])
     metrics.update(examples_used=len(examples), examples_dropped=dropped, skipped_steps=0)
     lengths = [len(example["input_ids"]) for example in examples]
     epoch_buckets = [bucket for bucket, _ in build_batches(lengths, state["batch_size"], SEED, 0)]
     if not epoch_buckets:
         raise StepError("no training example falls in a probed bucket")
     steady = {int(bucket): entry["steady_s"] for bucket, entry in metrics["probe"].items()}
-    train_end = train_deadline(path_name, time.time(), state["deadline"])
-    total, mean_step = plan_steps(epoch_buckets, steady, train_end - time.time(), EPOCHS)
-    full = len(epoch_buckets) * EPOCHS
+    epochs = epochs_for(path_name)
+    full = len(epoch_buckets) * epochs
+    train_end = from_rank0(state, [train_deadline(path_name, time.time(), state["deadline"])])[0]
+    fits, mean_step = plan_steps(epoch_buckets, steady, train_end - time.time(), epochs)
+    fits = int(from_rank0(state, [float(fits)])[0])
+    mean_step = from_rank0(state, [mean_step])[0]
+    total = full if cuda2 else fits  # cuda2: the schedule spans the whole epoch, however much fits now
     metrics.update(planned_steps=total, full_steps=full, mean_step_s_estimate=round(mean_step, 3))
-    if not is_dry(path_name) and total < MIN_EPOCH_FRACTION * len(epoch_buckets):
-        raise StepError(
-            f"only {total} of {full} steps fit in the time left; "
-            f"at least {MIN_EPOCH_FRACTION} of one epoch ({len(epoch_buckets)} batches) is required"
-        )
     record: dict[str, Any] = {"curve": [], "times": [], "tokens": [], "stopped": False}
-    state["progress"] = {"opt_step": 0}
+    state.update(progress={"opt_step": 0, "consumed": 0}, record=record, total_steps=total)
+    if cuda2:
+        lengths_all = [len(example["input_ids"]) for example in all_examples]
+        peak = LEARNING_RATE[path_name]
+        state["signature"] = training_signature(
+            lengths_all, state["batch_size"], state["active_buckets"], epochs, peak, total
+        )
+        saved = state.get("resume_state")
+        if saved is not None:
+            check_resume(saved, state["signature"])
+        if saved is None or not saved["finished"]:
+            check_session_fits(fits, total, saved["opt_step"] if saved is not None else 0)
+        finished = apply_resume(state, metrics)
+    else:
+        finished = False
+        if not is_dry(path_name) and total < MIN_EPOCH_FRACTION * len(epoch_buckets):
+            raise StepError(
+                f"only {total} of {full} steps fit in the time left; "
+                f"at least {MIN_EPOCH_FRACTION} of one epoch ({len(epoch_buckets)} batches) is required"
+            )
     try:
-        run_training(state, examples, total, train_end, metrics, record)
+        if not finished:
+            run_training(state, examples, total, train_end, metrics, record)
     finally:  # what was trained so far is recorded even when a later step failed
         metrics.update(training_metrics(state, record, total, len(epoch_buckets)))
 
@@ -1677,21 +2184,46 @@ def save(state: dict[str, Any], metrics: dict[str, Any]) -> None:
     shutil.rmtree(PARTIAL, ignore_errors=True)  # the final checkpoint supersedes the partial one
 
 
-def worker_main(path_name: str) -> int:
-    OUT.mkdir(parents=True, exist_ok=True)
-    result: dict[str, Any] = {"path": path_name, "stages": {}, "metrics": {}}
-    result_file = OUT / f"worker_{path_name}.json"
-    deadline = float(os.environ.get(DEADLINE_ENV, time.time() + SESSION_BUDGET_S))
-    state: dict[str, Any] = {"path": path_name, "deadline": deadline}
+def eval_before(state: dict[str, Any], metrics: dict[str, Any]) -> None:
+    """Validation loss before training. A cuda2 run with a resume state reuses the value recorded then."""
+    found = find_resume() if is_cuda2(state["path"]) else None
+    if found is None:
+        evaluate(state, metrics, "val_loss_before")
+        return
+    state["resume_state"] = load_resume(found)  # checked against this run's signature in train()
+    metrics["val_loss_before"] = state["resume_state"]["metrics"]["val_loss_before"]
 
-    def save_result() -> None:
-        write_json_atomic(result_file, result)
 
-    def step(name: str, action: Callable[[], Any]) -> Any:
-        value = stage(result["stages"], name, action)
+def train_failed(
+    path_name: str,
+    state: dict[str, Any],
+    result: dict[str, Any],
+    step: Callable[[str, Callable[[], Any]], Any],
+    save_result: Callable[[], None],
+) -> int:
+    """A failed train stage. Trained weights survive a later failure, so they are saved when any step ran."""
+    if is_cuda2(path_name):  # no merge or save on cuda2: the last periodic resume state stands
+        for name in ("eval_after", "save"):
+            result["stages"][name] = "failed: not reached"
         save_result()
-        return value
+        return 1
+    if state.get("progress", {}).get("opt_step", 0) == 0:
+        return 1
+    step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
+    step("save", lambda: save(state, result["metrics"]))
+    result["metrics"]["saved_after_train_failure"] = result["stages"]["save"] == "ok"
+    save_result()
+    return 1
 
+
+def worker_stages(
+    path_name: str,
+    state: dict[str, Any],
+    result: dict[str, Any],
+    step: Callable[[str, Callable[[], Any]], Any],
+    save_result: Callable[[], None],
+) -> int:
+    """Runs the worker's stages in order and returns the exit code."""
     step("load_model", lambda: load_model(path_name, state))
     if "cache_error" in state:
         result["metrics"]["cache_error"] = state["cache_error"]
@@ -1704,21 +2236,45 @@ def worker_main(path_name: str) -> int:
         return 0 if result["stages"]["probe"] == "ok" else 1
     if result["stages"]["probe"] != "ok":
         return 1
-    step("eval_before", lambda: evaluate(state, result["metrics"], "val_loss_before"))
+    step("eval_before", lambda: eval_before(state, result["metrics"]))
+    if is_cuda2(path_name) and result["stages"]["eval_before"] != "ok":
+        return 1  # a failed resume check must not let training start over the saved run
     step("train", lambda: train(state, result["metrics"]))
     if result["stages"]["train"] != "ok":
-        if state.get("progress", {}).get("opt_step", 0) == 0:
-            return 1
-        # trained weights survive a later failure: evaluate and save what exists, but the run still failed
-        step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
-        step("save", lambda: save(state, result["metrics"]))
-        result["metrics"]["saved_after_train_failure"] = result["stages"]["save"] == "ok"
+        return train_failed(path_name, state, result, step, save_result)
+    if result["metrics"].get("paused"):  # cuda2: the resume state is saved; the next session continues
+        for name in ("eval_after", "report", "save"):
+            result["stages"][name] = PAUSED_STAGE
         save_result()
-        return 1
+        return 0
     step("eval_after", lambda: evaluate(state, result["metrics"], "val_loss_after"))
     step("report", lambda: peak_hbm(state, result["metrics"]))
+    if state.get("rank", 0) != 0:  # only rank 0 writes the checkpoint
+        return 0
     step("save", lambda: save(state, result["metrics"]))
     return 0
+
+
+def worker_main(path_name: str) -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    rank = int(os.environ.get("SFT_RANK", "0"))
+    result: dict[str, Any] = {"path": path_name, "stages": {}, "metrics": {}}
+    result_file = OUT / f"{worker_stem(path_name, rank)}.json"
+    deadline = float(os.environ.get(DEADLINE_ENV, time.time() + SESSION_BUDGET_S))
+    state: dict[str, Any] = {"path": path_name, "deadline": deadline}
+
+    def save_result() -> None:
+        write_json_atomic(result_file, result)
+
+    def step(name: str, action: Callable[[], Any]) -> Any:
+        value = stage(result["stages"], name, action)
+        save_result()
+        return value
+
+    try:
+        return worker_stages(path_name, state, result, step, save_result)
+    finally:  # the group is torn down whatever the outcome; its error never replaces the exit code
+        destroy_process_group(state, result, save_result)
 
 
 def verify_main() -> int:
