@@ -588,3 +588,111 @@ def test_unmapped_value_error_returns_a_fixed_message(env: ApiEnv) -> None:
     assert response.status_code == 422
     assert response.json()["error"]["message"] == "The request could not be processed."
     assert "secret" not in response.text
+
+
+# ------------------------------------------------------------ PATCH splits
+
+
+ASHA_30K = [{"counterparty_name": "Asha", "owed_amount_minor": 30_000}]
+
+
+def test_patch_splits_replaces_reimbursable_splits_and_bumps_version(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    response = patch(env, tx["id"], {"splits": ASHA_30K})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert (data["version"], data["user_share_minor"]) == (2, 70_000)
+    splits = env.client.get(f"{API}/splits").json()["data"]
+    assert [(s["counterparty_name"], s["outstanding_minor"]) for s in splits] == [("Asha", 30_000)]
+    assert balance(env, world["bank"]) == 900_000
+
+
+def test_patch_category_and_splits_together(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    response = patch(env, tx["id"], {"category_id": world["travel"], "splits": ASHA_30K})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert (data["category_id"], data["user_share_minor"], data["version"]) == (world["travel"], 70_000, 2)
+    totals = {
+        r["name"]: r["current_balance_minor"]
+        for r in env.sql(
+            "SELECT a.name, a.current_balance_minor FROM accounts a "
+            "WHERE a.account_subtype = 'SYSTEM_CATEGORY' AND a.name IN ('Dining', 'Travel')"
+        )
+    }
+    assert totals == {"Dining": 0, "Travel": 70_000}
+
+
+def test_patch_splits_null_is_422(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    assert patch(env, tx["id"], {"splits": None}).status_code == 422
+    assert env.client.get(f"{API}/transactions/{tx['id']}").json()["data"]["version"] == 1
+
+
+def test_patch_splits_above_amount_is_422_and_leaves_version(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    over = [{"counterparty_name": "Asha", "owed_amount_minor": 100_001}]
+    assert patch(env, tx["id"], {"splits": over}).status_code == 422
+    assert env.client.get(f"{API}/transactions/{tx['id']}").json()["data"]["version"] == 1
+
+
+def test_failed_split_edit_leaves_category_unchanged(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    over = [{"counterparty_name": "Asha", "owed_amount_minor": 100_001}]
+    response = patch(env, tx["id"], {"category_id": world["travel"], "splits": over})
+    assert response.status_code == 422
+    current = env.client.get(f"{API}/transactions/{tx['id']}").json()["data"]
+    assert (current["category_id"], current["version"]) == (world["dining"], 1)
+    assert env.sql("SELECT COUNT(*) FROM journal_entries")[0][0] == 2  # opening, expense
+
+
+def test_patch_splits_with_stale_version_is_409(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY)
+    assert patch(env, tx["id"], {"notes": "first"}).status_code == 200
+    stale = patch(env, tx["id"], {"splits": ASHA_30K})
+    assert stale.status_code == 409
+    assert env.client.get(f"{API}/splits").json()["data"] == []
+
+
+# ------------------------------------------- corrections count in their month
+
+
+def category_totals_by_month(env: ApiEnv) -> dict[tuple[str, str], int]:
+    rows = env.sql(
+        "SELECT substr(e.entry_date, 1, 7) AS month, a.name AS name, SUM(l.signed_amount_minor) AS total "
+        "FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "JOIN accounts a ON a.id = l.account_id WHERE e.status = 'POSTED' "
+        "AND a.account_subtype = 'SYSTEM_CATEGORY' GROUP BY substr(e.entry_date, 1, 7), a.name "
+        "HAVING SUM(l.signed_amount_minor) != 0"
+    )
+    return {(r["month"], r["name"]): r["total"] for r in rows}
+
+
+def january_expense_with_the_clock_in_march(env: ApiEnv) -> dict[str, str]:
+    env.clock.now = env.clock.now.replace(year=2026, month=3, day=10)
+    account = env.account("Bank", opening_balance_minor=1_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 100_000, "2026-01-15")
+    return {"id": tx["id"], "travel": env.category("Travel")}
+
+
+SPLIT_ASHA = {"splits": [{"counterparty_name": "Asha", "owed_amount_minor": 30_000}]}
+
+
+def test_category_and_splits_together_on_a_january_expense_post_into_january(env: ApiEnv) -> None:
+    ids = january_expense_with_the_clock_in_march(env)
+    response = patch(env, ids["id"], {"category_id": ids["travel"], **SPLIT_ASHA})
+    assert response.status_code == 200, response.text
+    assert category_totals_by_month(env) == {("2026-01", "Travel"): 70_000}
+
+
+@pytest.mark.parametrize("order", ["category_first", "splits_first"])
+def test_two_edits_on_a_january_expense_post_into_january_in_either_order(env: ApiEnv, order: str) -> None:
+    ids = january_expense_with_the_clock_in_march(env)
+    category = {"category_id": ids["travel"]}
+    first, second = (category, SPLIT_ASHA) if order == "category_first" else (SPLIT_ASHA, category)
+    assert patch(env, ids["id"], first, version="1").status_code == 200
+    response = patch(env, ids["id"], second, version="2")
+    assert response.status_code == 200, response.text
+    assert category_totals_by_month(env) == {("2026-01", "Travel"): 70_000}

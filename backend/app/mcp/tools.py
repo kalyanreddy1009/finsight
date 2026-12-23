@@ -229,11 +229,14 @@ _EXPENSE_TOTAL_SQL = (
     "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date BETWEEN ? AND ?"
 )
 # Each expense line is owned by the merchant of its transaction. A reversal belongs to the merchant of
-# the entry it reverses, and a refund to the merchant of the expense it refunds, never to the refund
-# row's own merchant. Lines sum to the same totals as spending_by_category.
+# the entry it reverses; when that entry is itself a refund, to the merchant of the expense it refunds.
+# A refund belongs to the merchant of the expense it refunds, never to the refund row's own merchant.
+# An adjustment (a category or split edit, which has no transaction row of its own) belongs to the
+# merchant of the transaction it adjusts. Lines sum to the same totals as spending_by_category.
 _MERCHANT_TOTALS_SQL = (
     "WITH owned AS ("
-    "SELECT COALESCE(via_reversal.merchant_id, "
+    "SELECT COALESCE(CASE WHEN via_reversal.linked_transaction_id IS NOT NULL "
+    "THEN via_reversed_refund.merchant_id ELSE via_reversal.merchant_id END, via_adjustment.merchant_id, "
     "CASE WHEN own.linked_transaction_id IS NOT NULL THEN via_refund.merchant_id "
     "ELSE own.merchant_id END) AS merchant_id, "
     "l.signed_amount_minor AS amount_minor "
@@ -242,6 +245,9 @@ _MERCHANT_TOTALS_SQL = (
     "LEFT JOIN transactions own ON own.journal_entry_id = e.id "
     "LEFT JOIN transactions via_refund ON via_refund.id = own.linked_transaction_id "
     "LEFT JOIN transactions via_reversal ON via_reversal.journal_entry_id = e.reverses_journal_entry_id "
+    "LEFT JOIN transactions via_reversed_refund "
+    "ON via_reversed_refund.id = via_reversal.linked_transaction_id "
+    "LEFT JOIN transactions via_adjustment ON via_adjustment.id = e.adjusts_transaction_id "
     "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date BETWEEN ? AND ?) "
     "SELECT owned.merchant_id, m.canonical_name AS merchant, SUM(owned.amount_minor) AS spent_minor "
     "FROM owned LEFT JOIN merchants m ON m.id = owned.merchant_id "

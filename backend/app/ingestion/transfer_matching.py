@@ -92,7 +92,8 @@ _COMMITTED_SQL = (
     "WHERE e.status = 'POSTED' AND t.review_status NOT IN ('SUPERSEDED', 'PROVISIONAL') "
     "AND t.transaction_date BETWEEN ? AND ? "
     "AND NOT EXISTS (SELECT 1 FROM transactions r JOIN journal_entries re ON re.id = r.journal_entry_id "
-    "WHERE r.linked_transaction_id = t.id AND re.entry_type = 'REFUND' AND r.review_status != 'SUPERSEDED')"
+    "WHERE r.linked_transaction_id = t.id AND re.entry_type = 'REFUND' AND r.review_status != 'SUPERSEDED') "
+    "AND NOT EXISTS (SELECT 1 FROM reimbursable_splits s WHERE s.transaction_id = t.id)"
 )
 
 

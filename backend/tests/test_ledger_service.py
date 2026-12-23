@@ -1,11 +1,15 @@
+import shutil
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import pytest
 
 from app.database import seed
-from app.database.session import transaction
+from app.database.migrate import MIGRATIONS_DIR, apply_migrations
+from app.database.session import connect, transaction
 from app.finance import chart
 from app.finance.ledger_service import (
     MAX_AMOUNT_MINOR,
@@ -13,6 +17,7 @@ from app.finance.ledger_service import (
     LedgerService,
     SplitShareSpec,
 )
+from app.mcp.tools import _MERCHANT_TOTALS_SQL
 
 DAY = date(2026, 11, 12)
 TABLES = ("journal_entries", "journal_lines", "transactions", "reimbursable_splits")
@@ -696,15 +701,13 @@ def test_recategorize_idempotency_and_conflict(world: World) -> None:
     w = world
     travel, _ = other_category(w)
     tx = expense(w, "e", 1000)
-    w.svc.recategorize(tx, travel, DAY, "rc")
+    w.svc.recategorize(tx, travel, "rc")
     before = counts(w.conn)
-    assert w.svc.recategorize(tx, travel, DAY, "rc") == tx
+    assert w.svc.recategorize(tx, travel, "rc") == tx
     assert counts(w.conn) == before
     third, _ = other_category(w, "Fuel")
     with pytest.raises(IdempotencyConflictError):
-        w.svc.recategorize(tx, third, DAY, "rc")
-    with pytest.raises(IdempotencyConflictError):
-        w.svc.recategorize(tx, travel, date(2027, 1, 1), "rc")
+        w.svc.recategorize(tx, third, "rc")
 
 
 def test_inactive_account_rejected(world: World) -> None:
@@ -798,8 +801,8 @@ def test_reverse_after_recategorizing_twice_zeroes_every_category(world: World) 
     travel, _ = other_category(world)
     fuel, _ = other_category(world, "Fuel")
     tx, _ = split_expense(world)
-    world.svc.recategorize(tx, travel, DAY, "rc1")
-    world.svc.recategorize(tx, fuel, DAY, "rc2")
+    world.svc.recategorize(tx, travel, "rc1")
+    world.svc.recategorize(tx, fuel, "rc2")
     entry = entry_id(world.conn, tx)
     world.svc.reverse_entry(journal_entry_id=entry, entry_date=DAY, idempotency_key="x")
     assert set(category_balances(world).values()) == {0}
@@ -816,7 +819,7 @@ def test_reverse_after_recategorizing_income(world: World) -> None:
         tx_date=DAY,
         idempotency_key="i",
     )
-    world.svc.recategorize(tx, bonus, DAY, "rc")
+    world.svc.recategorize(tx, bonus, "rc")
     world.svc.reverse_entry(journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="x")
     assert set(category_balances(world).values()) == {0}
     assert world.svc.verify_integrity().is_clean
@@ -858,7 +861,7 @@ def test_failure_inside_caller_transaction_leaves_no_draft_or_stale_balance(
 def test_replay_after_recategorize_is_not_a_conflict(world: World) -> None:
     travel, _ = other_category(world)
     tx = expense(world, "e", 1000)
-    world.svc.recategorize(tx, travel, DAY, "rc")
+    world.svc.recategorize(tx, travel, "rc")
     before = counts(world.conn)
     assert expense(world, "e", 1000) == tx
     assert counts(world.conn) == before
@@ -913,3 +916,441 @@ def test_opening_balance_direction_is_statement_view_and_idempotent(world: World
         world.conn.execute("SELECT direction FROM transactions WHERE id = ?", (rev,)).fetchone()[0] == "DEBIT"
     )
     assert world.svc.verify_integrity().is_clean
+
+
+# ------------------------------------------------------------- split editing
+
+
+def balances(conn: sqlite3.Connection) -> dict[str, int]:
+    return {r[0]: r[1] for r in conn.execute("SELECT id, current_balance_minor FROM accounts")}
+
+
+def split_rows(conn: sqlite3.Connection, tx_id: str) -> list[tuple[str, int]]:
+    return [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT counterparty_name, owed_amount_minor FROM reimbursable_splits "
+            "WHERE transaction_id = ? ORDER BY counterparty_name",
+            (tx_id,),
+        )
+    ]
+
+
+def one_split(name: str, owed: int) -> list[SplitShareSpec]:
+    return [SplitShareSpec(name, None, owed)]
+
+
+def test_replace_splits_adds_splits_to_unsplit_expense(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 70000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 30000
+    assert world.svc.account_balance(world.bank_a) == -100000
+    assert split_rows(world.conn, tx) == [("Asha", 30000)]
+    assert (
+        world.conn.execute("SELECT user_share_minor FROM transactions WHERE id = ?", (tx,)).fetchone()[0]
+        == 70000
+    )
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_changes_split_amount(world: World) -> None:
+    tx, _ = split_expense(world)
+    world.svc.replace_splits(tx, one_split("Asha", 50000), "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 70000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 50000
+    assert split_rows(world.conn, tx) == [("Asha", 50000)]
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_with_empty_list_removes_all_splits(world: World) -> None:
+    tx, _ = split_expense(world)
+    world.svc.replace_splits(tx, [], "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 120000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 0
+    assert split_rows(world.conn, tx) == []
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_equal_to_total_leaves_no_user_share(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.svc.replace_splits(tx, one_split("Asha", 100000), "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 0
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 100000
+    assert (
+        world.conn.execute("SELECT user_share_minor FROM transactions WHERE id = ?", (tx,)).fetchone()[0] == 0
+    )
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_same_total_different_people_posts_no_entry(world: World) -> None:
+    tx, _ = split_expense(world)
+    before = counts(world.conn)
+    world.svc.replace_splits(tx, [SplitShareSpec("Meera", None, 80000)], "edit")
+    journal_counts = {k: v for k, v in counts(world.conn).items() if k != "reimbursable_splits"}
+    assert journal_counts == {k: v for k, v in before.items() if k != "reimbursable_splits"}
+    assert split_rows(world.conn, tx) == [("Meera", 80000)]
+    assert world.svc.account_balance(world.dining_ledger) == 40000
+    assert world.svc.verify_integrity().is_clean
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("unknown", "Unknown transaction."),
+        ("income", "Only expenses can be split."),
+        ("transfer", "Only expenses can be split."),
+        ("reversed", "A reversed transaction cannot be split."),
+        ("refunded", "Reverse the refunds of this transaction first."),
+        ("settled", "Splits that have been settled cannot be changed."),
+        ("over_total", "Reimbursable split sum cannot exceed the total amount."),
+    ],
+)
+def test_replace_splits_rejections_change_nothing(world: World, case: str, message: str) -> None:
+    tx, split_ids = split_expense(world)
+    splits = one_split("Asha", 10000)
+    if case == "unknown":
+        tx = "missing"
+    elif case == "income":
+        tx = world.svc.record_income(
+            dest_account_id=world.bank_a, category_id=world.salary, amount_minor=700, tx_date=DAY,
+            idempotency_key="inc",
+        )  # fmt: skip
+    elif case == "transfer":
+        tx = world.svc.record_transfer(
+            from_account_id=world.bank_a, to_account_id=world.bank_b, amount_minor=700, tx_date=DAY,
+            idempotency_key="xfer",
+        )  # fmt: skip
+    elif case == "reversed":
+        world.svc.reverse_entry(
+            journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="r"
+        )
+    elif case == "refunded":
+        world.svc.record_refund(
+            dest_account_id=world.bank_a, original_transaction_id=tx, amount_minor=1000, tx_date=DAY,
+            idempotency_key="ref",
+        )  # fmt: skip
+    elif case == "settled":
+        settle(world, split_ids[0], 10000, "settle")
+    elif case == "over_total":
+        splits = one_split("Asha", 120001)
+    before = (
+        counts(world.conn),
+        balances(world.conn),
+        split_rows(world.conn, tx) if case != "unknown" else [],
+    )
+    with pytest.raises(ValueError, match=message):
+        world.svc.replace_splits(tx, splits, "edit")
+    after = (
+        counts(world.conn),
+        balances(world.conn),
+        split_rows(world.conn, tx) if case != "unknown" else [],
+    )
+    assert after == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_after_recategorize_uses_new_category(world: World) -> None:
+    travel, travel_ledger = other_category(world)
+    tx = expense(world, "plain", 100000)
+    world.svc.recategorize(tx, travel, "rc")
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    assert world.svc.account_balance(travel_ledger) == 70000
+    assert world.svc.account_balance(world.dining_ledger) == 0
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 30000
+    assert world.svc.verify_integrity().is_clean
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [one_split("Asha", 30000), one_split("Asha", 50000)],
+        [one_split("Asha", 30000), []],
+        [[], [SplitShareSpec("Asha", None, 30000), SplitShareSpec("Ravi", None, 20000)]],
+        [one_split("Asha", 100000)],
+    ],
+)
+def test_reverse_after_split_edits_returns_every_balance_to_start(world: World, steps: list) -> None:
+    before = balances(world.conn)
+    tx = expense(world, "plain", 100000)
+    for number, specs in enumerate(steps):
+        world.svc.replace_splits(tx, specs, f"edit{number}")
+    world.svc.reverse_entry(journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="rev")
+    assert balances(world.conn) == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_retrying_original_expense_after_split_edit_returns_same_id(world: World) -> None:
+    specs = one_split("Asha", 40000)
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=specs,
+    )  # fmt: skip
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    before = counts(world.conn)
+    replay = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=specs,
+    )  # fmt: skip
+    assert replay == tx
+    assert counts(world.conn) == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_retrying_original_expense_with_different_splits_conflicts_after_edit(world: World) -> None:
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=one_split("Asha", 40000),
+    )  # fmt: skip
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    with pytest.raises(IdempotencyConflictError):
+        world.svc.record_expense(
+            source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+            idempotency_key="orig", splits=one_split("Asha", 30000),
+        )  # fmt: skip
+
+
+def expense_total(conn: sqlite3.Connection, first: date, last: date) -> int:
+    return conn.execute(
+        "SELECT COALESCE(SUM(l.signed_amount_minor), 0) FROM journal_lines l "
+        "JOIN journal_entries e ON e.id = l.journal_entry_id JOIN accounts a ON a.id = l.account_id "
+        "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date BETWEEN ? AND ?",
+        (first.isoformat(), last.isoformat()),
+    ).fetchone()[0]
+
+
+def test_split_edit_posts_adjustment_dated_with_the_expense(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    adjustment_date = world.conn.execute(
+        "SELECT entry_date FROM journal_entries WHERE idempotency_key = 'edit'"
+    ).fetchone()[0]
+    assert adjustment_date == DAY.isoformat()
+
+
+def test_january_expense_split_in_march_then_reversed_in_january_zeroes_both_months(world: World) -> None:
+    january, march = date(2026, 1, 15), date(2026, 3, 10)
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000,
+        tx_date=january, idempotency_key="jan",
+    )  # fmt: skip
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "march-edit")
+    assert expense_total(world.conn, january, january) == 70000
+    assert expense_total(world.conn, march, march) == 0
+    world.svc.reverse_entry(
+        journal_entry_id=entry_id(world.conn, tx), entry_date=january, idempotency_key="rev"
+    )
+    assert expense_total(world.conn, january, january) == 0
+    assert expense_total(world.conn, march, march) == 0
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_split_edit_is_the_adjustment_link_for_merchant_totals(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.conn.execute(
+        "UPDATE transactions SET merchant_id = ? WHERE id = ?",
+        (_insert_merchant(world.conn, "Cafe"), tx),
+    )
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    rows = world.conn.execute(_MERCHANT_TOTALS_SQL, (DAY.isoformat(), DAY.isoformat(), 10)).fetchall()
+    assert [(r["merchant"], r["spent_minor"]) for r in rows] == [("Cafe", 70000)]
+    assert world.svc.verify_integrity().is_clean
+
+
+def _insert_merchant(conn: sqlite3.Connection, name: str) -> str:
+    merchant_id = str(uuid.uuid4())
+    conn.execute("INSERT INTO merchants (id, canonical_name) VALUES (?, ?)", (merchant_id, name))
+    return merchant_id
+
+
+def test_migration_0009_keeps_existing_adjustments_unlinked(tmp_path: Path) -> None:
+    old_migrations = tmp_path / "old"
+    old_migrations.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name[:4] <= "0008":
+            shutil.copy(path, old_migrations / path.name)
+    conn = connect(tmp_path / "migrated.db")
+    apply_migrations(conn, old_migrations)
+    seed.seed_system_accounts(conn)
+    bank = chart.create_account(conn, name="Bank", account_class="ASSET", account_subtype="BANK_SAVINGS")
+    dining, ledger = chart.create_category(conn, name="Dining", category_type="EXPENSE")
+    LedgerService(conn).record_expense(
+        source_account_id=bank, category_id=dining, amount_minor=100000, tx_date=DAY, idempotency_key="e"
+    )
+    # An adjustment as the pre-0009 code posted it: a balanced STANDARD entry with no transaction row.
+    adjustment = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key) "
+        "VALUES (?, ?, 'STANDARD', 'old-adjustment')",
+        (adjustment, DAY.isoformat()),
+    )
+    for account, amount in ((ledger, 30000), (seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID, -30000)):
+        conn.execute(
+            "INSERT INTO journal_lines (id, journal_entry_id, account_id, signed_amount_minor, memo) "
+            "VALUES (?, ?, ?, ?, 'Split changed')",
+            (str(uuid.uuid4()), adjustment, account, amount),
+        )
+        conn.execute(
+            "UPDATE accounts SET current_balance_minor = current_balance_minor + ? WHERE id = ?",
+            (amount, account),
+        )
+    conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (adjustment,))
+    conn.commit()
+
+    assert apply_migrations(conn) == ["0009_adjustment_link"]
+    linked = conn.execute(
+        "SELECT adjusts_transaction_id FROM journal_entries WHERE id = ?", (adjustment,)
+    ).fetchone()[0]
+    assert linked is None
+    assert LedgerService(conn).verify_integrity().is_clean
+    conn.close()
+
+
+def category_totals_by_month(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
+    return {
+        (r[0], r[1]): r[2]
+        for r in conn.execute(
+            "SELECT substr(e.entry_date, 1, 7), a.name, SUM(l.signed_amount_minor) FROM journal_lines l "
+            "JOIN journal_entries e ON e.id = l.journal_entry_id JOIN accounts a ON a.id = l.account_id "
+            "WHERE e.status = 'POSTED' AND a.account_subtype = 'SYSTEM_CATEGORY' "
+            "GROUP BY substr(e.entry_date, 1, 7), a.name HAVING SUM(l.signed_amount_minor) != 0"
+        )
+    }
+
+
+def insert_linked_adjustment(
+    conn: sqlite3.Connection,
+    transaction_id: str,
+    entry_date: date,
+    key: str,
+    lines: list[tuple[str, int, str]],
+) -> str:
+    """A posted adjustment linked to a transaction, written by SQL as an older category edit would be."""
+    entry = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key, adjusts_transaction_id) "
+        "VALUES (?, ?, 'STANDARD', ?, ?)",
+        (entry, entry_date.isoformat(), key, transaction_id),
+    )
+    for account, amount, memo in lines:
+        conn.execute(
+            "INSERT INTO journal_lines (id, journal_entry_id, account_id, signed_amount_minor, memo) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), entry, account, amount, memo),
+        )
+        conn.execute(
+            "UPDATE accounts SET current_balance_minor = current_balance_minor + ? WHERE id = ?",
+            (amount, account),
+        )
+    conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (entry,))
+    return entry
+
+
+def test_category_edit_on_an_earlier_expense_is_dated_with_the_expense(world: World) -> None:
+    january = date(2026, 1, 15)
+    travel, _ = other_category(world)
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000,
+        tx_date=january, idempotency_key="jan",
+    )  # fmt: skip
+    world.svc.recategorize(tx, travel, "rc")
+    entry_date = world.conn.execute(
+        "SELECT entry_date FROM journal_entries WHERE idempotency_key = 'rc'"
+    ).fetchone()[0]
+    assert entry_date == january.isoformat()
+    assert category_totals_by_month(world.conn) == {("2026-01", "Travel"): 100000}
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_split_edit_after_an_older_later_dated_category_edit_stays_non_negative(world: World) -> None:
+    january, march = date(2026, 1, 15), date(2026, 3, 10)
+    travel, travel_ledger = other_category(world)
+    tx = expense(world, "jan", 100000)
+    world.conn.execute("UPDATE transactions SET transaction_date = ? WHERE id = ?", (january.isoformat(), tx))
+    insert_linked_adjustment(
+        world.conn, tx, march, f"recategorize:{tx}:1",
+        [(world.dining_ledger, -100000, "Recategorized from"), (travel_ledger, 100000, "Recategorized to")],
+    )  # fmt: skip
+    world.conn.execute(
+        "UPDATE transactions SET category_id = ?, counterparty_account_id = ? WHERE id = ?",
+        (travel, travel_ledger, tx),
+    )
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "split")
+    split_date = world.conn.execute(
+        "SELECT entry_date FROM journal_entries WHERE idempotency_key = 'split'"
+    ).fetchone()[0]
+    assert split_date == march.isoformat()
+    totals = category_totals_by_month(world.conn)
+    assert ("2026-01", "Travel") not in totals
+    assert totals[("2026-03", "Travel")] == 70000
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_changing_or_clearing_the_adjustment_link_of_a_posted_entry_is_refused(world: World) -> None:
+    travel, _ = other_category(world)
+    tx = expense(world, "e", 1000)
+    other_tx = expense(world, "other", 1000)
+    world.svc.recategorize(tx, travel, "rc")
+    entry = world.conn.execute("SELECT id FROM journal_entries WHERE idempotency_key = 'rc'").fetchone()[0]
+    for value in (None, other_tx):
+        with pytest.raises(sqlite3.IntegrityError, match="IMMUTABILITY_ERROR"):
+            world.conn.execute(
+                "UPDATE journal_entries SET adjusts_transaction_id = ? WHERE id = ?", (value, entry)
+            )
+
+
+def test_provisional_entry_still_becomes_committed(world: World) -> None:
+    tx = expense(world, "prov", 1000, is_provisional=True)
+    entry = entry_id(world.conn, tx)
+    world.conn.execute("UPDATE journal_entries SET is_provisional = 0 WHERE id = ?", (entry,))
+    row = world.conn.execute("SELECT is_provisional FROM journal_entries WHERE id = ?", (entry,)).fetchone()
+    assert row[0] == 0
+
+
+def test_migration_0009_links_existing_category_edits_only(tmp_path: Path) -> None:
+    old_migrations = tmp_path / "old"
+    old_migrations.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name[:4] <= "0008":
+            shutil.copy(path, old_migrations / path.name)
+    conn = connect(tmp_path / "linked.db")
+    apply_migrations(conn, old_migrations)
+    seed.seed_system_accounts(conn)
+    bank = chart.create_account(conn, name="Bank", account_class="ASSET", account_subtype="BANK_SAVINGS")
+    dining, ledger = chart.create_category(conn, name="Dining", category_type="EXPENSE")
+    tx = LedgerService(conn).record_expense(
+        source_account_id=bank, category_id=dining, amount_minor=100000, tx_date=DAY, idempotency_key="e"
+    )
+    category_edit = f"recategorize:{tx}:1"
+    unknown_edit = f"recategorize:{uuid.uuid4()}:1"
+    for key in (category_edit, unknown_edit, "old-adjustment"):
+        entry = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key) "
+            "VALUES (?, ?, 'STANDARD', ?)",
+            (entry, DAY.isoformat(), key),
+        )
+        for account, amount in ((ledger, 30000), (seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID, -30000)):
+            conn.execute(
+                "INSERT INTO journal_lines (id, journal_entry_id, account_id, signed_amount_minor, memo) "
+                "VALUES (?, ?, ?, ?, 'Split changed')",
+                (str(uuid.uuid4()), entry, account, amount),
+            )
+            conn.execute(
+                "UPDATE accounts SET current_balance_minor = current_balance_minor + ? WHERE id = ?",
+                (amount, account),
+            )
+        conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (entry,))
+    conn.commit()
+
+    assert apply_migrations(conn) == ["0009_adjustment_link"]
+    linked = dict(
+        conn.execute(
+            "SELECT idempotency_key, adjusts_transaction_id FROM journal_entries "
+            "WHERE idempotency_key IN (?, ?, ?)",
+            (category_edit, unknown_edit, "old-adjustment"),
+        ).fetchall()
+    )
+    assert linked == {category_edit: tx, unknown_edit: None, "old-adjustment": None}
+    assert LedgerService(conn).verify_integrity().is_clean
+    conn.close()

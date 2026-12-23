@@ -98,20 +98,23 @@ async def patch_transaction(
     transaction_id: str,
     body: TransactionPatchIn,
     conn: Conn,
-    clock: ClockDep,
     _: DeviceId,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict:
     version = parse_if_match_version(if_match, "transaction")
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
-        raise ApiError(422, "VALIDATION_ERROR", "Provide at least one of notes, tax_section, category_id.")
-    if changes.get("tax_section", "") is None or changes.get("category_id", "") is None:
-        raise ApiError(422, "VALIDATION_ERROR", "tax_section and category_id cannot be null.")
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Provide at least one of notes, tax_section, category_id, splits."
+        )
+    if any(changes.get(name, "") is None for name in ("tax_section", "category_id", "splits")):
+        raise ApiError(422, "VALIDATION_ERROR", "tax_section, category_id and splits cannot be null.")
+    if "splits" in changes:
+        changes["splits"] = _split_specs(changes["splits"])
     if queries.get_transaction(conn, transaction_id) is None:
         raise not_found("Transaction")
     try:
-        record = queries.apply_transaction_patch(conn, transaction_id, version, changes, clock().date())
+        record = queries.apply_transaction_patch(conn, transaction_id, version, changes)
     except queries.VersionConflictError as conflict:
         raise ApiError(
             409,

@@ -253,9 +253,11 @@ class LedgerService:
             "e_date": tx_date.isoformat(),
             "account_id": source_account_id,
             "amount_minor": amount_minor,
-            "user_share_minor": amount_minor - owed,
             **self._ledger_line_identity(category_id, amount_minor - owed),
         }
+        if owed > 0:
+            # Splits can be edited later, so match the pending line as first posted instead.
+            identity[f"{_LINE_PREFIX}{seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID}"] = owed
         return self._run(idempotency_key, build, identity)
 
     def record_income(
@@ -480,24 +482,23 @@ class LedgerService:
             identity,
         )
 
-    def recategorize(
-        self, transaction_id: str, new_category_id: str, entry_date: date, idempotency_key: str
-    ) -> str:
+    def recategorize(self, transaction_id: str, new_category_id: str, idempotency_key: str) -> str:
         """Move the user's share of an EXPENSE/INCOME transaction to another category.
 
-        Posts a balanced STANDARD adjustment entry (no new ``transactions`` row) and repoints the
-        transaction. Returns ``transaction_id``; the same category or a replayed key is a no-op.
+        Posts a balanced STANDARD adjustment entry (no new ``transactions`` row), dated by
+        ``_adjustment_date``, and repoints the transaction. Returns ``transaction_id``; the same
+        category or a replayed key is a no-op.
         """
-        _check_date(entry_date, "entry_date")
         if not isinstance(idempotency_key, str) or not idempotency_key:
             raise ValueError("idempotency_key must be a non-empty string.")
         with transaction(self.conn):
             adjustment = self.conn.execute(
-                "SELECT id, entry_type, entry_date FROM journal_entries WHERE idempotency_key = ?",
+                "SELECT id, entry_type, adjusts_transaction_id FROM journal_entries "
+                "WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
             if adjustment is not None:
-                self._check_adjustment_replay(adjustment, transaction_id, new_category_id, entry_date)
+                self._check_adjustment_replay(adjustment, transaction_id, new_category_id)
                 return transaction_id
             original = self._recategorizable(transaction_id)
             if original["category_id"] == new_category_id:
@@ -510,7 +511,12 @@ class LedgerService:
                     LineSpec(old_ledger, -moved, "Recategorized from"),
                     LineSpec(new_ledger, moved, "Recategorized to"),
                 )
-                self._post_adjustment(entry_date, idempotency_key, lines)
+                self._post_adjustment(
+                    self._adjustment_date(transaction_id, original["transaction_date"]),
+                    idempotency_key,
+                    transaction_id,
+                    lines,
+                )
             self.conn.execute(
                 "UPDATE transactions SET category_id = ?, counterparty_account_id = ?, "
                 "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -518,9 +524,41 @@ class LedgerService:
             )
         return transaction_id
 
-    def _check_adjustment_replay(
-        self, entry: sqlite3.Row, transaction_id: str, new_category_id: str, entry_date: date
-    ) -> None:
+    def replace_splits(self, transaction_id: str, splits: list[SplitShareSpec], idempotency_key: str) -> str:
+        """Replace the reimbursable splits of an EXPENSE, moving the user's share to match.
+
+        The adjustment is dated by ``_adjustment_date``, so an edit counts in the expense's month. Posts a
+        balanced STANDARD adjustment entry only when the user's share changes, then rewrites the
+        ``reimbursable_splits`` rows. Returns ``transaction_id``. Version checks belong to the caller.
+        """
+        if not isinstance(idempotency_key, str) or not idempotency_key:
+            raise ValueError("idempotency_key must be a non-empty string.")
+        with transaction(self.conn):
+            current = self._splittable(transaction_id)
+            specs = _check_splits(splits, current["amount_minor"])
+            new_share = current["amount_minor"] - sum(spec.owed_amount_minor for spec in specs)
+            moved = new_share - current["user_share_minor"]
+            if moved != 0:
+                lines = (
+                    LineSpec(current["counterparty_account_id"], moved, "Split changed"),
+                    LineSpec(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID, -moved, "Split changed"),
+                )
+                self._post_adjustment(
+                    self._adjustment_date(transaction_id, current["transaction_date"]),
+                    idempotency_key,
+                    transaction_id,
+                    lines,
+                )
+            self.conn.execute("DELETE FROM reimbursable_splits WHERE transaction_id = ?", (transaction_id,))
+            self._insert_splits(transaction_id, specs)
+            self.conn.execute(
+                "UPDATE transactions SET user_share_minor = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+                (new_share, transaction_id),
+            )
+        return transaction_id
+
+    def _check_adjustment_replay(self, entry: sqlite3.Row, transaction_id: str, new_category_id: str) -> None:
         tx = self.conn.execute(
             "SELECT transaction_type, user_share_minor FROM transactions WHERE id = ?", (transaction_id,)
         ).fetchone()
@@ -532,7 +570,9 @@ class LedgerService:
             "AND ABS(signed_amount_minor) = ?",
             (entry["id"], new_ledger, tx["user_share_minor"]),
         ).fetchone()
-        if entry["entry_type"] != "STANDARD" or entry["entry_date"] != entry_date.isoformat() or not moved:
+        linked = entry["adjusts_transaction_id"]
+        other_transaction = linked is not None and linked != transaction_id
+        if entry["entry_type"] != "STANDARD" or other_transaction or not moved:
             raise IdempotencyConflictError(_CONFLICT_MESSAGE)
 
     # ------------------------------------------------------------------- reads
@@ -636,12 +676,28 @@ class LedgerService:
             plan.after(tx_id)
         return tx_id
 
-    def _post_adjustment(self, entry_date: date, idempotency_key: str, lines: tuple[LineSpec, ...]) -> None:
+    def _adjustment_date(self, transaction_id: str, transaction_date: str) -> date:
+        """Date for a correction to this transaction: its own date, or a later one if an older edit was.
+
+        A category edit posted in a later month moved the user's share into the new category from that
+        date, so the next correction must not be dated earlier, or that category would go negative in
+        between.
+        """
+        own = date.fromisoformat(transaction_date)
+        latest = self.conn.execute(
+            "SELECT MAX(entry_date) FROM journal_entries WHERE adjusts_transaction_id = ?", (transaction_id,)
+        ).fetchone()[0]
+        return max(own, date.fromisoformat(latest)) if latest is not None else own
+
+    def _post_adjustment(
+        self, entry_date: date, idempotency_key: str, transaction_id: str, lines: tuple[LineSpec, ...]
+    ) -> None:
         entry_id = str(uuid.uuid4())
         self.conn.execute(
-            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key) "
-            "VALUES (?, ?, 'STANDARD', ?)",
-            (entry_id, entry_date.isoformat(), idempotency_key),
+            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key, "
+            "adjusts_transaction_id) "
+            "VALUES (?, ?, 'STANDARD', ?, ?)",
+            (entry_id, entry_date.isoformat(), idempotency_key, transaction_id),
         )
         for line in lines:
             self._insert_line(entry_id, line)
@@ -650,7 +706,7 @@ class LedgerService:
     def _recategorizable(self, transaction_id: str) -> sqlite3.Row:
         row = self.conn.execute(
             "SELECT t.id, t.category_id, t.counterparty_account_id, t.user_share_minor, t.transaction_type, "
-            "t.review_status, e.entry_type FROM transactions t "
+            "t.transaction_date, t.review_status, e.entry_type FROM transactions t "
             "JOIN journal_entries e ON e.id = t.journal_entry_id WHERE t.id = ?",
             (transaction_id,),
         ).fetchone()
@@ -663,14 +719,39 @@ class LedgerService:
             raise ValueError("Only expense and income transactions can be recategorized.")
         if row["review_status"] == "SUPERSEDED":
             raise ValueError("A reversed transaction cannot be recategorized.")
+        if self._has_live_refund(transaction_id):
+            raise ValueError("Reverse the refunds of this transaction first.")
+        return row
+
+    def _splittable(self, transaction_id: str) -> sqlite3.Row:
+        row = self.conn.execute(
+            "SELECT t.id, t.amount_minor, t.user_share_minor, t.counterparty_account_id, t.transaction_type, "
+            "t.transaction_date, t.review_status, e.entry_type FROM transactions t "
+            "JOIN journal_entries e ON e.id = t.journal_entry_id WHERE t.id = ?",
+            (transaction_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown transaction.")
+        if row["transaction_type"] != "EXPENSE" or row["entry_type"] not in _EXPENSE_ENTRY_TYPES:
+            raise ValueError("Only expenses can be split.")
+        if row["review_status"] == "SUPERSEDED":
+            raise ValueError("A reversed transaction cannot be split.")
+        if self._has_live_refund(transaction_id):
+            raise ValueError("Reverse the refunds of this transaction first.")
         if self._exists(
+            "SELECT 1 FROM reimbursable_splits WHERE transaction_id = ? AND settled_amount_minor > 0",
+            transaction_id,
+        ):
+            raise ValueError("Splits that have been settled cannot be changed.")
+        return row
+
+    def _has_live_refund(self, transaction_id: str) -> bool:
+        return self._exists(
             "SELECT 1 FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
             "WHERE t.linked_transaction_id = ? AND e.entry_type = 'REFUND' "
             "AND t.review_status != 'SUPERSEDED'",
             transaction_id,
-        ):
-            raise ValueError("Reverse the refunds of this transaction first.")
-        return row
+        )
 
     def _insert_line(self, entry_id: str, line: LineSpec) -> None:
         self.conn.execute(
@@ -827,17 +908,20 @@ class LedgerService:
         ).fetchall()
         if any(r["account_class"] in ("ASSET", "LIABILITY") and not r["is_active"] for r in rows):
             raise ValueError("Reopen the account before reversing this entry.")
-        # Recategorization moved the user share to the transaction's current category ledger account;
-        # the reversal must credit that account, not the one the entry was first posted to.
-        current_ledger = original["counterparty_account_id"]
-        lines = tuple(
-            LineSpec(
-                current_ledger if r["account_class"] in ("EXPENSE", "INCOME") else r["account_id"],
-                -r["signed_amount_minor"],
-                r["memo"],
+        if original["transaction_type"] == "EXPENSE" and original["entry_type"] in _EXPENSE_ENTRY_TYPES:
+            lines = self._expense_reversal_lines(original, rows)
+        else:
+            # Recategorization moved the user share to the transaction's current category ledger account;
+            # the reversal must credit that account, not the one the entry was first posted to.
+            current_ledger = original["counterparty_account_id"]
+            lines = tuple(
+                LineSpec(
+                    current_ledger if r["account_class"] in ("EXPENSE", "INCOME") else r["account_id"],
+                    -r["signed_amount_minor"],
+                    r["memo"],
+                )
+                for r in rows
             )
-            for r in rows
-        )
         flipped = "CREDIT" if original["direction"] == "DEBIT" else "DEBIT"
         return PostingPlan(
             entry_type="REVERSAL",
@@ -860,6 +944,22 @@ class LedgerService:
             after=lambda _tx_id: self._supersede(original["id"]),
         )
 
+    def _expense_reversal_lines(self, original: sqlite3.Row, rows: list[sqlite3.Row]) -> tuple[LineSpec, ...]:
+        """Reverse an expense from its current state, because split edits and recategorizations move money."""
+        pending = seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID
+        lines = [
+            LineSpec(r["account_id"], -r["signed_amount_minor"], r["memo"])
+            for r in rows
+            if r["account_class"] in _FUNDING_CLASSES and r["account_id"] != pending
+        ]
+        share = original["user_share_minor"]
+        if share > 0:
+            lines.append(LineSpec(original["counterparty_account_id"], -share, "User share"))
+        owed = original["amount_minor"] - share
+        if owed > 0:
+            lines.append(LineSpec(pending, -owed, "Pending reimbursements"))
+        return tuple(lines)
+
     def _reversible_entry(self, journal_entry_id: str) -> sqlite3.Row:
         original = self.conn.execute(
             "SELECT t.*, e.entry_type, e.status FROM journal_entries e "
@@ -874,12 +974,7 @@ class LedgerService:
             "SELECT 1 FROM journal_entries WHERE reverses_journal_entry_id = ?", journal_entry_id
         ):
             raise ValueError("Entry has already been reversed.")
-        if self._exists(
-            "SELECT 1 FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
-            "WHERE t.linked_transaction_id = ? AND e.entry_type = 'REFUND' "
-            "AND t.review_status != 'SUPERSEDED'",
-            original["id"],
-        ):
+        if self._has_live_refund(original["id"]):
             raise ValueError("Reverse the refunds of this transaction first.")
         if self._exists(
             "SELECT 1 FROM reimbursable_splits WHERE transaction_id = ? AND settled_amount_minor > 0",

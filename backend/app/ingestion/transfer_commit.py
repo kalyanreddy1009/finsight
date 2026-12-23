@@ -142,7 +142,9 @@ def _live_transaction(conn: sqlite3.Connection, tx_id: str | None) -> sqlite3.Ro
         return None
     return conn.execute(
         "SELECT t.id, t.journal_entry_id, t.account_id, t.counterparty_account_id, t.transaction_date, "
-        "e.entry_type FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
+        "e.entry_type, EXISTS (SELECT 1 FROM reimbursable_splits s WHERE s.transaction_id = t.id) "
+        "AS has_splits "
+        "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
         "WHERE t.id = ? AND t.review_status NOT IN ('SUPERSEDED', 'PROVISIONAL') AND e.status = 'POSTED'",
         (tx_id,),
     ).fetchone()
@@ -174,7 +176,7 @@ def _fits(live: sqlite3.Row, account: str, target: str, claimed: set[str]) -> bo
         return {live["account_id"], live["counterparty_account_id"]} == {account, target} and (
             live["id"] not in claimed
         )
-    return live["entry_type"] == "STANDARD" and live["account_id"] == target
+    return live["entry_type"] == "STANDARD" and live["account_id"] == target and not live["has_splits"]
 
 
 def _post_transfer(

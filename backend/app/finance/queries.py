@@ -296,9 +296,8 @@ def apply_transaction_patch(
     transaction_id: str,
     expected_version: int,
     changes: dict[str, Any],
-    today: date,
 ) -> Record:
-    """Apply notes / tax_section / category_id changes if the version still matches (atomic)."""
+    """Apply notes / tax_section / category_id / splits changes if the version still matches (atomic)."""
     with transaction(conn):
         current = get_transaction(conn, transaction_id)
         if current is None:
@@ -309,8 +308,11 @@ def apply_transaction_patch(
             LedgerService(conn).recategorize(
                 transaction_id,
                 changes["category_id"],
-                today,
                 f"recategorize:{transaction_id}:{expected_version}",
+            )
+        if "splits" in changes:
+            LedgerService(conn).replace_splits(
+                transaction_id, changes["splits"], f"splits:{transaction_id}:{expected_version}"
             )
         notes = changes.get("notes", current["notes"])
         tax_section = changes.get("tax_section", current["tax_section"])
