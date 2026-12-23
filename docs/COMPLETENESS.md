@@ -2,7 +2,7 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4 and SPEC-11.9 were updated later, last at `7985ea1` on 2026-12-24.
 
 Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 79 | 46 | 44 | 13 |
+| SPEC (architecture spec §1-§13) | 84 | 41 | 44 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -95,8 +95,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.1.3 | Short-lived access tokens | Done | backend/app/core/security.py:17; backend/app/core/security.py:56 | 15 minutes. |
 | SPEC-5.1.4 | Refresh-token rotation with reuse detection | Done | backend/app/core/security.py:18; backend/tests/test_api_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_device | |
 | SPEC-5.1.5 | Instant remote revocation of a device | Done | backend/app/api/v1/auth.py:178; backend/app/api/auth_service.py:89; backend/tests/test_api_auth.py::test_device_list_and_revoke_other_device | |
-| SPEC-5.2.1 | Account CRUD for bank, card, cash, loan, investment and clearing accounts | Partial | backend/app/api/v1/accounts.py:12; backend/app/api/v1/accounts.py:17 | GET and POST only. No update or delete. |
-| SPEC-5.2.2 | Billing day, due day and credit limit per card | Partial | backend/app/api/v1/accounts.py:38; backend/app/database/migrations/0001_initial.sql:48 | `billing_day` and `credit_limit_minor` are accepted. Due day is not exposed in the create request (checked in accounts.py:30-45 only). |
+| SPEC-5.2.1 | Account CRUD for bank, card, cash, loan, investment and clearing accounts | Done | backend/app/api/v1/accounts.py (`create_account` and the PATCH route); backend/tests/test_api_accounts.py::test_closing_at_zero_balance_then_reopening | Accounts are closed at zero balance, not deleted, because the ledger is append-only. No web screen for editing or closing yet. |
+| SPEC-5.2.2 | Billing day, due day and credit limit per card | Done | backend/app/api/v1/schemas.py:75; backend/app/api/v1/accounts.py:58; backend/tests/test_api_accounts.py::test_list_includes_due_day | |
 | SPEC-5.3.1 | Statement files stored encrypted with AES-256-GCM | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_saved_file_on_disk_does_not_contain_plaintext | One master key for all files, not a unique key per file (see SPEC-7.1.4). |
 | SPEC-5.3.2 | Parser provenance stored on each statement | Done | backend/app/ingestion/pipeline.py:368; backend/app/database/migrations/0001_initial.sql:96 | Parser name, version and fingerprint are stored. |
 | SPEC-5.4.1 | Layout fingerprint halts import on drift | Partial | backend/app/ingestion/drift_guard.py:43; backend/tests/test_pipeline.py::test_layout_drift_halts_and_writes_nothing | CSV headers only (backend/app/ingestion/csv_parser.py:228). No PDF page fingerprint. |
@@ -182,7 +182,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
 | SPEC-9.1.1 | Known merchants and balances use deterministic code, not AI | Done | backend/app/ingestion/rule_categorizer.py:148; backend/app/finance/safe_to_spend.py:28 | |
-| SPEC-9.1.2 | Offline natural-language Q&A translates questions into read-only SQL templates | Partial | backend/app/ai/assistant.py:157; backend/app/api/v1/ai.py:88 | The local model answers from precomputed facts, with no SQL templates. A tool-calling assistant over the MCP tools is planned as milestone R2 (task brief), so this stays Partial. |
+| SPEC-9.1.2 | Offline natural-language Q&A translates questions into read-only SQL templates | Done | backend/app/ai/tool_agent.py (`tool_dialogue`); backend/app/api/v1/ai.py (`chat`); backend/tests/test_tool_agent.py | The local model picks from read-only tools with fixed queries; it never writes SQL. Scores and limits: `docs/EVALUATION.md`. |
 | SPEC-9.1.3 | Cloud multi-month coaching | Not done | see SPEC-3.1.11 | |
 | SPEC-9.2.1 | Insight schema limits: 160-char headline, 5 observations, 4 actions | Done | backend/app/ai/privacy_filter.py:23; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_more_than_five_observations; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_headline_longer_than_160_chars | |
 | SPEC-9.2.2 | Cloud payload strips names and raw narrations | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_payload_has_exactly_the_five_spec_top_level_keys | Payload builder exists but no cloud call uses it. |
@@ -217,7 +217,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.1 | `POST /auth/device-register` issues a device key and refresh token | Partial | backend/app/api/v1/auth.py:86; backend/app/api/v1/auth.py:106 | Replaced by `/auth/setup` and `/auth/login`. No device key (SPEC-5.1.2). |
 | SPEC-11.2 | `POST /auth/device-revoke` | Done | backend/app/api/v1/auth.py:178 | |
 | SPEC-11.3 | `GET /dashboard/summary` | Done | backend/app/api/v1/dashboard.py:10; backend/tests/test_api_dashboard.py::test_dashboard_numbers_for_a_known_ledger | |
-| SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Partial | backend/app/api/v1/accounts.py:12; backend/app/api/v1/accounts.py:17 | No Idempotency-Key handling on POST. |
+| SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Done | backend/app/api/v1/accounts.py:36; backend/tests/test_api_accounts.py::test_replay_with_same_key_returns_the_same_account_once | |
 | SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Partial | backend/app/api/v1/statements.py:137 | Dedup works. CSV only. |
 | SPEC-11.6 | `GET /statements/{id}/review` | Done | backend/app/api/v1/statements.py:160 | |
 | SPEC-11.7 | `POST /statements/{id}/commit` with Idempotency-Key | Done | backend/app/api/v1/statements.py:187; backend/tests/test_api_statements.py | |
@@ -319,9 +319,8 @@ Backend
 - SPEC-2.1.15: renewal alerts.
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
-- SPEC-11.4 / SPEC-11.9 / SPEC-11.12 / SPEC-11.14: Idempotency-Key on accounts, split editing on PATCH, path form of tax summary, idempotency on AI routes.
+- SPEC-11.12 / SPEC-11.14: path form of tax summary, idempotency on AI routes.
 - SPEC-2.1.4 / SPEC-2.1.5 / SPEC-5.11.1: automatic tax tagging, export, report output.
-- SPEC-5.2.1: account update and delete endpoints.
 - SPEC-5.1.2: device public-key registration.
 - SPEC-4.1.2: rate limiting beyond login.
 
@@ -329,7 +328,6 @@ AI
 - SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.
 - SPEC-3.1.7 / SPEC-7.1.13 / SPEC-5.6.2: ONNX categorizer.
 - SPEC-3.1.9: the default model differs from the spec.
-- SPEC-9.1.2: tool-calling assistant (planned R2).
 
 Web
 - UIV3-2.2 to UIV3-2.6: token values differ from ui-v3-spec.md.
