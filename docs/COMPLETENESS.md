@@ -2,7 +2,7 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4 and SPEC-11.9 were updated later, last at `7985ea1` on 2026-12-24.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, last at `7985ea1` on 2026-12-24.
 
 Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 84 | 41 | 44 | 13 |
+| SPEC (architecture spec §1-§13) | 86 | 39 | 44 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -40,7 +40,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Not done | `grep -rn "open_and_unlock_pdf\|PDFPasswordVault" backend/app` finds only backend/app/ingestion/password_vault.py | No caller. PDFs are rejected with NO_PARSER (backend/app/ingestion/pipeline.py:475). |
 | SPEC-2.1.3 | P2P split routes friend shares to a receivable; settlement links an incoming credit | Done | backend/app/finance/ledger_service.py:197; backend/app/finance/ledger_service.py:424; backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | Settlement is a user-initiated link (backend/app/api/v1/splits.py:20), not automatic UPI matching. |
 | SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Partial | backend/app/finance/plan_queries.py:377; backend/tests/test_api_plan.py::test_new_expense_takes_the_default_tax_section_of_its_category | Only the category default and manual tags exist. No rule-based auto-tagging was found. |
-| SPEC-2.1.5 | One-tap financial-year tax summary export | Partial | backend/app/api/v1/tax.py:17 | JSON summary only, no export file. |
+| SPEC-2.1.5 | One-tap financial-year tax summary export | Partial | backend/app/api/v1/tax.py (`tax_summary_export`); backend/app/finance/tax_export.py | The API returns the CSV. The web app has no export button yet. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
 | SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md:28 lists it as not built. |
 | SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:27; backend/app/finance/xirr_engine.py:81; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md:28). |
@@ -111,7 +111,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.8.3 | Threshold breach alerts for budgets | Partial | backend/app/finance/insights.py:23; backend/app/finance/insights.py:225 | Highlights fire at a fixed 90%. The per-category `alert_threshold_pct` (backend/app/database/migrations/0001_initial.sql:223) is not used. |
 | SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Not done | recurring rules are user-entered (backend/app/finance/plan_queries.py:314); no detector found | |
 | SPEC-5.10.1 | Net-worth history | Partial | backend/app/ingestion/statement_commit.py:311; backend/app/finance/queries.py:321 | Balance snapshots are written at commit. Only the current net worth is served. |
-| SPEC-5.11.1 | Fiscal-year tax report by section | Partial | backend/app/api/v1/tax.py:17 | JSON summary with limits, no report output. |
+| SPEC-5.11.1 | Fiscal-year tax report by section | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`, `tax_summary_export`); backend/app/finance/tax_export.py | Itemised by section, as JSON and CSV. |
 | SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
 | SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py:119; backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
 | SPEC-5.12.3 | Consent verification before cloud calls | Not done | `grep -rn -i "consent" backend/app --include=*.py` finds nothing | No cloud path. |
@@ -225,7 +225,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.9 | `PATCH /transactions/{id}` with If-Match version | Done | backend/app/api/v1/transactions.py (`patch_transaction`); backend/app/finance/ledger_service.py (`replace_splits`); backend/tests/test_api_ledger.py::test_patch_category_and_splits_together | Notes, tax section, category and splits. Corrections are dated with the transaction. Splits that add up to the full amount are allowed (owner decision). No web screen for editing splits yet. Known limitation: if a category edit was posted in a later month before migration 0009, reversing that expense on its own date leaves category figures off in both months; month totals stay right. |
 | SPEC-11.10 | `POST /splits/{id}/settle` with Idempotency-Key | Done | backend/app/api/v1/splits.py:20; backend/tests/test_api_ledger.py::test_settle_split_flow | |
 | SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
-| SPEC-11.12 | `GET /tax/summary/{fy}` | Partial | backend/app/api/v1/tax.py:17 | Served as `/tax/summary?fy=`, path segment not used. |
+| SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
 | SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
 | SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Split into `/ai/chat` and `/ai/insight`. No Idempotency-Key, no cloud route. |
 | SPEC-11.15 | `POST /sync/push` and `GET /sync/pull` | Out of scope | CLAUDE.md:16-19 | Sync deferred. |
@@ -319,8 +319,8 @@ Backend
 - SPEC-2.1.15: renewal alerts.
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
-- SPEC-11.12 / SPEC-11.14: path form of tax summary, idempotency on AI routes.
-- SPEC-2.1.4 / SPEC-2.1.5 / SPEC-5.11.1: automatic tax tagging, export, report output.
+- SPEC-11.14: idempotency on AI routes.
+- SPEC-2.1.4: automatic tax tagging.
 - SPEC-5.1.2: device public-key registration.
 - SPEC-4.1.2: rate limiting beyond login.
 
@@ -330,6 +330,7 @@ AI
 - SPEC-3.1.9: the default model differs from the spec.
 
 Web
+- SPEC-2.1.5: tax export button.
 - UIV3-2.2 to UIV3-2.6: token values differ from ui-v3-spec.md.
 - UIV3-2.9: panel radius.
 - UIV3-4.5: "Overspent" state in the income line.
