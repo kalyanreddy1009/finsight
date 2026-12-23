@@ -265,9 +265,12 @@ def _period_arguments(expected: Row, call: me.CallOutcome, as_of: date) -> Row |
     """A monthly_summary call as the dates of its month, when the expected call gives dates."""
     if call.name != "monthly_summary" or "start_date" not in expected or call.arguments is None:
         return call.arguments
+    month = call.arguments.get("month")
+    if month is None:
+        month = as_of.strftime("%Y-%m")
     try:
-        first = date.fromisoformat(_normal(call.arguments.get("month") or as_of.replace(day=1).isoformat()))
-    except (TypeError, ValueError):
+        first = date.fromisoformat(f"{month}-01")
+    except ValueError:
         return call.arguments
     last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
     return {"start_date": first.isoformat(), "end_date": last.isoformat()}

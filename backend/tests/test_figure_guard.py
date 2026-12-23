@@ -498,24 +498,83 @@ def test_a_slip_in_what_is_left_is_put_right() -> None:
     assert fixed == "Budget ₹18,157.65, spent ₹12,067.56, leaving ₹6,090.09."
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "₹100 - ₹10 + ₹5 = ₹15",
+        "₹100 \u2212 ₹10 + ₹5 = ₹15",
+        "3 x ₹10 + ₹5 = ₹15",
+        "3 \u00d7 **₹10** + ₹5 = ₹15",
+        "500 + ₹10 + ₹5 = ₹15",
+        "₹100 minus ₹10 + ₹5 = ₹15",
+        "₹10 + ₹5 = ₹15 x 2",
+        "Income ₹10 + ₹5 = ₹15",
+    ],
+)
+def test_part_of_a_longer_calculation_is_not_a_sum(answer: str) -> None:
+    result = json.dumps({"items": [{"spent_minor": n * 100} for n in (100, 10, 5)]})
+    assert "₹15" in [
+        figure.text for figure in unsupported_figures(answer, collect_evidence("?", (), [result]))
+    ]
+
+
+@pytest.mark.parametrize("lead", ["", "- ", "- Food: ", "* **Food:** ", "1. Food: ", "Total: "])
+def test_a_sum_in_a_list_line_is_accepted(lead: str) -> None:
+    result = json.dumps({"items": [{"spent_minor": 1_000}, {"spent_minor": 500}]})
+    assert unsupported_figures(f"{lead}₹10 + ₹5 = ₹15", collect_evidence("?", (), [result])) == []
+
+
+@pytest.mark.parametrize(
+    ("minor", "answer"),
+    [
+        ((10_400_000, 5_000), "₹1 lakh + ₹50 = ₹1,00,050"),
+        ((1_090_000, 50_000), "You spent about ₹10,000 + ₹500 = ₹10,500"),
+        ((1_200_000, 50_000), "Over ₹10,000 + ₹500 = ₹10,500"),
+        ((1_000_049, 50_000), "₹10,000 + ₹500 = ₹10,500"),
+    ],
+)
+def test_a_sum_of_rounded_parts_is_refused(minor: tuple[int, int], answer: str) -> None:
+    result = json.dumps({"items": [{"spent_minor": n} for n in minor]})
+    assert unsupported_figures(answer, collect_evidence("?", (), [result])) != []
+
+
+@pytest.mark.parametrize(
+    ("known", "answer"),
+    [
+        ((1_000_000, 1_200_000), "Your budget is ₹10,000 and you spent ₹12,000, so ₹2,100 is left."),
+        ((1_000_000, 1_200_000), "You spent ₹12,000 against a ₹10,000 budget, leaving ₹2,100."),
+        ((2_000_000, 2_500_000), "You earned ₹20,000 and spent ₹25,000, leaving ₹5,100."),
+        ((10_000_000, 40_000), "Rent was ₹1,00,000 and water ₹400. The remaining bill total is ₹1,00,400."),
+        ((1_000_000, 900_000), "Budget ₹10,000, spent ₹9,000 on bachche, ₹1,100."),
+    ],
+)
+def test_a_figure_that_is_not_what_is_left_is_not_rewritten(known: tuple[int, int], answer: str) -> None:
+    result = json.dumps({"limit_minor": known[0], "spent_minor": known[1]})
+    assert with_exact_differences(answer, collect_evidence("?", (), [result])) == answer
+
+
+@pytest.mark.parametrize("question", ["Did I pay ₹5000 to Ravi?"])
+def test_cannot_elsewhere_does_not_confirm_the_amount_asked_about(question: str) -> None:
+    evidence = collect_evidence(question, (), [SPEND])
+    assert unsupported_figures("I cannot say why, but you paid ₹5,000 to Ravi.", evidence) != []
+
+
 LIST = "Food:\n- 1 May: ₹18,157.65\n- 2 May: ₹12,067.56\n- 3 May: ₹18,157.65\n"
 
 
-@pytest.mark.parametrize("cut", ["₹3", "₹3,", "₹12,0", "₹633.7"])
-def test_an_unfinished_last_line_is_left_out_and_the_reader_is_told(cut: str) -> None:
-    shortened = without_cut_off_line(f"{LIST}- 4 May: {cut}", collect_evidence("Food?", (), [SPEND]))
+@pytest.mark.parametrize("cut", ["- 4 May: ₹3", "- 4 May: ₹12,0", "- 4 M", "- 4 May: ₹18,157.65"])
+def test_the_unfinished_last_line_is_left_out_and_the_reader_is_told(cut: str) -> None:
+    shortened = without_cut_off_line(LIST + cut, collect_evidence("Food?", (), [SPEND]))
     assert shortened == f"{LIST}\nThe list is longer, but my answer was cut short here."
 
 
 @pytest.mark.parametrize(
     "answer",
     [
-        f"{LIST}- 4 May: ₹12,000 (Cash)",
-        f"{LIST}Total: ₹99,999",
-        f"{LIST}- 4 May: ₹18,157.65",
         "- 1 May: ₹18,157.65\n- 2 May: ₹12,0",
         LIST.replace("₹12,067.56", "₹99,999.00") + "- 4 May: ₹12,0",
+        "You spent ₹18,157.65 on food and",
     ],
 )
-def test_other_wrong_lines_are_not_taken_for_a_cut(answer: str) -> None:
+def test_a_cut_answer_is_kept_back_unless_the_lines_above_are_right(answer: str) -> None:
     assert without_cut_off_line(answer, collect_evidence("Food?", (), [SPEND])) is None

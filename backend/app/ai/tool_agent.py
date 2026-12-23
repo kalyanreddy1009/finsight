@@ -27,7 +27,7 @@ from app.ai.figure_guard import (
     without_wrong_comparison,
     without_wrong_total,
 )
-from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
+from app.ai.ollama_provider import CUT_OFF, INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
 from app.ai.question_hints import with_hints
 from app.ai.zero_spend import with_zero_rows
 from app.finance.insights import clean_name
@@ -228,6 +228,11 @@ def _tool_message(outcome: CallOutcome) -> Record:
     return {"role": "tool", "content": fit_tool_result(outcome.result)}
 
 
+def _sent_back(message: Record) -> Record:
+    """The model's message as it goes into the next request, without the mark added here."""
+    return {key: value for key, value in message.items() if key != CUT_OFF}
+
+
 def looks_like_bad_call(content: str, tool_names: frozenset[str]) -> bool:
     """Tool-call JSON left in the text because Ollama could not parse it as a call."""
     text = content.lstrip()
@@ -319,13 +324,18 @@ def tool_dialogue(
             break
         round_outcomes = _run_calls(calls, tool_names, conn, today, question)
         outcomes.extend(round_outcomes)
-        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
+        messages = [*messages, _sent_back(message), *(_tool_message(outcome) for outcome in round_outcomes)]
     else:
         message = yield ModelRequest(messages, None)
     answer = _message_text(message).strip()
     if looks_like_bad_call(answer, tool_names):
         return DialogueResult("", tuple(outcomes), bad_call=True)
     evidence = _evidence(question, history, outcomes)
+    if message.get(CUT_OFF):
+        # The last line is dropped even when its amount looks right: "₹1,609" may have been "₹1,609.50".
+        shortened = without_cut_off_line(answer, evidence)
+        if shortened is not None:
+            return DialogueResult(shortened, tuple(outcomes))
     answer = with_exact_differences(answer, evidence)
     correction = correction_request(answer, evidence)
     if correction is None:
@@ -335,13 +345,13 @@ def tool_dialogue(
         return DialogueResult(trimmed, tuple(outcomes))
 
     # The retry offers the tools again: the model was trained with them and often returns nothing without.
-    messages = [*messages, message, {"role": "user", "content": correction}]
+    messages = [*messages, _sent_back(message), {"role": "user", "content": correction}]
     message = yield ModelRequest(messages, specs, correcting=True)
     calls = (message or {}).get("tool_calls") or []
     if message is not None and calls and len(calls) <= MAX_CALLS_PER_ROUND:
         round_outcomes = _run_calls(calls, tool_names, conn, today, question)
         outcomes.extend(round_outcomes)
-        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
+        messages = [*messages, _sent_back(message), *(_tool_message(outcome) for outcome in round_outcomes)]
         message = yield ModelRequest(messages, specs, correcting=True)
     revised = _message_text(message or {}).strip()
     evidence = _evidence(question, history, outcomes)
@@ -361,7 +371,7 @@ def tool_dialogue(
 def _trimmed(answer: str, evidence: Evidence) -> str | None:
     if false_comparisons(answer):
         return None
-    return without_wrong_total(answer, evidence) or without_cut_off_line(answer, evidence)
+    return without_wrong_total(answer, evidence)
 
 
 async def _send(provider: OllamaProvider, request: ModelRequest, deadline: float | None) -> Record | None:

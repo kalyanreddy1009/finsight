@@ -364,3 +364,49 @@ def test_a_figure_from_an_earlier_turn_may_be_repeated(ro: Any) -> None:
     handler, bodies = scripted(text("As I said, ₹500.00."))
     assert run(provider_for(handler), ro, history=history).answer == "As I said, ₹500.00."
     assert len(bodies) == 1
+
+
+def cut_list(env: ApiEnv) -> dict[str, Any]:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    for amount in (300_000, 120_000, 50_000):
+        env.expense(account, env.category("Food"), amount, "2026-11-05")
+    return text("Food:\n- ₹3,000.00\n- ₹1,200.00\n- ₹500.00\n- ₹1,6")
+
+
+@pytest.mark.parametrize("done_reason", ["length", "stop"])
+def test_only_an_answer_the_model_had_no_room_to_finish_is_shortened(
+    env: ApiEnv, ro: Any, done_reason: str
+) -> None:
+    queue = [tool_call("list_transactions"), cut_list(env), text("")]
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        reason = done_reason if len(bodies) == 2 else "stop"
+        return httpx.Response(200, json={"message": queue.pop(0), "done_reason": reason})
+
+    answer = run(provider_for(handler), ro).answer
+    if done_reason == "length":
+        assert answer.endswith("- ₹500.00\n\nThe list is longer, but my answer was cut short here.")
+        assert len(bodies) == 2
+    else:
+        assert answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+def test_the_cut_off_mark_is_not_sent_back_to_the_model(ro: Any) -> None:
+    queue = [text(INVENTED), text("You have no goals.")]
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": queue.pop(0), "done_reason": "length"})
+
+    run(provider_for(handler), ro)
+    assert bodies[1]["messages"][-2] == text(INVENTED)
+
+
+def test_a_shop_from_the_ledger_is_named_in_the_hint(ro: Any) -> None:
+    name = ro.execute("SELECT canonical_name FROM merchants WHERE canonical_name = 'Swiggy'").fetchone()[0]
+    handler, bodies = scripted(text("Nothing yet."))
+    run(provider_for(handler), ro, f"How much did I pay {name}?")
+    assert bodies[0]["messages"][-1]["content"].endswith(f"(Total paid to {name}: spending_by_merchant)")

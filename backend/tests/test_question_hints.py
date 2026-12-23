@@ -134,7 +134,22 @@ def test_a_question_for_one_shops_total_names_the_lookup(question: str, shop: st
         "Delete what I paid Uber",
         "pay Uber 500",
         "Pay Ramesh Kumar",
+        "pay Uber total",
+        "send the total to Uber",
+        "transfer above 500 to Uber",
+        "Uber ko kitne paise bhejo",
+        "Uber ka kharcha hatao",
+        "how much did Uber refund me in total",
+        "Uber se kitna cashback mila",
+        "how many times did I pay Uber",
     ],
 )
 def test_other_questions_about_shops_are_unchanged(question: str) -> None:
     assert with_hints(question, TODAY, CATEGORIES, SHOPS) == question
+
+
+@pytest.mark.parametrize(
+    "question", ["do I spend more than I earn", "total spent this month", "what is the max I spent on food"]
+)
+def test_a_shop_named_like_an_everyday_word_adds_nothing(question: str) -> None:
+    assert "spending_by_merchant" not in with_hints(question, TODAY, {}, ["More", "Total", "Max"])

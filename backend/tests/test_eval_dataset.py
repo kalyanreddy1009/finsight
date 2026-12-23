@@ -542,7 +542,15 @@ def test_lookup_then_call_scores_any_right_tool_and_matching_args() -> None:
 
 @pytest.mark.parametrize(
     ("arguments", "matches"),
-    [({"month": "2026-11"}, True), ({}, True), ({"month": "2026-10"}, False), ({"month": "soon"}, False)],
+    [
+        ({"month": "2026-11"}, True),
+        ({}, True),
+        ({"month": "2026-10"}, False),
+        ({"month": "soon"}, False),
+        ({"month": "2026-11-01"}, False),
+        ({"month": ""}, False),
+        ({"month": None}, True),
+    ],
 )
 def test_a_monthly_summary_call_matches_the_dates_of_its_month(
     arguments: dict[str, Any], matches: bool

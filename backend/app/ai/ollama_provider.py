@@ -18,6 +18,7 @@ TOOL_TEMPERATURE = 0
 TOOL_SEED = 42
 # Facts prompts with the answer, and tool results, need more than 4096; 8192 fits a 4 GB GPU with qwen3.5:2b.
 NUM_CTX = 8192
+CUT_OFF = "cut_off"
 
 UNREACHABLE = "UNREACHABLE"
 MODEL_MISSING = "MODEL_MISSING"
@@ -64,6 +65,12 @@ def is_local_url(url: str) -> bool:
 def model_installed(model: str, installed: list[str]) -> bool:
     names = set(installed)
     return model in names or (":" not in model and f"{model}:latest" in names)
+
+
+def marked_message(data: Record) -> Record:
+    """The message of a chat response. CUT_OFF is set when the model ran out of room before the end."""
+    message: Record = data["message"]
+    return {**message, CUT_OFF: True} if data.get("done_reason") == "length" else message
 
 
 class OllamaProvider:
@@ -133,7 +140,7 @@ class OllamaProvider:
             raise OllamaError(INVALID_RESPONSE)
         if "tool_calls" in message and not isinstance(message["tool_calls"], list):
             raise OllamaError(INVALID_RESPONSE)
-        return message
+        return marked_message(data)
 
     async def _request(self, method: str, path: str, payload: dict[str, Any] | None, timeout: float) -> Any:
         """One request under a total deadline (httpx timeouts alone are per operation)."""

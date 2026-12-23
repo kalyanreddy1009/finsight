@@ -69,8 +69,14 @@ _PAID_TOTAL_RE = re.compile(
 )
 _PAYMENT_LIST_RE = re.compile(
     r"\b(?:list|show|each|every|last|recent|latest|transactions?|payments|charges|entries|bills?|due|when|"
-    r"delete|remove|change|move|edit|will|should|can|dikhao|batao)\b(?! (?:month|year|week))",
+    r"delete|remove|change|move|edit|will|should|can|dikhao|batao|hatao|send|transfer|bhej\w*|"
+    r"refund\w*|cashback|mil[aei]|how many|kitni baar)\b(?! (?:month|year|week))|"
+    r"^\W*(?:please |pls )?pay\b|हटा|दिखा|भेज|मिला|रिफंड",
     re.IGNORECASE,
+)
+# Shops that are named like everyday words, as in "more than I earn".
+_EVERYDAY_SHOPS = frozenset(
+    {"more", "max", "total", "all", "one", "paid", "spent", "month", "easy", "trends"}
 )
 _SPENT_RE = re.compile(r"\b(?:kharcha?|kharche|kitna gaya|spent|expenses?)\b|खर्च", re.IGNORECASE)
 _MARKET_RE = re.compile(r"\b(?:sensex|nifty|share market|stock market)\b|सेंसेक्स|निफ्टी", re.IGNORECASE)
@@ -163,7 +169,7 @@ def _paid_merchant(question: str, merchants: Iterable[str]) -> str | None:
     """The one merchant whose total the question asks for."""
     if _PAID_TOTAL_RE.search(question) is None or _PAYMENT_LIST_RE.search(question) is not None:
         return None
-    named = names_in(question, merchants)
+    named = names_in(question, (name for name in merchants if name.casefold() not in _EVERYDAY_SHOPS))
     return named[0] if len(named) == 1 else None
 
 

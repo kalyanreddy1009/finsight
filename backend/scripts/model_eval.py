@@ -31,7 +31,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.ai import assistant  # noqa: E402
-from app.ai.ollama_provider import NUM_CTX, OllamaError, is_local_url  # noqa: E402
+from app.ai.ollama_provider import NUM_CTX, OllamaError, is_local_url, marked_message  # noqa: E402
 from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-exported for scripts and tests
     MAX_TOOL_ROUNDS,
     TOOL_PROMPT,
@@ -384,7 +384,7 @@ def run_dialogue(
                 request = steps.send(None)
                 continue
             rates.extend(_present(tokens_per_second(data)))
-            message = data["message"]
+            message = marked_message(data)
             request = steps.send(message)
     except StopIteration as finished:
         result: DialogueResult = finished.value
