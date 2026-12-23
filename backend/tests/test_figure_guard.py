@@ -10,6 +10,7 @@ from app.ai.figure_guard import (
     correction_request,
     false_comparisons,
     unsupported_figures,
+    with_exact_differences,
     without_wrong_total,
 )
 
@@ -367,3 +368,21 @@ def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
 
 def test_hundreds_written_with_a_digit_are_read() -> None:
     assert flagged("It was ₹5 hundred.", "Food?", json.dumps({"spent_minor": 50_000})) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "repaired"),
+    [
+        (
+            "₹18,157.65 against ₹12,067.56, up by ₹6,090.90.",
+            "₹18,157.65 against ₹12,067.56, up by ₹6,090.09.",
+        ),
+        ("₹18,157.65 against ₹12,067.56, up by ₹7,000.90.", None),
+        ("Food went up by ₹6,090.90.", None),
+        ("₹18,157.65 against ₹12,067.56, up by ₹6,090.09.", None),
+    ],
+)
+def test_only_a_slip_in_subtracting_two_quoted_amounts_is_put_right(
+    answer: str, repaired: str | None
+) -> None:
+    assert with_exact_differences(answer, collect_evidence("Food?", (), [SPEND])) == (repaired or answer)

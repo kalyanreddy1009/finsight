@@ -18,6 +18,7 @@ from itertools import combinations, islice
 from typing import Any
 
 from app.ai.money_text import Figure, written_amounts
+from app.mcp.display import format_rupees
 
 PAISE_PER_RUPEE = 100
 MINOR_SUFFIX = "_minor"
@@ -27,6 +28,7 @@ _MAX_COMPARABLE = 40
 # With many differences to match, a figure given only to the rupee would match one of them by chance.
 _MAX_LOOSE_DIFFERENCES = 100
 _MAX_LIMITS = 5
+_SLIP_SHARE = Decimal("0.01")
 _RUPEE_STEP = Decimal("0.5")
 _PAISA_STEP = Decimal("0.005")
 
@@ -220,6 +222,25 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     if len(wrong) != len(_money(last)) or not _money(above) or unsupported_figures(above, evidence):
         return None
     return above.rstrip()
+
+
+def with_exact_differences(answer: str, evidence: Evidence) -> str:
+    """The answer with slips in subtraction put right: a wrong figure within 1% of the exact difference of
+    two looked-up amounts that the answer itself quotes. Any other wrong figure is left for the retry."""
+    wrong = unsupported_figures(answer, evidence)
+    figures = _money(answer)
+    if not wrong or len(figures) > _MAX_COMPARABLE:
+        return answer
+    quoted = {abs(figure.rupees) for figure in figures if _holds(evidence.amounts, figure)}
+    gaps = {abs(a - b) for a, b in combinations(quoted, 2)}
+    for figure in reversed(wrong):
+        size = abs(figure.rupees)
+        near = [gap for gap in gaps if gap and abs(gap - size) <= gap * _SLIP_SHARE]
+        if len(near) == 1 and figure.is_marked:
+            sign = "-" if figure.rupees < 0 and figure.text.lstrip("₹ ").startswith(("-", "\u2212")) else ""
+            exact = f"{sign}{format_rupees(int(near[0] * PAISE_PER_RUPEE))}"
+            answer = answer[: figure.start] + exact + answer[figure.end :]
+    return answer
 
 
 def correction_request(answer: str, evidence: Evidence) -> str | None:

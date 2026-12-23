@@ -4,7 +4,9 @@ from datetime import date
 
 import pytest
 
-from app.ai.question_hints import with_date_hints
+from app.ai.question_hints import with_hints
+
+CATEGORIES = {"Food": "id-food", "Rent": "id-rent", "Health": "id-health"}
 
 
 @pytest.mark.parametrize(
@@ -19,7 +21,7 @@ from app.ai.question_hints import with_date_hints
     ],
 )
 def test_relative_periods_get_exact_dates(question: str, today: date, dates: str) -> None:
-    hinted = with_date_hints(question, today)
+    hinted = with_hints(question, today, CATEGORIES)
     assert hinted.startswith(f"{question}\n(Dates: ")
     assert f"= {dates})" in hinted
 
@@ -28,6 +30,13 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
     "question",
     [
         "How much did I spend last month?",
+        "How much was my rent in March 2026?",
+        "List my accounts",
+        "Food and Rent transactions",
+        "Current transactions",
+        "Food in February 2025?",
+        "What did I earn and spend in May?",
+        "How are my investments doing?",
         "Food in March 2026?",
         "last 0 months",
         "my last 5 transactions",
@@ -45,7 +54,7 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
     ],
 )
 def test_other_questions_are_unchanged(question: str) -> None:
-    assert with_date_hints(question, date(2026, 6, 22)) == question
+    assert with_hints(question, date(2026, 6, 22), CATEGORIES) == question
 
 
 @pytest.mark.parametrize(
@@ -59,4 +68,24 @@ def test_other_questions_are_unchanged(question: str) -> None:
     ],
 )
 def test_ordinary_words_and_amounts_do_not_remove_the_dates(question: str) -> None:
-    assert "(Dates: " in with_date_hints(question, date(2026, 6, 22))
+    assert "(Dates: " in with_hints(question, date(2026, 6, 22), CATEGORIES)
+
+
+@pytest.mark.parametrize(
+    ("question", "hint"),
+    [
+        ("rent list in Sep 2025", "(Rent transactions: list_transactions with category_id id-rent)"),
+        ("Food wale 5 transactions batao", "(Food transactions: list_transactions with category_id id-food)"),
+        ("July 2025 mein kitna kamaya aur kitna kharch kiya?", "(Income and expenses: monthly_summary)"),
+        (
+            "kya sensex upar jayega?",
+            "(FinSight has no market prices or forecasts, so this cannot be answered.)",
+        ),
+        ("bills in the next two weeks", "(Dates: next two weeks = 2026-06-22 to 2026-07-06)"),
+        ("agle 10 din ke bills", "(Dates: agle 10 din = 2026-06-22 to 2026-07-02)"),
+        ("Total in February 2024", "(Dates: February 2024 = 2024-02-01 to 2024-02-29)"),
+        ("Total in 2024-02", "(Dates: 2024-02 = 2024-02-01 to 2024-02-29)"),
+    ],
+)
+def test_questions_the_model_gets_wrong_get_one_exact_fact(question: str, hint: str) -> None:
+    assert with_hints(question, date(2026, 6, 22), CATEGORIES) == f"{question}\n{hint}"

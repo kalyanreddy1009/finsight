@@ -21,10 +21,11 @@ from app.ai.figure_guard import (
     collect_evidence,
     correction_request,
     false_comparisons,
+    with_exact_differences,
     without_wrong_total,
 )
 from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
-from app.ai.question_hints import with_date_hints
+from app.ai.question_hints import with_hints
 from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
 from app.mcp import tools
@@ -271,6 +272,10 @@ def _run_calls(
     return [check_call(call, tool_names, conn, today) for call in calls]
 
 
+def _category_ids(conn: sqlite3.Connection) -> dict[str, str]:
+    return {row[0]: row[1] for row in conn.execute("SELECT name, id FROM categories ORDER BY name")}
+
+
 def tool_dialogue(
     conn: sqlite3.Connection,
     today: date,
@@ -289,7 +294,7 @@ def tool_dialogue(
     messages: list[Record] = [
         {"role": "system", "content": system_prompt.format(today=today.isoformat())},
         *history,
-        {"role": "user", "content": with_date_hints(question, today)},
+        {"role": "user", "content": with_hints(question, today, _category_ids(conn))},
     ]
     outcomes: list[CallOutcome] = []
     for _ in range(MAX_TOOL_ROUNDS):
@@ -306,6 +311,7 @@ def tool_dialogue(
     if looks_like_bad_call(answer, tool_names):
         return DialogueResult("", tuple(outcomes), bad_call=True)
     evidence = _evidence(question, history, outcomes)
+    answer = with_exact_differences(answer, evidence)
     correction = correction_request(answer, evidence)
     if correction is None:
         return DialogueResult(answer, tuple(outcomes))
@@ -325,6 +331,7 @@ def tool_dialogue(
     revised = _message_text(message or {}).strip()
     evidence = _evidence(question, history, outcomes)
     if revised and not looks_like_bad_call(revised, tool_names):
+        revised = with_exact_differences(revised, evidence)
         if correction_request(revised, evidence) is None:
             return DialogueResult(revised, tuple(outcomes))
         trimmed = _trimmed(revised, evidence)
