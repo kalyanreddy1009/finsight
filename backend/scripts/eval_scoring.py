@@ -4,6 +4,7 @@ Pure functions: no network and no ledger access. Money is compared in Decimal ru
 absolute paise. The runner in eval_dataset.py builds Turn values from model runs and calls score_turn.
 """
 
+import calendar
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -260,6 +261,18 @@ def arguments_match(expected: Row, flex: dict[str, FlexRange], actual: Row | Non
     return True
 
 
+def _period_arguments(expected: Row, call: me.CallOutcome, as_of: date) -> Row | None:
+    """A monthly_summary call as the dates of its month, when the expected call gives dates."""
+    if call.name != "monthly_summary" or "start_date" not in expected or call.arguments is None:
+        return call.arguments
+    try:
+        first = date.fromisoformat(_normal(call.arguments.get("month") or as_of.replace(day=1).isoformat()))
+    except (TypeError, ValueError):
+        return call.arguments
+    last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+    return {"start_date": first.isoformat(), "end_date": last.isoformat()}
+
+
 def _tool_fields(record: EvalRecord, mode: str, turn: Turn) -> Row:
     """Any call to an acceptable tool counts as right; first_call_right looks at the first call only.
     With no acceptable tool, right means no call was made."""
@@ -277,7 +290,12 @@ def _tool_fields(record: EvalRecord, mode: str, turn: Turn) -> Row:
     args = None
     if record.expected_args is not None:
         args = any(
-            call.name in targets and arguments_match(record.expected_args, record.args_flex, call.arguments)
+            call.name in targets
+            and arguments_match(
+                record.expected_args,
+                record.args_flex,
+                _period_arguments(record.expected_args, call, record.as_of),
+            )
             for call in calls
         )
     return {"tool_valid": valid, "tool_right": right, "first_call_right": first_right, "args_match": args}

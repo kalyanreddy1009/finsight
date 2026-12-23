@@ -540,6 +540,25 @@ def test_lookup_then_call_scores_any_right_tool_and_matching_args() -> None:
     assert result["args_match"] is True
 
 
+@pytest.mark.parametrize(
+    ("arguments", "matches"),
+    [({"month": "2026-11"}, True), ({}, True), ({"month": "2026-10"}, False), ({"month": "soon"}, False)],
+)
+def test_a_monthly_summary_call_matches_the_dates_of_its_month(
+    arguments: dict[str, Any], matches: bool
+) -> None:
+    result = score(
+        "You spent Rs 123.45.",
+        outcomes=(me.CallOutcome("monthly_summary", True, False, False, "{}", arguments),),
+        mode=ed.TOOLS,
+        as_of="2026-11-16",
+        expected_tool="spending_by_category",
+        acceptable_tools=["spending_by_category", "monthly_summary"],
+        expected_args={"start_date": "2026-11-01", "end_date": "2026-11-30"},
+    )
+    assert result["args_match"] is matches
+
+
 def test_check_call_keeps_the_arguments_it_ran(ledger_template: Path) -> None:
     conn = me.open_readonly(ledger_template)
     try:
