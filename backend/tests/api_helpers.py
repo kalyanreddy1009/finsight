@@ -97,7 +97,9 @@ class ApiEnv:
         return response.json()
 
     def account(self, name: str, subtype: str = "BANK_SAVINGS", **extra: Any) -> str:
-        return self.post("/accounts", {"name": name, "account_subtype": subtype, **extra})["data"]["id"]
+        return self.post("/accounts", {"name": name, "account_subtype": subtype, **extra}, **key())["data"][
+            "id"
+        ]
 
     def category(self, name: str, category_type: str = "EXPENSE") -> str:
         return self.post("/categories", {"name": name, "category_type": category_type})["data"]["id"]

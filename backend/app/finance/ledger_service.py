@@ -820,10 +820,13 @@ class LedgerService:
     def _build_reversal(self, journal_entry_id: str, entry_date: date, idempotency_key: str) -> PostingPlan:
         original = self._reversible_entry(journal_entry_id)
         rows = self.conn.execute(
-            "SELECT l.account_id, l.signed_amount_minor, l.memo, a.account_class FROM journal_lines l "
+            "SELECT l.account_id, l.signed_amount_minor, l.memo, a.account_class, a.is_active "
+            "FROM journal_lines l "
             "JOIN accounts a ON a.id = l.account_id WHERE l.journal_entry_id = ? ORDER BY l.rowid",
             (journal_entry_id,),
         ).fetchall()
+        if any(r["account_class"] in ("ASSET", "LIABILITY") and not r["is_active"] for r in rows):
+            raise ValueError("Reopen the account before reversing this entry.")
         # Recategorization moved the user share to the transaction's current category ledger account;
         # the reversal must credit that account, not the one the entry was first posted to.
         current_ledger = original["counterparty_account_id"]

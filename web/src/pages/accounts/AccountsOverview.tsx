@@ -39,6 +39,7 @@ export function AccountsOverview() {
       <AddAccountDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
+        onRefresh={accounts.reload}
         onCreated={() => {
           setAddOpen(false);
           accounts.reload();

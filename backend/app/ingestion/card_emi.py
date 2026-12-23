@@ -14,6 +14,7 @@ from datetime import date
 from typing import Any
 
 from app.database import seed
+from app.database.session import transaction
 from app.finance import chart
 from app.finance.ledger_service import LedgerService
 
@@ -81,35 +82,35 @@ def is_loan_emi_hint(text: str) -> bool:
 # --------------------------------------------------------------- account helpers
 
 
-def _emi_account_name(conn: sqlite3.Connection, card_id: str) -> str:
-    row = conn.execute("SELECT name FROM accounts WHERE id = ?", (card_id,)).fetchone()
-    if row is None:
-        raise ValueError("Unknown card account.")
-    return row["name"] + EMI_ACCOUNT_SUFFIX
-
-
 def find_emi_account(conn: sqlite3.Connection, card_id: str) -> str | None:
-    row = conn.execute(
-        "SELECT id FROM accounts WHERE name = ? AND account_class = 'LIABILITY' "
-        "AND account_subtype = ? ORDER BY created_at, id LIMIT 1",
-        (_emi_account_name(conn, card_id), EMI_SUBTYPE),
-    ).fetchone()
+    row = conn.execute("SELECT id FROM accounts WHERE emi_card_id = ?", (card_id,)).fetchone()
     return None if row is None else row["id"]
 
 
 def ensure_emi_account(conn: sqlite3.Connection, card_id: str) -> str:
-    existing = find_emi_account(conn, card_id)
-    if existing is not None:
-        return existing
-    institution = conn.execute("SELECT institution FROM accounts WHERE id = ?", (card_id,)).fetchone()
-    return chart.create_account(
-        conn,
-        name=_emi_account_name(conn, card_id),
-        account_class="LIABILITY",
-        account_subtype=EMI_SUBTYPE,
-        institution=institution["institution"],
-        is_liquid=False,
-    )
+    """The card's EMI account, created on first use and reopened if it was closed."""
+    with transaction(conn):
+        existing = find_emi_account(conn, card_id)
+        if existing is not None:
+            conn.execute(
+                "UPDATE accounts SET is_active = 1, version = version + 1, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND is_active = 0",
+                (existing,),
+            )
+            return existing
+        card = conn.execute("SELECT name, institution FROM accounts WHERE id = ?", (card_id,)).fetchone()
+        if card is None:
+            raise ValueError("Unknown card account.")
+        emi_id = chart.create_account(
+            conn,
+            name=card["name"] + EMI_ACCOUNT_SUFFIX,
+            account_class="LIABILITY",
+            account_subtype=EMI_SUBTYPE,
+            institution=card["institution"],
+            is_liquid=False,
+        )
+        conn.execute("UPDATE accounts SET emi_card_id = ? WHERE id = ?", (card_id, emi_id))
+        return emi_id
 
 
 def emi_owed_minor(conn: sqlite3.Connection, emi_account_id: str | None) -> int:

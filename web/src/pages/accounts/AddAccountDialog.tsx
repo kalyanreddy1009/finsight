@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { createAccount } from "../../api/accounts";
+import { ApiError } from "../../api/client";
 import type { UserAccountSubtype } from "../../api/types";
 import { Button } from "../../components/Button";
 import { AccountFormFields } from "./AccountFormFields";
@@ -8,17 +9,21 @@ import { EMPTY_ACCOUNT_FORM, validateAccountForm, type AccountFormErrors, type A
 import { messageFor } from "./format";
 import { useReportBusy } from "../../hooks/useReportBusy";
 
+const KEY_REUSED_MESSAGE = "This account may already have been added. Check your accounts before trying again.";
+
 interface AddAccountDialogProps {
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
+  // Reloads the accounts list while the dialog stays open (used when a retry may have added the account).
+  onRefresh?: () => void;
 }
 
-export function AddAccountDialog({ open, onClose, onCreated }: AddAccountDialogProps) {
+export function AddAccountDialog({ open, onClose, onCreated, onRefresh }: AddAccountDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} title="Add Account" onClose={onClose} busy={busy}>
-      {open ? <AddAccountForm onCancel={onClose} onCreated={onCreated} onBusyChange={setBusy} /> : null}
+      {open ? <AddAccountForm onCancel={onClose} onCreated={onCreated} onRefresh={onRefresh} onBusyChange={setBusy} /> : null}
     </Dialog>
   );
 }
@@ -26,11 +31,14 @@ export function AddAccountDialog({ open, onClose, onCreated }: AddAccountDialogP
 interface AddAccountFormProps {
   onCancel: () => void;
   onCreated: () => void;
+  onRefresh?: () => void;
   onBusyChange: (busy: boolean) => void;
 }
 
 // Mounted only while the dialog is open, so every opening starts from an empty form.
-function AddAccountForm({ onCancel, onCreated, onBusyChange }: AddAccountFormProps) {
+function AddAccountForm({ onCancel, onCreated, onRefresh, onBusyChange }: AddAccountFormProps) {
+  // One key per attempt-until-success, so a retry after a lost response cannot duplicate the account.
+  const idempotencyKey = useRef(crypto.randomUUID());
   const [values, setValues] = useState<AccountFormValues>(EMPTY_ACCOUNT_FORM);
   const [errors, setErrors] = useState<AccountFormErrors>({});
   const [saving, setSaving] = useState(false);
@@ -56,10 +64,16 @@ function AddAccountForm({ onCancel, onCreated, onBusyChange }: AddAccountFormPro
     setSaving(true);
     setServerError(null);
     try {
-      await createAccount(body);
+      await createAccount(body, idempotencyKey.current);
+      idempotencyKey.current = crypto.randomUUID();
       onCreated();
     } catch (error) {
-      setServerError(messageFor(error));
+      if (error instanceof ApiError && error.code === "IDEMPOTENCY_KEY_REUSED") {
+        setServerError(KEY_REUSED_MESSAGE);
+        onRefresh?.();
+      } else {
+        setServerError(messageFor(error));
+      }
       setSaving(false);
     }
   }
