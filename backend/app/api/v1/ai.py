@@ -1,6 +1,8 @@
 """Local-only AI assistant endpoints (Ollama on loopback). Read-only: nothing here writes the ledger."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import sqlite3
 import time
@@ -9,13 +11,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import ValidationError
 
-from app.ai import assistant
+from app.ai import assistant, tool_agent
 from app.ai import ollama_provider as ollama
 from app.ai.privacy_filter import DEFAULT_DISCLAIMER, AIInsightResponseSchema
 from app.api.deps import ClockDep, Conn, DeviceId, SettingsDep
 from app.api.envelope import ok
 from app.api.errors import ApiError
 from app.api.v1.schemas import ChatIn
+from app.core.config import Settings
+from app.mcp import server as mcp_server
 
 logger = logging.getLogger("finsight.api")
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -86,18 +90,22 @@ async def status(provider: Provider, _: DeviceId) -> dict:
 
 
 @router.post("/chat")
-async def chat(body: ChatIn, conn: Conn, clock: ClockDep, provider: Provider, _: DeviceId) -> dict:
+async def chat(
+    body: ChatIn, conn: Conn, clock: ClockDep, provider: Provider, settings: SettingsDep, _: DeviceId
+) -> dict:
     _guard(provider)
     async with _exclusive():
-        facts = assistant.build_facts(conn, clock().date())
-        digest = assistant.facts_hash(facts)
+        digest = _chat_digest(len(body.question), [])
         history = [m.model_dump() for m in body.history]
-        messages = assistant.chat_messages(facts, body.question, history)
         started = time.monotonic()
         try:
-            answer = (await provider.chat(messages)).strip()
-            if not answer:
-                raise ollama.OllamaError(ollama.INVALID_RESPONSE)
+            reader = _open_tool_reader(settings)
+            try:
+                result = await tool_agent.answer_with_tools(
+                    provider, reader, clock().date(), body.question, history
+                )
+            finally:
+                reader.close()
         except ollama.OllamaError as exc:
             _audit_failure(conn, "CHAT", digest, exc, started)
             raise _api_error(exc.kind) from None
@@ -105,8 +113,25 @@ async def chat(body: ChatIn, conn: Conn, clock: ClockDep, provider: Provider, _:
             _audit_unexpected(conn, "CHAT", digest, started)
             raise
         latency = _elapsed_ms(started)
-        assistant.record_request(conn, "CHAT", digest, "COMPLETED", latency)
-    return ok({"answer": answer, "model": provider.model, "latency_ms": latency, "facts": facts})
+        names = [use.name for use in result.tools_used]
+        assistant.record_request(conn, "CHAT", _chat_digest(len(body.question), names), "COMPLETED", latency)
+    tools_used = [{"name": use.name, "ok": use.ok} for use in result.tools_used]
+    data = {"answer": result.answer, "model": provider.model, "latency_ms": latency, "tools_used": tools_used}
+    return ok(data)
+
+
+def _chat_digest(question_length: int, tool_names: list[str]) -> str:
+    """Audit digest of a chat request: the question's length and the tools used, never the text."""
+    canonical = json.dumps({"question_len": question_length, "tools": tool_names}, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _open_tool_reader(settings: Settings) -> sqlite3.Connection:
+    """A read-only connection for the tools, so the model's tool calls cannot write the ledger."""
+    try:
+        return mcp_server.open_readonly(mcp_server.resolve_db_path(settings))
+    except mcp_server.DatabaseUnavailableError:
+        raise ollama.OllamaError(ollama.PROVIDER_ERROR) from None
 
 
 @router.post("/insight")
