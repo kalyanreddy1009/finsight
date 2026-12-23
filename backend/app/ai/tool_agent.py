@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from app.ai.figure_guard import correction_request
 from app.ai.ollama_provider import INVALID_RESPONSE, OllamaError, OllamaProvider
 from app.ai.question_hints import with_date_hints
 from app.finance.insights import clean_name
@@ -46,6 +47,10 @@ TOOL_RESULT_MAX_CHARS = 12_000
 # Free text the user or a bank supplied. It is cleaned before the model reads it.
 NAME_KEYS = frozenset({"name", "institution", "merchant", "merchant_name", "category", "category_name"})
 UNKNOWN_TOOL = "unknown"
+UNCONFIRMED_ANSWER = (
+    "I could not confirm the figures for that, so I have not guessed. "
+    "Try asking about one month, category or account at a time."
+)
 
 
 @dataclass(frozen=True)
@@ -230,6 +235,17 @@ def _final_answer(message: Record, uses: list[ToolUse], tool_names: frozenset[st
     return ToolAnswer(content, tuple(uses))
 
 
+def answer_correction(
+    answer: str, question: str, history: Sequence[Record], outcomes: Sequence[CallOutcome]
+) -> str | None:
+    """The correction to send back when the answer states figures the lookups do not support, else None.
+
+    Figures from earlier turns of the chat count as known, since a follow-up may repeat them.
+    """
+    known = "\n".join([question, *(str(turn["content"]) for turn in history)])
+    return correction_request(answer, known, [outcome.result for outcome in outcomes if outcome.valid])
+
+
 async def answer_with_tools(
     provider: OllamaProvider,
     conn: sqlite3.Connection,
@@ -239,6 +255,7 @@ async def answer_with_tools(
     system_prompt: str = TOOL_PROMPT,
 ) -> ToolAnswer:
     """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered.
+    An answer with unsupported figures is sent back once; if they remain, UNCONFIRMED_ANSWER is returned.
 
     Earlier chat turns in ``history`` go between the system prompt and the question. Tool results,
     arguments and the answer are never logged.
@@ -250,17 +267,27 @@ async def answer_with_tools(
         *history,
         {"role": "user", "content": with_date_hints(question, today)},
     ]
-    uses: list[ToolUse] = []
+    outcomes: list[CallOutcome] = []
     for _ in range(MAX_TOOL_ROUNDS):
         message = await provider.chat_message(messages, tools=specs)
         calls = message.get("tool_calls") or []
         if not calls:
-            return _final_answer(message, uses, tool_names)
+            break
         if len(calls) > MAX_CALLS_PER_ROUND:
             raise OllamaError(INVALID_RESPONSE)
-        outcomes = [check_call(call, tool_names, conn, today) for call in calls]
-        logger.debug("assistant tool round: %d call(s)", len(outcomes))
-        uses.extend(_tool_use(outcome, tool_names) for outcome in outcomes)
-        messages = [*messages, message, *(_tool_message(outcome) for outcome in outcomes)]
-    message = await provider.chat_message(messages)
-    return _final_answer(message, uses, tool_names)
+        round_outcomes = [check_call(call, tool_names, conn, today) for call in calls]
+        logger.debug("assistant tool round: %d call(s)", len(round_outcomes))
+        outcomes.extend(round_outcomes)
+        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
+    else:
+        message = await provider.chat_message(messages)
+    uses = [_tool_use(outcome, tool_names) for outcome in outcomes]
+    draft = _final_answer(message, uses, tool_names)
+    correction = answer_correction(draft.answer, question, history, outcomes)
+    if correction is None:
+        return draft
+    message = await provider.chat_message([*messages, message, {"role": "user", "content": correction}])
+    revised = _final_answer(message, uses, tool_names)
+    if answer_correction(revised.answer, question, history, outcomes) is None:
+        return revised
+    return ToolAnswer(UNCONFIRMED_ANSWER, tuple(uses))

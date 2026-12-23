@@ -579,7 +579,9 @@ def test_tools_mode_tells_the_model_the_records_as_of_date(tmp_path: Path, ledge
 
 
 def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, ledger_template: Path) -> None:
+    # The test ledger is empty, so the question states the figure that the answer repeats.
     rec = record(
+        question="Did I spend Rs 123.45?",
         expected_tool="spending_by_category",
         acceptable_tools=["spending_by_category"],
         expected_args=SPAN,
@@ -964,7 +966,7 @@ def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
     tmp_path: Path, ledger_template: Path
 ) -> None:
     (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
-    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    rec = record(question="Is Rs 4242 due?", required_numbers_minor=[424200], allowed_numbers_minor=[424200])
     data = make_dataset(tmp_path, ledger_template, [rec])
     handler = tool_script(call("bills", {}), answer("Rs 4242 is due."))
     trajectories = tmp_path / "traj.jsonl"
@@ -1311,3 +1313,29 @@ def test_a_bad_prompt_file_is_refused_before_any_model_call(tmp_path: Path, ledg
     with pytest.raises(ed.EvalDatasetError, match="prompt template"):
         run_eval(tmp_path, data, handler, "--mode", "tools", "--system-prompt-file", str(prompt))
     assert requests == []
+
+
+def test_a_correction_round_is_kept_in_the_trajectory_and_the_revised_answer_is_scored(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    offered = tool_script(call("bills", {}), answer("Rs 4242 is due."))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        last = request_body(request)["messages"][-1]["content"]
+        return answer("No bills are due.") if "is not in the tool results" in last else offered(request)
+
+    trajectories = tmp_path / "traj.jsonl"
+    row = run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))[0]
+    assert row["passed"] is True
+    messages = json.loads(trajectories.read_text(encoding="utf-8").splitlines()[0])["messages"]
+    assert [message["role"] for message in messages][-3:] == ["assistant", "user", "assistant"]
+    assert messages[-1]["content"] == "No bills are due."
+
+
+def test_an_untrue_comparison_fails_even_when_its_figures_are_right() -> None:
+    answer_text = "Your net worth is ₹1,66,648.58, which is below one lakh."
+    result = score(answer_text, required_numbers_minor=[16664858], allowed_numbers_minor=[16664858])
+    assert result["number_recall"] == 1.0
+    assert result["passed"] is False

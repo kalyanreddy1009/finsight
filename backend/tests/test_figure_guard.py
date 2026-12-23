@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app.ai.figure_guard import unsupported_figures
+from app.ai.figure_guard import false_comparisons, unsupported_figures
 
 SPEND = json.dumps({"items": [{"name": "Food", "spent_minor": 1_815_765}, {"spent_minor": 1_206_756}]})
 NET_WORTH = json.dumps({"net_worth_minor": 72_629_820, "month": "2025-10", "count": 3})
@@ -49,3 +49,28 @@ def test_negative_balances_are_compared_without_their_sign() -> None:
 def test_dates_counts_and_percentages_are_not_figures() -> None:
     answer = "3 bills are due by 2025-10-30, up 18% since October 2025."
     assert unsupported_figures(answer, "Bills?", [NET_WORTH]) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Your net worth is ₹7,26,298.20, which is well below ₹1,00,000.",
+        "HDFC Savings holds ₹1,51,565.87, which is more than two lakh.",
+    ],
+)
+def test_a_comparison_the_amounts_contradict_is_reported(answer: str) -> None:
+    assert len(false_comparisons(answer)) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Your net worth is ₹2,03,333.35, which is well above one lakh.",
+        "Spending was ₹16,070.35, which is significantly less than ₹1,50,000.",
+        "You spent ₹1,17,309.19, which is more than double your limit.",
+        "It is ₹15,000.00, which is not above ₹10,000 by much.",
+        "₹1,00,000, which is above ₹1,00,000.",
+    ],
+)
+def test_other_comparisons_are_left_alone(answer: str) -> None:
+    assert false_comparisons(answer) == []

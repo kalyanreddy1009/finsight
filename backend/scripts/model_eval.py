@@ -38,10 +38,12 @@ from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-expo
     TOOL_PROMPT,
     TOOL_RESULT_MAX_CHARS,
     TOOLS_WITH_TODAY,
+    UNCONFIRMED_ANSWER,
     CallOutcome,
     _error,
     _parse_arguments,
     _tool_message,
+    answer_correction,
     check_call,
     fit_tool_result,
     looks_like_bad_call,
@@ -369,22 +371,28 @@ def run_dialogue(
         transcript.append(transcript_entry(message, chosen))
         calls = message.get("tool_calls") or []
         if not calls:
-            final = _finish(message, outcomes, rates, ctx.tool_names)
-            return replace(final, messages=tuple(transcript), tools=tuple(ctx.specs))
+            break
         round_outcomes = [check_call(call, ctx.tool_names, ctx.conn, ctx.today) for call in calls]
         outcomes.extend(round_outcomes)
         messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
         transcript.extend({**_tool_message(outcome), "name": outcome.name} for outcome in round_outcomes)
-    data = chat(ctx.client, model, messages, None, chosen)
-    rates.extend(_present(tokens_per_second(data)))
-    transcript.append(transcript_entry(data["message"], chosen))
-    return Dialogue(
-        message_text(data["message"]),
-        tuple(outcomes),
-        tuple(rates),
-        tuple(transcript),
-        tuple(ctx.specs),
-    )
+    else:
+        data = chat(ctx.client, model, messages, None, chosen)
+        message = data["message"]
+        rates.extend(_present(tokens_per_second(data)))
+        transcript.append(transcript_entry(message, chosen))
+    final = _finish(message, outcomes, rates, ctx.tool_names)
+    correction = answer_correction(final.answer, question.text, history, outcomes)
+    if correction is not None:
+        request = {"role": "user", "content": correction}
+        data = chat(ctx.client, model, [*messages, message, request], None, chosen)
+        rates.extend(_present(tokens_per_second(data)))
+        transcript.extend([request, transcript_entry(data["message"], chosen)])
+        final = _finish(data["message"], outcomes, rates, ctx.tool_names)
+        if answer_correction(final.answer, question.text, history, outcomes) is not None:
+            final = replace(final, answer=UNCONFIRMED_ANSWER)
+            transcript.append({"role": "assistant", "content": UNCONFIRMED_ANSWER})
+    return replace(final, messages=tuple(transcript), tools=tuple(ctx.specs))
 
 
 def ask_tools(ctx: EvalContext, model: str, question: Question) -> Attempt:

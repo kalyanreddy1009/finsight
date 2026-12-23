@@ -208,3 +208,28 @@ def test_a_month_out_of_calendar_range_is_a_tool_error_not_a_crash(ro: Any) -> N
 def test_an_invented_tool_name_is_not_passed_on(ro: Any) -> None:
     handler, _ = scripted(tool_call("rent to Ramesh"), text("Sorry."))
     assert [use.name for use in run(provider_for(handler), ro).tools_used] == ["unknown"]
+
+
+def test_an_answer_with_an_invented_figure_is_sent_back_once(ro: Any) -> None:
+    handler, bodies = scripted(tool_call("goals"), text("You saved ₹1,687.34."), text("You have no goals."))
+    answer = run(provider_for(handler), ro)
+    assert answer.answer == "You have no goals."
+    correction = bodies[2]["messages"][-1]
+    assert correction["role"] == "user"
+    assert "₹1,687.34 is not in the tool results" in correction["content"]
+    assert "tools" not in bodies[2]
+
+
+def test_a_figure_that_stays_unsupported_is_never_shown(ro: Any) -> None:
+    handler, bodies = scripted(tool_call("goals"), text("You saved ₹1,687.34."), text("It is ₹1,687.35."))
+    answer = run(provider_for(handler), ro)
+    assert answer.answer == tool_agent.UNCONFIRMED_ANSWER
+    assert [use.name for use in answer.tools_used] == ["goals"]
+    assert len(bodies) == 3
+
+
+def test_a_figure_from_an_earlier_turn_may_be_repeated(ro: Any) -> None:
+    history = [{"role": "assistant", "content": "Food was ₹500.00."}]
+    handler, bodies = scripted(text("As I said, ₹500.00."))
+    assert run(provider_for(handler), ro, history=history).answer == "As I said, ₹500.00."
+    assert len(bodies) == 1

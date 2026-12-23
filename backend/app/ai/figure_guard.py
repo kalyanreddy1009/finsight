@@ -1,4 +1,4 @@
-"""Finds rupee figures in an answer that the user's data does not support.
+"""Finds rupee figures in an answer that the user's data does not support, and comparisons that are untrue.
 
 A figure is supported when a tool returned it, when it is the difference of two amounts a tool returned,
 or when the question itself states it. Anything else was made up or miscalculated by the model.
@@ -37,6 +37,16 @@ _WORDED_RE = re.compile(
     re.IGNORECASE,
 )
 _PLAIN_MIN = Decimal(100)
+# With more amounts than this, some difference would match almost any figure by chance.
+_MAX_AMOUNTS_FOR_DIFFERENCES = 60
+# Only the plain form "₹A, which is (well) below ₹B" is judged. Anything less direct is left alone.
+_ABOVE = "above|over|more than|greater than|higher than"
+_BELOW = "below|under|less than|lower than"
+_COMPARISON_RE = re.compile(
+    rf"(?P<left>₹\s*(?:{_NUMBER}))[^.₹\n]{{0,25}}?,?\s+(?:which|that)\s+is\s+(?:\w+\s+)?"
+    rf"(?P<word>{_ABOVE}|{_BELOW})\s+(?:the\s+|your\s+)?(?P<right>[^.;\n]{{1,40}})",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -58,7 +68,8 @@ def _written_figures(text: str) -> Iterator[Figure]:
         yield Figure(match.group(0).strip(), Decimal(digits) * scale, unit / 2, is_money)
 
 
-def _worded_figures(text: str) -> Iterator[Figure]:
+def worded_figures(text: str) -> Iterator[Figure]:
+    """Amounts written in words, such as "one and a half lakh"."""
     for match in _WORDED_RE.finditer(text):
         count = Decimal(_WORDS[match.group("word").lower()]) + (Decimal("0.5") if match.group("half") else 0)
         rupees = count * _SCALES[match.group("scale").lower()]
@@ -80,13 +91,14 @@ def _amounts(value: Any) -> Iterator[int]:
 
 def _supported_rupees(results: Iterable[str]) -> list[Decimal]:
     paise = {amount for result in results for amount in _amounts(json.loads(result))}
-    paise |= {abs(first - second) for first, second in combinations(sorted(paise), 2)}
+    if len(paise) <= _MAX_AMOUNTS_FOR_DIFFERENCES:
+        paise |= {abs(first - second) for first, second in combinations(paise, 2)}
     return [Decimal(amount) / PAISE_PER_RUPEE for amount in paise]
 
 
 def unsupported_figures(answer: str, question: str, results: Sequence[str]) -> list[str]:
     """The rupee figures in ``answer`` that neither the tool results nor the question support, as written."""
-    asked = [*_written_figures(question), *_worded_figures(question)]
+    asked = [*_written_figures(question), *worded_figures(question)]
     allowed = [figure.rupees for figure in asked if figure.is_money or figure.rupees >= _PLAIN_MIN]
     allowed += _supported_rupees(results)
     return [
@@ -94,3 +106,32 @@ def unsupported_figures(answer: str, question: str, results: Sequence[str]) -> l
         for figure in _written_figures(answer)
         if figure.is_money and not any(abs(figure.rupees - rupees) <= figure.tolerance for rupees in allowed)
     ]
+
+
+def false_comparisons(answer: str) -> list[str]:
+    """Statements such as "₹7,26,298, which is below ₹1,00,000" that the two amounts contradict."""
+    wrong: list[str] = []
+    for match in _COMPARISON_RE.finditer(answer):
+        limits = [*worded_figures(match.group("right")), *_written_figures(match.group("right"))]
+        limit = next((figure.rupees for figure in limits if figure.is_money), None)
+        if limit is None or re.search(r"\bnot\s+$", answer[: match.start("word")], re.IGNORECASE):
+            continue
+        amount = next(_written_figures(match.group("left"))).rupees
+        says_above = re.fullmatch(_ABOVE, match.group("word"), re.IGNORECASE) is not None
+        if (amount > limit) != says_above and amount != limit:
+            wrong.append(match.group(0).strip())
+    return wrong
+
+
+def correction_request(answer: str, question: str, results: Sequence[str]) -> str | None:
+    """What to ask the model to fix in its answer, or None when nothing wrong was found."""
+    problems = [
+        f"{figure} is not in the tool results" for figure in unsupported_figures(answer, question, results)
+    ]
+    problems += [f'"{claim}" is not true' for claim in false_comparisons(answer)]
+    if not problems:
+        return None
+    return (
+        f"That answer has a mistake: {'; '.join(problems)}. Answer the question again. Use only amounts "
+        "written in the tool results, and leave out any amount you worked out yourself."
+    )
