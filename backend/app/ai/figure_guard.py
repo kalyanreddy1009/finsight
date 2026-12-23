@@ -83,7 +83,8 @@ _CHANGE_RE = re.compile(
 # The one shape in which a written sum is accepted: a line that holds only the sum, after an optional bullet
 # and an optional "Name:". Anything else on the line could make it part of another calculation.
 _SUM_LEAD_RE = re.compile(
-    r"[ \t]*(?:(?:[-*\u2022]|\d{1,2}[.)])[ \t]+)?[*]{0,2}(?P<label>[^\W\d][^\d\n:+=*/\u00d7\u00f7]{0,60}:)?[ \t*]{0,4}"
+    r"[ \t]*(?:(?:[-*\u2022]|\d{1,2}[.)])[ \t]+)?[*]{0,2}"
+    r"(?P<label>[^\W\d][^\d\n:+=*/\u00d7\u00f7]{0,60}:)?[ \t*]{0,4}"
 )
 _SUM_TAIL_RE = re.compile(r"[*]{0,2}[.]?[ \t]*(?:\n|$)")
 _OPEN_CALCULATION_RE = re.compile(
