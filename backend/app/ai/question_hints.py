@@ -46,8 +46,11 @@ _FEBRUARY_RE = re.compile(
 _LISTING_RE = re.compile(
     r"\b(?:trans?actions?|purchases?|entries|list|stuff|len[ -]?den)\b|\bwale\s+\d", re.IGNORECASE
 )
-# A question for a sum or a count is not a request for a list.
-_SUM_RE = re.compile(r"\b(?:how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल", re.IGNORECASE)
+# A question for a sum or a count, or a request to change something, is not a request for a list.
+_NOT_A_LIST_RE = re.compile(
+    r"\b(?:delete|remove|hatao|change|move|edit|how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल",
+    re.IGNORECASE,
+)
 # Category names that are everyday words, as in "show my other transactions".
 _EVERYDAY_NAMES = frozenset(
     {"other", "others", "general", "misc", "personal", "family", "home", "cash", "new"}
@@ -117,7 +120,7 @@ def _date_hints(question: str, today: date) -> list[str]:
 
 def _listed_category(question: str, categories: Mapping[str, str]) -> str | None:
     """The one category whose transactions the question asks to list."""
-    if _LISTING_RE.search(question) is None or _SUM_RE.search(question) is not None:
+    if _LISTING_RE.search(question) is None or _NOT_A_LIST_RE.search(question) is not None:
         return None
     named = [
         name

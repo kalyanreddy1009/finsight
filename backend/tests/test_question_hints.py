@@ -37,6 +37,7 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
         "How much did I spend on Food purchases last month?",
         "Total of my Food transactions in May?",
         "How many Food transactions did I make?",
+        "Delete my last Food transactions",
         "Show my other transactions",
         "Is mahine bijli ka bill kitna aaya, kharcha kyun badha?",
         "Mera refund aaya? Maine Amazon par kharch kiya tha",
