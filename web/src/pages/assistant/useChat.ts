@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_HISTORY_MESSAGES, sendChat } from "../../api/ai";
 import { ApiError } from "../../api/client";
-import type { ChatMessage } from "../../api/types";
+import type { ChatMessage, ToolUse } from "../../api/types";
 import { isAiStatusProblem } from "./useAiStatus";
 
 export interface ChatEntry {
   id: number;
   role: ChatMessage["role"];
   text: string;
+  // Only on assistant messages.
+  toolsUsed?: readonly ToolUse[];
 }
 
 export interface ChatFailure {
@@ -55,8 +57,8 @@ export function useChat(onAiProblem: () => void): ChatApi {
     };
   }, []);
 
-  const addEntry = useCallback((role: ChatEntry["role"], text: string) => {
-    const entry: ChatEntry = { id: nextId.current, role, text };
+  const addEntry = useCallback((message: Omit<ChatEntry, "id">) => {
+    const entry: ChatEntry = { id: nextId.current, ...message };
     nextId.current += 1;
     setEntries((previous) => [...previous, entry]);
   }, []);
@@ -72,7 +74,7 @@ export function useChat(onAiProblem: () => void): ChatApi {
           if (reply.answer.trim() === "") {
             setFailure({ question, history, message: EMPTY_REPLY_MESSAGE });
           } else {
-            addEntry("assistant", reply.answer);
+            addEntry({ role: "assistant", text: reply.answer, toolsUsed: reply.tools_used });
           }
         }
       } catch (error) {
@@ -98,7 +100,7 @@ export function useChat(onAiProblem: () => void): ChatApi {
       return false;
     }
     const history = historyOf(entries);
-    addEntry("user", trimmed);
+    addEntry({ role: "user", text: trimmed });
     void run(trimmed, history);
     return true;
   };

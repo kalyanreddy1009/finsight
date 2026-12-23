@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Button } from "../../components/Button";
+import { sourcesLine } from "./toolLabels";
 import type { ChatFailure, ChatEntry } from "./useChat";
 
 interface ChatLogProps {
@@ -35,6 +36,7 @@ export function ChatLog({ entries, pending, failure, onRetry }: ChatLogProps) {
             {entry.role === "user" ? <span className="visually-hidden">You</span> : null}
             {startsRun ? <span className="caption chat-who">FinSight</span> : null}
             <p className="chat-text">{entry.text}</p>
+            {entry.toolsUsed ? <p className="caption chat-sources">{sourcesLine(entry.toolsUsed)}</p> : null}
           </div>
         );
       })}
