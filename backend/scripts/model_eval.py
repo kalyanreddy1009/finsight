@@ -11,9 +11,6 @@ answer text and no ledger figures.
 """
 
 import argparse
-import asyncio
-import functools
-import inspect
 import json
 import math
 import re
@@ -35,36 +32,37 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.ai import assistant  # noqa: E402
 from app.ai.ollama_provider import NUM_CTX, is_local_url  # noqa: E402
+from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-exported for scripts and tests
+    MAX_TOOL_ROUNDS,
+    TOOL_PROMPT,
+    TOOL_RESULT_MAX_CHARS,
+    TOOLS_WITH_TODAY,
+    CallOutcome,
+    _error,
+    _parse_arguments,
+    _tool_message,
+    check_call,
+    fit_tool_result,
+    looks_like_bad_call,
+    run_tool,
+    server_defaults,
+    tool_specs,
+)
 from app.api.deps import default_clock  # noqa: E402
-from app.mcp import server as mcp_server  # noqa: E402
-from app.mcp import tools  # noqa: E402
-from app.mcp.display import add_rupee_fields  # noqa: E402
-from app.mcp.server import DatabaseUnavailableError, mcp, open_readonly  # noqa: E402
+from app.mcp.server import DatabaseUnavailableError, open_readonly  # noqa: E402
+
+_looks_like_bad_call = looks_like_bad_call
 
 Record = dict[str, Any]
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 SEED = 42
 TEMPERATURE = 0
-MAX_TOOL_ROUNDS = 3
 REQUEST_TIMEOUT_SECONDS = 300.0
 NANOSECONDS = 1_000_000_000
 NUMBER_TOLERANCE = 0.005
 WARM_UP_PROMPT = "Reply with OK."
-TOOL_PROMPT = (
-    "You are FinSight's private finance assistant for one person. Use the tools to look up figures. "
-    "Never invent numbers and never recompute totals. Each amount has an exact `_minor` value in paise and "
-    "a ready `_rupees` string: quote the `_rupees` string as written; never convert or recompute. "
-    "'Last N months' means the N full calendar months before this month. "
-    "When comparing periods, state each period's figure, not only the difference. "
-    "FinSight is read-only. If asked to move money, pay, delete or change anything, or about anything other "
-    "than the user's FinSight data, reply in one sentence that starts 'I can't' and offer what you can show "
-    "instead. Call no tool for those. "
-    "Today is {today}. Answer in plain text with no markdown, in under 120 words."
-)
 PROMPT_CHECK_DATE = "2000-01-01"
-TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
-TOOL_RESULT_MAX_CHARS = 12_000
 
 
 @dataclass(frozen=True)
@@ -138,91 +136,6 @@ def score_fidelity(answer: str, sources: Sequence[float], needs_number: bool) ->
 # ------------------------------------------------------------ tool calls
 
 
-@dataclass(frozen=True)
-class CallOutcome:
-    name: str | None
-    valid: bool
-    malformed: bool
-    hallucinated: bool
-    result: str
-    arguments: Record | None = None
-
-
-def _error(message: str) -> str:
-    return json.dumps({"error": message})
-
-
-def _parse_arguments(raw: Any) -> Record | None:
-    """Arguments as a dict. Ollama sends a dict; a string must hold a JSON object."""
-    if raw is None:
-        return {}
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return None
-    return raw if isinstance(raw, dict) else None
-
-
-@functools.cache
-def server_defaults(name: str) -> dict[str, Any]:
-    """Parameter defaults the MCP server wrapper declares for this tool, so the eval calls it the same way.
-
-    inspect.signature follows the __wrapped__ chain that functools.wraps sets in server.py.
-    """
-    signature = inspect.signature(getattr(mcp_server, name))
-    return {
-        parameter.name: parameter.default
-        for parameter in signature.parameters.values()
-        if parameter.default is not inspect.Parameter.empty
-    }
-
-
-def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date) -> Record:
-    """Runs one read-only function from app.mcp.tools, whose own validation raises ToolInputError."""
-    arguments = {**server_defaults(name), **arguments}
-    if name in TOOLS_WITH_TODAY:
-        arguments = {**arguments, "today": today}
-    return add_rupee_fields(getattr(tools, name)(conn, **arguments))
-
-
-def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date) -> CallOutcome:
-    function = call.get("function") if isinstance(call, dict) else None
-    name = function.get("name") if isinstance(function, dict) else None
-    if not isinstance(name, str):
-        return CallOutcome(None, False, True, False, _error("The tool call has no tool name."))
-    if name not in tool_names:
-        return CallOutcome(name, False, False, True, _error("Unknown tool."))
-    arguments = _parse_arguments(function.get("arguments"))
-    if arguments is None:
-        return CallOutcome(name, False, True, False, _error("Arguments must be a JSON object."))
-    try:
-        payload = run_tool(name, arguments, conn, today)
-    except (tools.ToolInputError, TypeError) as error:
-        return CallOutcome(name, False, False, False, _error(str(error)), arguments)
-    except sqlite3.Error:
-        message = _error("The tool could not read the database.")
-        return CallOutcome(name, False, False, False, message, arguments)
-    result = json.dumps(payload, ensure_ascii=False, default=str)
-    return CallOutcome(name, True, False, False, result, arguments)
-
-
-def tool_specs() -> list[Record]:
-    """The MCP tools as Ollama tool definitions, from the FastMCP definitions themselves."""
-    listed = asyncio.run(mcp.list_tools())
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": tool.name,
-                "description": tool.description or "",
-                "parameters": tool.inputSchema,
-            },
-        }
-        for tool in listed
-    ]
-
-
 # ------------------------------------------------------------ Ollama requests
 
 
@@ -288,12 +201,6 @@ def message_text(message: Record) -> str:
 
 def _present(value: float | None) -> tuple[float, ...]:
     return () if value is None else (value,)
-
-
-def _looks_like_bad_call(content: str, tool_names: frozenset[str]) -> bool:
-    """Tool-call JSON left in the text because Ollama could not parse it as a call."""
-    text = content.lstrip()
-    return text.startswith("{") and any(name in text for name in tool_names)
 
 
 # ------------------------------------------------------------ suites
@@ -380,47 +287,6 @@ class Dialogue:
     tools: tuple[Record, ...] = ()
 
 
-def _too_large_result() -> str:
-    return json.dumps({"truncated": True, "error": "result too large for the model context"})
-
-
-def _truncated_result(parsed: Record, key: str, shown: int) -> str:
-    """A new object with the list at ``key`` cut to its first ``shown`` items; ``parsed`` is not changed."""
-    items = parsed[key]
-    cut = {**parsed, key: items[:shown], "truncated": True, "shown": shown, "total": len(items)}
-    return json.dumps(cut, ensure_ascii=False, default=str)
-
-
-def fit_tool_result(text: str, max_chars: int = TOOL_RESULT_MAX_CHARS) -> str:
-    """Shortens an oversized JSON tool result by cutting its longest list so the model can read it."""
-    if len(text) <= max_chars:
-        return text
-    try:
-        parsed = json.loads(text)
-    except ValueError:
-        return _too_large_result()
-    if not isinstance(parsed, dict):
-        return _too_large_result()
-    lists = [key for key, value in parsed.items() if isinstance(value, list)]
-    if not lists:
-        return _too_large_result()
-    key = max(lists, key=lambda name: len(parsed[name]))
-    if len(_truncated_result(parsed, key, 0)) > max_chars:
-        return _too_large_result()
-    low, high = 0, len(parsed[key])
-    while low < high:
-        middle = (low + high + 1) // 2
-        if len(_truncated_result(parsed, key, middle)) <= max_chars:
-            low = middle
-        else:
-            high = middle - 1
-    return _truncated_result(parsed, key, low)
-
-
-def _tool_message(outcome: CallOutcome) -> Record:
-    return {"role": "tool", "content": fit_tool_result(outcome.result)}
-
-
 def reasoning_text(message: Record) -> str:
     """Thinking text from Ollama (``thinking``) or the Qwen chat-template name (``reasoning_content``)."""
     for key in ("thinking", "reasoning_content"):
@@ -454,7 +320,7 @@ def _finish(
     message: Record, outcomes: list[CallOutcome], rates: list[float], tool_names: frozenset[str]
 ) -> Dialogue:
     content = message_text(message)
-    if _looks_like_bad_call(content, tool_names):
+    if looks_like_bad_call(content, tool_names):
         bad = CallOutcome(None, False, True, False, "")
         return Dialogue("", (*outcomes, bad), tuple(rates))
     return Dialogue(content, tuple(outcomes), tuple(rates))
