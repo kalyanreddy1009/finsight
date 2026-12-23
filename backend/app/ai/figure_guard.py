@@ -40,7 +40,7 @@ _OWED_RE = re.compile(
 # A limit is named right after one of these ("below ₹50,000") or right before one ("₹50,000 se zyada").
 _BEFORE_LIMIT_RE = re.compile(
     r"\b(?:above|below|over|under|than|limit|budget|target|goal|cross\w*|exceed\w*|reach\w*|hit|at least|"
-    r"at most|within|afford|of|not|vs|versus|against)\b",
+    r"at most|within|afford|not|vs|versus|against)\b|n['\u2019]t\b|\d (?:out )?of (?:your |the |a )?$",
     re.IGNORECASE,
 )
 _AFTER_LIMIT_RE = re.compile(

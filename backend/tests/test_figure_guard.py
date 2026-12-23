@@ -248,6 +248,8 @@ def test_a_limit_is_not_accepted_as_what_was_spent() -> None:
     assert flagged("No, it is below ₹50,000.", question, SPEND) == []
     assert flagged("No, you spent ₹18,157.65, not ₹50,000.", question, SPEND) == []
     assert flagged("You spent ₹50,000 on food, more than usual.", question, SPEND) == ["₹50,000"]
+    assert flagged("You spent a total of ₹50,000 on food.", question, SPEND) == ["₹50,000"]
+    assert flagged("Your food spend of ₹50,000 is high.", question, SPEND) == ["₹50,000"]
     assert flagged("You spent ₹50,000 on food and ₹12,067.56 on travel.", question, SPEND) == ["₹50,000"]
 
 
@@ -264,6 +266,7 @@ def test_a_lookup_that_found_nothing_still_counts_as_a_lookup(result: str) -> No
         "No, you are short of your ₹50,000 target.",
         "Nahi, ₹50,000 se kam hai.",
         "You have used ₹18,157.65 of ₹50,000.",
+        "No, you didn't spend ₹50,000; it was ₹18,157.65.",
     ],
 )
 def test_a_limit_next_to_a_comparing_word_is_supported(answer: str) -> None:
