@@ -185,3 +185,64 @@ def test_status_slow_server_counts_as_not_reachable(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(ollama, "STATUS_TIMEOUT_SECONDS", 0.1)
     result = asyncio.run(slow_provider(30).status())
     assert result == ollama.OllamaStatus(reachable=False, models=[])
+
+
+# ------------------------------------------------------------ chat_message
+
+
+def message_error(provider: ollama.OllamaProvider, tools: list[dict[str, Any]] | None = None) -> str:
+    with pytest.raises(ollama.OllamaError) as caught:
+        asyncio.run(provider.chat_message([{"role": "user", "content": "q"}], tools))
+    return caught.value.kind
+
+
+def test_chat_message_sends_tools_and_returns_the_message() -> None:
+    tools = [{"type": "function", "function": {"name": "bills", "parameters": {}}}]
+    message = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "bills"}}]}
+    provider, seen = provider_for(lambda _: httpx.Response(200, json={"message": message}))
+    assert asyncio.run(provider.chat_message([{"role": "user", "content": "q"}], tools)) == message
+    body: dict[str, Any] = json.loads(seen[0].content)
+    assert body["tools"] == tools
+    assert body["think"] is False
+    assert body["stream"] is False
+    assert body["options"] == {"temperature": 0.2, "num_ctx": 8192}
+    assert str(seen[0].url) == f"{URL}/api/chat"
+
+
+def test_chat_message_without_tools_omits_the_key() -> None:
+    provider, seen = provider_for(lambda _: chat_reply("plain"))
+    assert asyncio.run(provider.chat_message([{"role": "user", "content": "q"}])) == {
+        "role": "assistant",
+        "content": "plain",
+    }
+    assert "tools" not in json.loads(seen[0].content)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"message": "text"},
+        {"message": {"role": "assistant", "content": 5}},
+        {"message": {"role": "assistant", "content": "x", "tool_calls": "bad"}},
+    ],
+)
+def test_chat_message_bad_shape_is_invalid(body: dict[str, Any]) -> None:
+    provider, _ = provider_for(lambda _: httpx.Response(200, json=body))
+    assert message_error(provider) == ollama.INVALID_RESPONSE
+
+
+def test_chat_message_non_json_is_invalid() -> None:
+    provider, _ = provider_for(lambda _: httpx.Response(200, text="<html>"))
+    assert message_error(provider) == ollama.INVALID_RESPONSE
+
+
+def test_chat_message_404_is_model_missing() -> None:
+    provider, _ = provider_for(lambda _: httpx.Response(404, json={"error": "model not found"}))
+    assert message_error(provider) == ollama.MODEL_MISSING
+
+
+def test_chat_message_non_local_raises_without_sending() -> None:
+    provider, seen = provider_for(lambda _: chat_reply(), url="http://example.com:11434")
+    assert message_error(provider) == ollama.NOT_LOCAL
+    assert seen == []
