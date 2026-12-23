@@ -195,6 +195,11 @@ def test_rough_amounts_must_be_close_and_in_the_right_direction(
         "5 million rupees",
         "five hundred rupees",
         "dedh lakh",
+        "99,999/-",
+        "99,999/- रू",
+        "₹: 99,999",
+        "2 and a half lakh rupees",
+        "₹18,157.65-99,999",
     ],
 )
 def test_every_way_of_writing_money_is_checked(answer: str) -> None:
@@ -203,7 +208,12 @@ def test_every_way_of_writing_money_is_checked(answer: str) -> None:
 
 @pytest.mark.parametrize(
     "answer",
-    ["₹7 lakh 26 thousand", "7 lakh and 26 thousand rupees", "seven lakh twenty six thousand rupees"],
+    [
+        "₹7 lakh 26 thousand",
+        "7 lakh and 26 thousand rupees",
+        "seven lakh twenty six thousand rupees",
+        "about ₹7 lakh 20 thousand",
+    ],
 )
 def test_an_amount_in_parts_is_read_as_one(answer: str) -> None:
     assert flagged(f"Net worth is {answer}.", "Net worth?", NET_WORTH) == []
@@ -237,6 +247,61 @@ def test_a_limit_is_not_accepted_as_what_was_spent() -> None:
     assert flagged("You spent ₹50,000 on food.", question, SPEND) == ["₹50,000"]
     assert flagged("No, it is below ₹50,000.", question, SPEND) == []
     assert flagged("No, you spent ₹18,157.65, not ₹50,000.", question, SPEND) == []
+    assert flagged("You spent ₹50,000 on food, more than usual.", question, SPEND) == ["₹50,000"]
+    assert flagged("You spent ₹50,000 on food and ₹12,067.56 on travel.", question, SPEND) == ["₹50,000"]
+
+
+@pytest.mark.parametrize("result", ['{"items": []}', '{"spent_minor": 0}'])
+def test_a_lookup_that_found_nothing_still_counts_as_a_lookup(result: str) -> None:
+    assert flagged("You spent ₹50,000 on food.", "Did I spend over 50,000?", result) == ["₹50,000"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "No, you haven't reached ₹50,000.",
+        "Nahi, aapne ₹50,000 paar nahi kiya.",
+        "No, you are short of your ₹50,000 target.",
+        "Nahi, ₹50,000 se kam hai.",
+        "You have used ₹18,157.65 of ₹50,000.",
+    ],
+)
+def test_a_limit_next_to_a_comparing_word_is_supported(answer: str) -> None:
+    assert flagged(answer, "Did I spend over 50,000 on food?", SPEND) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "wrong"),
+    [
+        ("You spent 99,999 rupees. 3 bills are due.", ["99,999 rupees"]),
+        ("99,999 रुपये. 2 बिल बाकी हैं।", ["99,999 रुपये"]),
+        ("You spent 18,157.65 rupees 3 times.", []),
+        ("You spent five hundred rupees 3 times.", ["five hundred rupees"]),
+    ],
+)
+def test_a_number_after_the_currency_does_not_hide_the_amount(answer: str, wrong: list[str]) -> None:
+    assert flagged(answer, "Food?", SPEND) == wrong
+
+
+def test_a_wrong_line_in_a_very_long_list_is_not_let_through() -> None:
+    evidence = collect_evidence("Food?", (), [SPEND])
+    answer = "Food: ₹18,157.65\n" * 250 + "Rent: ₹99,999\nTotal: ₹88,888"
+    assert without_wrong_total(answer, evidence) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_known"),
+    [
+        ("You spent ₹5,000.00 more than you earned.", True),
+        ("This month you are ₹5,000.00 in the red.", True),
+        ("Is mahine ₹5,000.00 ka ghata hua.", True),
+        ("HDFC Card: ₹5,000.00", True),
+        ("Credit card\n- Balance: ₹5,000.00", True),
+        ("You saved ₹5,000.00. Your dues are clear.", False),
+    ],
+)
+def test_the_word_for_a_loss_must_be_near_the_figure(answer: str, is_known: bool) -> None:
+    assert (flagged(answer, "Net?", json.dumps({"net_minor": -500_000})) == []) is is_known
 
 
 def test_the_gap_to_a_limit_in_the_question_is_supported() -> None:
@@ -295,3 +360,7 @@ def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
     correction_request(text, evidence)
     without_wrong_total(text, evidence)
     assert time.perf_counter() - started < SECONDS_ALLOWED
+
+
+def test_hundreds_written_with_a_digit_are_read() -> None:
+    assert flagged("It was ₹5 hundred.", "Food?", json.dumps({"spent_minor": 50_000})) == []

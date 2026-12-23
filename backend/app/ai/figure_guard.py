@@ -9,7 +9,7 @@ Every step here runs on model output, so its cost must stay in line with the len
 
 import json
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -33,14 +33,25 @@ _PAISA_STEP = Decimal("0.005")
 _SIGNED_KEY_RE = re.compile(r"balance|net|saving|surplus", re.IGNORECASE)
 _OWED_RE = re.compile(
     r"\b(?:ow(?:e|ed|es|ing)|outstanding|debts?|dues?|overdrawn|overspent|deficit|liabilit(?:y|ies)|negative|"
-    r"minus|loans?|credit card|short(?:fall)?|bakaya|karz|udhaar)\b|बकाया|कर्ज|उधार",
+    r"minus|loans?|card|short(?:fall)?|in the red|more than you (?:earn|made|make)\w*|"
+    r"bakaya|karz|udhaar|ghata|nuksaan)\b|बकाया|कर्ज|उधार|घाटा",
     re.IGNORECASE,
 )
-_LIMIT_RE = re.compile(
-    r"\b(?:above|below|over|under|than|limit|budget|cross(?:ed)?|exceed(?:s|ed)?|at least|at most|within|"
-    r"zyada|jyada|kam|upar|neeche|afford)\b|ज़्यादा|ज्यादा|कम|ऊपर|नीचे",
+# A limit is named right after one of these ("below ₹50,000") or right before one ("₹50,000 se zyada").
+_BEFORE_LIMIT_RE = re.compile(
+    r"\b(?:above|below|over|under|than|limit|budget|target|goal|cross\w*|exceed\w*|reach\w*|hit|at least|"
+    r"at most|within|afford|of|not|vs|versus|against)\b",
     re.IGNORECASE,
 )
+_AFTER_LIMIT_RE = re.compile(
+    r"\b(?:limit|budget|target|goal|mark|(?:but|or) (?:less|more)|"
+    r"se (?:zyada|jyada|kam|upar|neeche)|paar|cross)\b|"
+    r"से (?:ज़्यादा|ज्यादा|कम|ऊपर|नीचे)|पार",
+    re.IGNORECASE,
+)
+_LIMIT_REACH = 30
+_CONTEXT = 200
+_SENTENCE_END_RE = re.compile(r"[.!?।](?=\s)|\n")
 _TOTAL_WORDS = r"(?:total|kul|overall|altogether|sum)\b|कुल"
 _TOTAL_RE = re.compile(_TOTAL_WORDS, re.IGNORECASE)
 _TOTAL_LINE_RE = re.compile(rf"[\W_]{{0,6}}(?:(?:grand|your|aapka|the) )?(?:{_TOTAL_WORDS})", re.IGNORECASE)
@@ -69,6 +80,7 @@ class Evidence:
     differences: tuple[int, ...] = ()
     limits: tuple[Decimal, ...] = ()
     asks_total: bool = False
+    looked_up: bool = False
 
     def reported(self, figure: Figure, owed: bool) -> bool:
         """The figure is zero, or comes from a tool result directly or as a difference."""
@@ -113,19 +125,18 @@ class _Amounts:
     def _subtract(self, values: Iterable[int]) -> None:
         self.differences.update(abs(abs(a) - abs(b)) for a, b in combinations(values, 2))
 
-    def evidence(self, limits: Sequence[Decimal], asked: Sequence[Decimal], asks_total: bool) -> Evidence:
+    def evidence(self, limits: Sequence[Decimal], asked: Sequence[Decimal]) -> Evidence:
         for values in self.by_key.values():
             if len(values) <= _MAX_COMPARABLE:
                 self._subtract(values)
         for limit in asked[:_MAX_LIMITS]:
             paise = int(limit * PAISE_PER_RUPEE)
-            self.differences.update(abs(amount - paise) for amount in self.positive | self.negative)
+            self.differences.update(abs(amount - paise) for amount in self.positive | self.negative if amount)
         return Evidence(
             tuple(sorted(self.positive)),
             tuple(sorted(self.negative - self.positive)),
             tuple(sorted(self.differences)),
             tuple(limits),
-            asks_total,
         )
 
 
@@ -135,9 +146,14 @@ def collect_evidence(question: str, earlier: Iterable[str], results: Iterable[st
     asked = [abs(item.rupees) for item in _figures(question) if item.is_money or item.could_be_amount]
     said = [abs(item.rupees) for text in earlier for item in _figures(text) if item.is_money]
     amounts = _Amounts(set(), set(), defaultdict(set), set())
-    for result in results:
-        amounts.add(json.loads(result))
-    return amounts.evidence([*asked, *said], asked, _TOTAL_RE.search(question) is not None)
+    seen = [json.loads(result) for result in results]
+    for result in seen:
+        amounts.add(result)
+    return replace(
+        amounts.evidence([*asked, *said], asked),
+        asks_total=_TOTAL_RE.search(question) is not None,
+        looked_up=bool(seen),
+    )
 
 
 def _figures(text: str) -> list[Figure]:
@@ -151,19 +167,30 @@ def _money(text: str) -> list[Figure]:
 def unsupported_figures(answer: str, evidence: Evidence) -> list[Figure]:
     """The rupee figures in ``answer`` that the evidence does not support.
 
-    An amount from the conversation is the person's limit, not their data, so it needs a looked-up figure or
-    a comparing word beside it, unless nothing was looked up.
+    An amount from the conversation is the person's limit, not their data. Once something was looked up, it
+    needs a comparing word next to it. A balance below zero must be described as one near the figure.
     """
-    figures = _money(answer)
-    owed = _OWED_RE.search(answer) is not None
-    reported = [evidence.reported(figure, owed) for figure in figures]
-    looked_up = bool(evidence.amounts or evidence.negative)
-    limits_fit = not looked_up or any(reported) or _LIMIT_RE.search(answer) is not None
-    return [
-        figure
-        for figure, known in zip(figures, reported, strict=True)
-        if not known and not (limits_fit and evidence.stated(figure))
-    ]
+    ends = [match.end() for match in _SENTENCE_END_RE.finditer(answer)]
+    wrong: list[Figure] = []
+    previous_end = 0
+    for figure in _money(answer):
+        index = bisect_right(ends, figure.start)
+        sentence_start = ends[index - 1] if index else 0
+        sentence_end = ends[index] if index < len(ends) else len(answer)
+        # A heading such as "Credit card:" can stand on the line above its figure.
+        start = max(min(sentence_start, previous_end), figure.start - _CONTEXT)
+        owed = _OWED_RE.search(answer, start, min(sentence_end, figure.end + _CONTEXT)) is not None
+        is_limit = evidence.stated(figure) and (not evidence.looked_up or _beside_limit_word(answer, figure))
+        if not is_limit and not evidence.reported(figure, owed):
+            wrong.append(figure)
+        previous_end = figure.end
+    return wrong
+
+
+def _beside_limit_word(answer: str, figure: Figure) -> bool:
+    before = answer[max(0, figure.start - _LIMIT_REACH) : figure.start]
+    after = answer[figure.end : figure.end + _LIMIT_REACH]
+    return _BEFORE_LIMIT_RE.search(before) is not None or _AFTER_LIMIT_RE.search(after) is not None
 
 
 def false_comparisons(answer: str) -> list[str]:
@@ -186,7 +213,8 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     """The answer without its last line, when that is a total the model added up wrongly and everything
     above it is supported. None when the answer cannot be repaired this way."""
     above, _, last = answer.rstrip().rpartition("\n")
-    if evidence.asks_total or _TOTAL_LINE_RE.match(last) is None:
+    too_long = len(_figures(answer)) > MAX_FIGURES
+    if too_long or evidence.asks_total or _TOTAL_LINE_RE.match(last) is None:
         return None
     wrong = unsupported_figures(last, evidence)
     if len(wrong) != len(_money(last)) or not _money(above) or unsupported_figures(above, evidence):

@@ -16,7 +16,7 @@ _LONG_SCALES = {
     **dict.fromkeys(("million",), _MILLION),
     **dict.fromkeys(("crores", "crore", "करोड़", "करोड़"), _CRORE),
 }
-_SCALES = {**_LONG_SCALES, "k": _THOUSAND, "l": _LAKH, "cr": _CRORE}
+_SCALES = {**_LONG_SCALES, "hundred": 100, "sau": 100, "k": _THOUSAND, "l": _LAKH, "cr": _CRORE}
 _HUNDREDS = ("hundred", "sau")
 _WORDS = {
     **{"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8},
@@ -36,20 +36,27 @@ def _either(words: Iterable[str]) -> str:
 # \b does not end a word after a Devanagari vowel sign, so word ends are spelled out.
 _END = r"(?![\w\u0900-\u097f])"
 _DIGITS = r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?"
-_MARK = r"₹|\bINR|\bRs\.?|\brupees|रुपये|रुपए|रु\.?|रू\.?"
-_AFTER = r"rupees?|रुपयों|रुपये|रुपए|INR|Rs\.?|₹"
-# Between a mark and its number: spaces, markdown bold, a bracket or a tilde.
-_GAP = r"[ \t*(~]{0,4}"
+# After a worded amount ("five lakh rupees 3 times") the word belongs to that amount, not to the next number.
+_MARK = (
+    r"₹|\bINR|\bRs\.?|(?<!hundred )(?<!thousand )(?<!lakh )(?<!crore )\brupees|"
+    r"रुपये|रुपए|रु\.?|रू\.?"
+)
+_AFTER = r"rupees?|रुपयों|रुपये|रुपए|/-"
+# These also stand before a number, so with one behind them they may belong to it instead.
+_EITHER_SIDE = r"(?:INR|Rs|₹)(?!\.?[ \t]?\d)\.?"
+# Between a mark and its number: spaces, markdown bold, a bracket, a colon or a tilde.
+_GAP = r"[ \t*(~:]{0,4}"
 _FIGURE_RE = re.compile(
-    rf"(?:(?P<mark>{_MARK}){_GAP}(?P<sign>[-\u2212])?{_GAP}|(?<![\w.,])(?<!\w-))(?P<number>{_DIGITS})"
-    rf"(?:[ \t]?(?P<scale>{_either(_SCALES)}){_END})?(?:[ \t*]{{0,3}}(?P<after>{_AFTER}){_END}"
-    r"(?![ \t.]{0,2}\d))?",
+    rf"(?:(?P<mark>{_MARK}){_GAP}(?P<sign>[-\u2212])?{_GAP}|(?<![\w.,])(?<![^\W\d]-))(?P<number>{_DIGITS})"
+    rf"(?P<half> and a half)?(?:[ \t]?(?P<scale>{_either(_SCALES)}){_END})?"
+    rf"(?:[ \t*]{{0,3}}(?:(?P<after>{_AFTER}|{_EITHER_SIDE}){_END}|(?P<maybe>(?=(?:Rs|INR)\b))))?",
     re.IGNORECASE,
 )
 _TOKEN_RE = re.compile(r"[a-z\u0900-\u097f]+", re.IGNORECASE)
 # "and" and "half" are part of an amount in words: "one and a half", "two hundred and fifty".
 _JOINING = ("and", "half")
 _MAX_WORDS = 6
+_RANGE_GAPS = ("-", "\u2013")
 _JOIN_RE = re.compile(r",? (?:and |aur )?")
 _ABOUT_RE = re.compile(
     r"(?<!\w)(?:about|around|approximately|approx\.?|roughly|close to|lagbhag|takreeban|karib|लगभग|~"
@@ -120,13 +127,15 @@ def _in_digits(text: str) -> Iterator[Figure]:
         digits = match.group("number").replace(",", "")
         word = match.group("scale")
         scale = _SCALES[word.lower()] if word else 1
-        rupees = Decimal(digits) * scale
+        rupees = (Decimal(digits) + (_HALF_RUPEE if match.group("half") else 0)) * scale
         step = Decimal(scale).scaleb(-len(digits.partition(".")[2])) / 2
         before = text[match.start() - 1] if match.start() else ""
         if match.group("sign") or before in ("-", "\u2212"):
             rupees = -rupees
         is_marked = match.group("mark") is not None
-        is_money = is_marked or bool(word or match.group("after"))
+        # "99,999 Rs. 3 bills": the mark may belong to either number, so a large one is checked too.
+        maybe = match.group("maybe") is not None and abs(rupees) >= _PLAIN_MIN
+        is_money = is_marked or maybe or bool(word or match.group("after"))
         yield _figure(text, match.span(), rupees, step, scale, is_money, is_marked)
 
 
@@ -178,7 +187,8 @@ def written_amounts(text: str) -> Iterator[Figure]:
             held = _joined(text, held, figure)
         else:
             yield held
-            held = figure
+            is_range = held.is_marked and text[held.end : figure.start] in _RANGE_GAPS
+            held = replace(figure, is_money=True) if is_range and figure.could_be_amount else figure
     if held is not None:
         yield held
 
@@ -190,13 +200,5 @@ def _continues(text: str, first: Figure, second: Figure) -> bool:
 
 def _joined(text: str, first: Figure, second: Figure) -> Figure:
     size = abs(first.rupees) + abs(second.rupees)
-    return replace(
-        first,
-        text=text[first.start : second.end],
-        rupees=size if first.rupees >= 0 else -size,
-        low=size - second.step,
-        high=size + second.step,
-        step=second.step,
-        scale=second.scale,
-        end=second.end,
-    )
+    rupees = size if first.rupees >= 0 else -size
+    return _figure(text, (first.start, second.end), rupees, second.step, second.scale, True, first.is_marked)

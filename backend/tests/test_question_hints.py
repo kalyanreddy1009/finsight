@@ -33,6 +33,7 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
         "my last 5 transactions",
         "last 3 months of 2024",
         "last 3 months in 2024",
+        "last 3 months in March",
         "last 3 months, 2024",
         "last 3 months excluding December",
         "last 3 months last year",
@@ -45,3 +46,17 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
 )
 def test_other_questions_are_unchanged(question: str) -> None:
     assert with_date_hints(question, date(2026, 6, 22)) == question
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "last 3 months in total",
+        "How much did I spend in the last 6 months in food?",
+        "last 6 months, is it above 2000 rupees?",
+        "last 6 months, is it above 2020?",
+        "last 6 months, is it over ₹2020?",
+    ],
+)
+def test_ordinary_words_and_amounts_do_not_remove_the_dates(question: str) -> None:
+    assert "(Dates: " in with_date_hints(question, date(2026, 6, 22))

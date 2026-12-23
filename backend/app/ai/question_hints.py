@@ -22,10 +22,17 @@ _LAST_MONTHS_RE = re.compile(
 )
 # "last 3 months of 2024" or "including this month" asks about other dates than the plain phrase.
 _QUALIFIED_RE = re.compile(
-    r"[\s,']{0,3}(?:of|in|before|until|till|including|incl|excluding|except|from|ending|last year|and the)\b",
+    r"[\s,']{0,3}(?:of|before|until|till|including|incl|excluding|except|from|ending|last year|and the)\b",
     re.IGNORECASE,
 )
-_YEAR_RE = re.compile(r"\b20\d\d\b")
+_MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+# A month name or a year later in the question, but not an amount such as "above 2020 rupees".
+_YEAR_RE = re.compile(
+    rf"\bin (?:{_MONTHS})[a-z]*\b"
+    r"|(?<![₹\d,])(?<!rs )(?<!rs\.)(?<!than )(?<!above )(?<!over )(?<!below )(?<!under )\b20[1-4]\d\b"
+    r"(?!\s*(?:rupees|rs|₹|/-|रुप))",
+    re.IGNORECASE,
+)
 _LAST_YEAR_RE = re.compile(rf"\b{_LAST}\s+(?:financial\s+year|fin\s+year|fy|tax\s+year)\b", re.IGNORECASE)
 
 

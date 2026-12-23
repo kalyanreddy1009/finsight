@@ -590,7 +590,7 @@ def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, l
         intent="spending",
     )
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("spending_by_category", SPAN), answer("You spent Rs 123.45."))
+    handler = tool_script(call("spending_by_category", SPAN), answer("You spent within Rs 123.45."))
     row = run_eval(tmp_path, data, handler, "--mode", "tools")[0]
     assert row["error"] is None
     assert row["tool_right"] is True
@@ -607,7 +607,7 @@ def test_wrong_tool_fails_even_when_the_figures_are_right(tmp_path: Path, ledger
         required_numbers_minor=[12345],
     )
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("bills"), answer("You spent Rs 123.45."))
+    handler = tool_script(call("bills"), answer("You spent within Rs 123.45."))
     row = run_eval(tmp_path, data, handler, "--mode", "tools")[0]
     assert row["tool_right"] is False
     assert row["passed"] is False
@@ -969,7 +969,7 @@ def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
     (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
     rec = record(question="Is Rs 4242 due?", required_numbers_minor=[424200], allowed_numbers_minor=[424200])
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("bills", {}), answer("Rs 4242 is due."))
+    handler = tool_script(call("bills", {}), answer("The limit of Rs 4242 is due."))
     trajectories = tmp_path / "traj.jsonl"
     run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))
     item = json.loads(trajectories.read_text(encoding="utf-8").splitlines()[0])
@@ -979,7 +979,7 @@ def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
         {"type": "function", "function": {"name": "bills", "arguments": {}}}
     ]
     assert item["messages"][3]["name"] == "bills"
-    assert item["messages"][4]["content"] == "Rs 4242 is due."
+    assert item["messages"][4]["content"] == "The limit of Rs 4242 is due."
     assert "bills" in {spec["function"]["name"] for spec in item["tools"]}
 
 
