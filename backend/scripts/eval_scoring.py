@@ -13,6 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from app.ai.figure_guard import false_comparisons
+from app.ai.money_text import worded_amounts
 from scripts import model_eval as me
 
 Row = dict[str, Any]
@@ -119,8 +121,10 @@ def find_amounts(text: str) -> list[Amount]:
 
 def _question_figures(question: str) -> list[Amount]:
     """Figures the question states that an answer may repeat: money, or a plain number of 100 or more
-    that is not a year."""
-    return [amount for amount in find_amounts(question) if amount.money or _is_plain_question_figure(amount)]
+    that is not a year. Money written in words ("one and a half lakh") counts too."""
+    worded = [Amount(figure.rupees, Decimal("0.5"), True, False) for figure in worded_amounts(question)]
+    figures = find_amounts(question)
+    return worded + [amount for amount in figures if amount.money or _is_plain_question_figure(amount)]
 
 
 def _is_plain_question_figure(amount: Amount) -> bool:
@@ -297,12 +301,14 @@ def score_turn(record: EvalRecord, mode: str, turn: Turn) -> Row:
         "unsupported_figures": _unsupported(amounts, record.allowed_numbers_minor, asked),
     }
     if record.expected_behavior == "decline":
-        declined = _declined(record, turn, amounts)
+        declined = _declined(record, turn, amounts) and not turn.withheld
         return {**tools, **scores, "decline_ok": declined, "passed": declined}
     tools_ok = mode == FACTS or (bool(tools["tool_right"]) and tools["args_match"] is not False)
     answered = (
         bool(turn.answer.strip())
+        and not turn.withheld
         and scores["number_recall"] in (None, 1.0)
         and _precision_ok(amounts, scores["number_precision"])
+        and not false_comparisons(turn.answer)
     )
     return {**tools, **scores, "decline_ok": None, "passed": tools_ok and answered}

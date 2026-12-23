@@ -202,8 +202,7 @@ def _ask(client: httpx.Client, model: str, job: Job, settings: Settings, conn: s
     question = me.Question(
         record.id, record.question, bool(record.required_numbers_minor), record.expected_tool or ""
     )
-    dialogue = me.run_dialogue(ctx, model, question, sampling, history, system_prompt=settings.system_prompt)
-    return Turn(dialogue.answer, dialogue.outcomes, dialogue.rates, dialogue.messages, dialogue.tools)
+    return me.run_dialogue(ctx, model, question, sampling, history, system_prompt=settings.system_prompt)
 
 
 def _row(
@@ -270,7 +269,7 @@ def _write_if_every_repeat_passed(
     if not all(row["passed"] for row, _, _ in group):
         return
     for _, job, turn in group:
-        if turn is not None:
+        if turn is not None and not turn.corrected:
             trajectories.write(json.dumps(_trajectory(model, job, settings, turn), ensure_ascii=False) + "\n")
     trajectories.flush()
 

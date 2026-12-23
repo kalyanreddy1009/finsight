@@ -579,7 +579,9 @@ def test_tools_mode_tells_the_model_the_records_as_of_date(tmp_path: Path, ledge
 
 
 def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, ledger_template: Path) -> None:
+    # The test ledger is empty, so the question states the figure that the answer repeats.
     rec = record(
+        question="Did I spend Rs 123.45?",
         expected_tool="spending_by_category",
         acceptable_tools=["spending_by_category"],
         expected_args=SPAN,
@@ -588,7 +590,7 @@ def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, l
         intent="spending",
     )
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("spending_by_category", SPAN), answer("You spent Rs 123.45."))
+    handler = tool_script(call("spending_by_category", SPAN), answer("You spent within Rs 123.45."))
     row = run_eval(tmp_path, data, handler, "--mode", "tools")[0]
     assert row["error"] is None
     assert row["tool_right"] is True
@@ -599,12 +601,13 @@ def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, l
 
 def test_wrong_tool_fails_even_when_the_figures_are_right(tmp_path: Path, ledger_template: Path) -> None:
     rec = record(
+        question="Did I spend Rs 123.45?",
         expected_tool="spending_by_category",
         acceptable_tools=["spending_by_category"],
         required_numbers_minor=[12345],
     )
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("bills"), answer("You spent Rs 123.45."))
+    handler = tool_script(call("bills"), answer("You spent within Rs 123.45."))
     row = run_eval(tmp_path, data, handler, "--mode", "tools")[0]
     assert row["tool_right"] is False
     assert row["passed"] is False
@@ -964,9 +967,9 @@ def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
     tmp_path: Path, ledger_template: Path
 ) -> None:
     (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
-    rec = record(required_numbers_minor=[424200], allowed_numbers_minor=[424200])
+    rec = record(question="Is Rs 4242 due?", required_numbers_minor=[424200], allowed_numbers_minor=[424200])
     data = make_dataset(tmp_path, ledger_template, [rec])
-    handler = tool_script(call("bills", {}), answer("Rs 4242 is due."))
+    handler = tool_script(call("bills", {}), answer("The limit of Rs 4242 is due."))
     trajectories = tmp_path / "traj.jsonl"
     run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))
     item = json.loads(trajectories.read_text(encoding="utf-8").splitlines()[0])
@@ -976,7 +979,7 @@ def test_tools_trajectory_holds_calls_results_and_the_offered_tools(
         {"type": "function", "function": {"name": "bills", "arguments": {}}}
     ]
     assert item["messages"][3]["name"] == "bills"
-    assert item["messages"][4]["content"] == "Rs 4242 is due."
+    assert item["messages"][4]["content"] == "The limit of Rs 4242 is due."
     assert "bills" in {spec["function"]["name"] for spec in item["tools"]}
 
 
@@ -1311,3 +1314,34 @@ def test_a_bad_prompt_file_is_refused_before_any_model_call(tmp_path: Path, ledg
     with pytest.raises(ed.EvalDatasetError, match="prompt template"):
         run_eval(tmp_path, data, handler, "--mode", "tools", "--system-prompt-file", str(prompt))
     assert requests == []
+
+
+def test_a_corrected_run_is_scored_on_the_revised_answer_but_not_kept_for_training(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    offered = tool_script(call("bills", {}), answer("Rs 4242 is due."))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        last = request_body(request)["messages"][-1]["content"]
+        return answer("No bills are due.") if "is not in the tool results" in last else offered(request)
+
+    trajectories = tmp_path / "traj.jsonl"
+    row = run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))[0]
+    assert row["passed"] is True
+    assert trajectories.read_text(encoding="utf-8") == ""
+
+
+def test_a_withheld_answer_never_counts_as_a_pass() -> None:
+    turn = sc.Turn("I could not confirm the figures.", (), (), withheld=True)
+    assert sc.score_turn(loaded(expected_tool=None, acceptable_tools=[]), sc.FACTS, turn)["passed"] is False
+    declining = loaded(expected_behavior="decline", expected_tool=None, acceptable_tools=[])
+    assert sc.score_turn(declining, sc.FACTS, turn)["passed"] is False
+
+
+def test_an_untrue_comparison_fails_even_when_its_figures_are_right() -> None:
+    answer_text = "Your net worth is ₹1,66,648.58, which is below one lakh."
+    result = score(answer_text, required_numbers_minor=[16664858], allowed_numbers_minor=[16664858])
+    assert result["number_recall"] == 1.0
+    assert result["passed"] is False

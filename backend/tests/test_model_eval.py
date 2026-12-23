@@ -246,7 +246,8 @@ def test_tool_result_goes_back_for_one_final_answer(ro: sqlite3.Connection) -> N
 
 
 def test_final_answer_figures_must_come_from_tool_results(ro: sqlite3.Connection) -> None:
-    handler, _ = scripted(tool_call("bills"), text("You owe Rs 500."))
+    # The correction round repeats the figure, so the answer is withheld and still fails.
+    handler, _ = scripted(tool_call("bills"), text("You owe Rs 500."), text("You owe Rs 500."))
     attempt = me.ask_tools(context(handler, ro), "m", question("bills", needs_number=True))
     assert attempt.valid_call and attempt.right_tool
     assert attempt.fidelity == 0.0

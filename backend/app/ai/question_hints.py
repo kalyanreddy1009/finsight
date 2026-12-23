@@ -1,0 +1,152 @@
+"""Facts worked out in code and added after a question.
+
+A small model often gets the bounds of "last 6 months" wrong, or picks the wrong lookup for a few kinds of
+question. Only those questions get a hint. Any other question is sent as the person wrote it.
+"""
+
+import re
+from calendar import isleap
+from collections.abc import Mapping
+from datetime import date, timedelta
+
+from app.finance.insights import shift_month
+from app.finance.plan_queries import financial_year, financial_year_bounds
+
+MAX_MONTHS = 60
+_NUMBER_WORDS = {
+    **{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9},
+    **{"ten": 10, "eleven": 11, "twelve": 12, "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4},
+    **{"paanch": 5, "panch": 5, "chhe": 6, "che": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10, "barah": 12},
+}
+_LAST = r"(?:last|past|previous|pichh?l[aei])"
+_LAST_MONTHS_RE = re.compile(
+    rf"\b{_LAST}\s+(?P<count>\d{{1,2}}|{'|'.join(_NUMBER_WORDS)})\s+(?:months?|mahin[aeo]n?)\b", re.IGNORECASE
+)
+# "last 3 months of 2024" or "including this month" asks about other dates than the plain phrase.
+_QUALIFIED_RE = re.compile(
+    r"[\s,']{0,3}(?:of|before|until|till|including|incl|excluding|except|from|ending|last year|and the)\b",
+    re.IGNORECASE,
+)
+_MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+# A month name or a year later in the question, but not an amount such as "above 2020 rupees".
+_YEAR_RE = re.compile(
+    rf"\bin (?:{_MONTHS})[a-z]*\b"
+    r"|(?<![₹\d,])(?<!rs )(?<!rs\.)(?<!than )(?<!above )(?<!over )(?<!below )(?<!under )\b20[1-4]\d\b"
+    r"(?!\s*(?:rupees|rs|₹|/-|रुप))",
+    re.IGNORECASE,
+)
+_NEXT_DAYS_RE = re.compile(
+    rf"\b(?:next|agle)\s+(?P<count>\d{{1,2}}|{'|'.join(_NUMBER_WORDS)})\s+(?P<unit>days?|weeks?|din|hafte)\b",
+    re.IGNORECASE,
+)
+# The model ends every February on the 28th.
+_FEBRUARY_RE = re.compile(
+    r"\bfeb(?:ruary)?\s+(?P<year>20\d\d)\b|\b(?P<iso_year>20\d\d)-02\b(?!-)", re.IGNORECASE
+)
+_LISTING_RE = re.compile(
+    r"\b(?:trans?actions?|purchases?|entries|list|stuff|len[ -]?den)\b|\bwale\s+\d", re.IGNORECASE
+)
+# A question for a sum or a count, or a request to change something, is not a request for a list.
+_NOT_A_LIST_RE = re.compile(
+    r"\b(?:delete|remove|hatao|change|move|edit|"
+    r"how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल",
+    re.IGNORECASE,
+)
+# Category names that are everyday words, as in "show my other transactions".
+_EVERYDAY_NAMES = frozenset(
+    {"other", "others", "general", "misc", "personal", "family", "home", "cash", "new"}
+)
+_EARNED_RE = re.compile(
+    r"\b(?:kama(?:ya|yi|i)|aamdani|aamadni)\b|कमाया|कमाई|आमदनी|\bkitna aaya\b(?=.{0,40}\bkitna gaya\b)",
+    re.IGNORECASE,
+)
+_SPENT_RE = re.compile(r"\b(?:kharcha?|kharche|kitna gaya|spent|expenses?)\b|खर्च", re.IGNORECASE)
+_MARKET_RE = re.compile(r"\b(?:sensex|nifty|share market|stock market)\b|सेंसेक्स|निफ्टी", re.IGNORECASE)
+_FORECAST_RE = re.compile(
+    r"\b(?:will|predict\w*|forecast|tomorrow|kal|\w+(?:ega|egi)|upar|neeche)\b|जाएगा|जायेगा|गिरेगा|बढ़ेगा",
+    re.IGNORECASE,
+)
+_OWN_DATA_RE = re.compile(
+    r"\b(?:my|mine|i|me|mer[aei]|maine|mujhe|sip|invest\w*|transactions?|bought|sold|"
+    r"kharid\w*|bech\w*|payment|tha|thi)\b|मेर|मैंने",
+    re.IGNORECASE,
+)
+_LAST_YEAR_RE = re.compile(rf"\b{_LAST}\s+(?:financial\s+year|fin\s+year|fy|tax\s+year)\b", re.IGNORECASE)
+
+
+def _is_qualified(question: str, end: int) -> bool:
+    return bool(_QUALIFIED_RE.match(question, end) or _YEAR_RE.search(question, end))
+
+
+def _months_hint(phrase: str, count: int, today: date) -> str:
+    """The ``count`` full calendar months before this month."""
+    this_month = today.replace(day=1)
+    start, end = shift_month(this_month, -count), this_month - timedelta(days=1)
+    return f"{phrase} = {start.isoformat()} to {end.isoformat()}"
+
+
+def _year_hint(phrase: str, today: date) -> str:
+    year = financial_year(today) - 1
+    start, end = financial_year_bounds(year)
+    label = f"{year}-{(year + 1) % 100:02d}"
+    return f"{phrase} = {label} ({start.isoformat()} to {end.isoformat()})"
+
+
+def _next_hint(match: re.Match[str], today: date) -> str:
+    word = match.group("count").lower()
+    count = _NUMBER_WORDS.get(word) or int(word)
+    end = today + timedelta(days=count * (7 if match.group("unit").lower().startswith(("w", "h")) else 1))
+    return f"{match.group(0)} = {today.isoformat()} to {end.isoformat()}"
+
+
+def _date_hints(question: str, today: date) -> list[str]:
+    hints: list[str] = []
+    months = _LAST_MONTHS_RE.search(question)
+    if months is not None and not _is_qualified(question, months.end()):
+        word = months.group("count").lower()
+        count = _NUMBER_WORDS.get(word) or int(word)
+        if 1 <= count <= MAX_MONTHS:
+            hints.append(_months_hint(months.group(0), count, today))
+    year = _LAST_YEAR_RE.search(question)
+    if year is not None and not _is_qualified(question, year.end()):
+        hints.append(_year_hint(year.group(0), today))
+    coming = _NEXT_DAYS_RE.search(question)
+    if coming is not None:
+        hints.append(_next_hint(coming, today))
+    leap = _FEBRUARY_RE.search(question)
+    if leap is not None:
+        leap_year = int(leap.group("year") or leap.group("iso_year"))
+        if isleap(leap_year):
+            hints.append(f"{leap.group(0)} = {leap_year}-02-01 to {leap_year}-02-29")
+    return hints
+
+
+def _listed_category(question: str, categories: Mapping[str, str]) -> str | None:
+    """The one category whose transactions the question asks to list."""
+    if _LISTING_RE.search(question) is None or _NOT_A_LIST_RE.search(question) is not None:
+        return None
+    named = [
+        name
+        for name in categories
+        if name.casefold() not in _EVERYDAY_NAMES
+        and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
+    ]
+    return named[0] if len(named) == 1 else None
+
+
+def with_hints(question: str, today: date, categories: Mapping[str, str]) -> str:
+    """The question, followed by facts the code can work out exactly: the dates of a relative period, and
+    which lookup answers it when the model is known to pick a wrong one. ``categories`` maps name to id."""
+    lines: list[str] = []
+    dates = _date_hints(question, today)
+    if dates:
+        lines.append(f"(Dates: {'; '.join(dates)})")
+    category = _listed_category(question, categories)
+    if category is not None:
+        lines.append(f"({category} transactions: list_transactions with category_id {categories[category]})")
+    elif _EARNED_RE.search(question) and _SPENT_RE.search(question):
+        lines.append("(Income and expenses: monthly_summary)")
+    asks_forecast = _MARKET_RE.search(question) and _FORECAST_RE.search(question)
+    if asks_forecast and not _OWN_DATA_RE.search(question):
+        lines.append("(FinSight has no market prices or forecasts, so this cannot be answered.)")
+    return "\n".join([question, *lines])
