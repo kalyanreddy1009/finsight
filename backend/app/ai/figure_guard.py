@@ -10,9 +10,9 @@ Every step here runs on model output, so its cost must stay in line with the len
 import json
 import re
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from itertools import combinations, islice
 from typing import Any
@@ -86,14 +86,14 @@ _SUM_LEAD_RE = re.compile(
     r"[ \t]*(?:(?:[-*\u2022]|\d{1,2}[.)])[ \t]+)?[*]{0,2}"
     r"(?P<label>[^\W\d][^\d\n:+=*/\u00d7\u00f7]{0,60}:)?[ \t*]{0,4}"
 )
-_SUM_TAIL_RE = re.compile(r"[*]{0,2}[.]?[ \t]*(?:\n|$)")
+_SUM_TAIL_RE = re.compile(r"[*]{0,2}[.]?[ \t]*(?:\n(?![ \t]*[x+*/\u00d7\u00f7=][ \t]*[\d₹])|$)")
 _OPEN_CALCULATION_RE = re.compile(
-    r"(?:[-+=/\u00d7\u00f7\u2212\u2013]|(?<![*])[*]|"
-    r"\bx|\b(?:minus|plus|less|times))\s*$"
+    r"(?:[-+=/\u00d7\u00f7\u2212\u2013]|(?<![*])[*](?![*])|"
+    r"\bx|\b(?:minus|plus|less|times))[\s*]*$"
 )
 _NOT_A_NAME_RE = re.compile(
     r"\b(?:budget|limit|income|earn\w*|kama\w*|aamdani|salary|balance|net|sav(?:ed|ings?)|refund\w*|twice|double|"
-    r"triple|half|times|each|minus|less|plus)\b|कमाई|आमदनी|बचत|दोगुना|आधा",
+    r"triple|half|difference|times|each|minus|less|plus)\b|कमाई|आमदनी|बचत|दोगुना|आधा",
     re.IGNORECASE,
 )
 _COMPARE_RE = re.compile(r"\b(?:compar\w*|vs|versus|change\w*|than|mukable|tulna)\b", re.IGNORECASE)
@@ -137,6 +137,8 @@ class Evidence:
     asks_judgement: bool = False
     periods: frozenset[str] = frozenset()
     looked_up: bool = False
+    # For each list in a tool result, the amounts its rows have under one key. Only these may be added up.
+    columns: tuple[Counter[int], ...] = ()
 
     def reported(self, figure: Figure, owed: bool) -> bool:
         """The figure is zero, or comes from a tool result directly or as a difference."""
@@ -161,9 +163,11 @@ class _Amounts:
     negative: set[int]
     by_key: defaultdict[str, set[int]]
     differences: set[int]
+    columns: list[Counter[int]] = field(default_factory=list)
 
     def add(self, value: Any) -> None:
         if isinstance(value, list):
+            self._add_columns(value)
             for item in value:
                 self.add(item)
         elif isinstance(value, dict):
@@ -177,6 +181,14 @@ class _Amounts:
                 else:
                     self.add(item)
             self._subtract(own)
+
+    def _add_columns(self, rows: list[Any]) -> None:
+        by_key: defaultdict[str, Counter[int]] = defaultdict(Counter)
+        for row in rows:
+            for key, item in row.items() if isinstance(row, dict) else ():
+                if key.endswith(MINOR_SUFFIX) and isinstance(item, int) and not isinstance(item, bool):
+                    by_key[key][abs(item)] += 1
+        self.columns.extend(by_key.values())
 
     def _subtract(self, values: Iterable[int]) -> None:
         self.differences.update(abs(abs(a) - abs(b)) for a, b in combinations(values, 2))
@@ -212,6 +224,7 @@ def collect_evidence(question: str, earlier: Iterable[str], results: Iterable[st
         asks_judgement=_JUDGEMENT_RE.search(question) is not None,
         periods=_periods(question),
         looked_up=bool(seen),
+        columns=tuple(amounts.columns),
     )
 
 
@@ -254,7 +267,8 @@ def unsupported_figures(answer: str, evidence: Evidence) -> list[Figure]:
 
 def _is_written_sum(answer: str, figures: Sequence[Figure], evidence: Evidence) -> bool:
     """The last figure is the exact sum of the ones added up right before it, as in "₹10 + ₹5 = ₹15".
-    Every part must be a looked-up amount to the paisa, since a rounded part gives a wrong sum."""
+    The parts must be separate rows of one looked-up list, to the paisa: a rounded part gives a wrong sum,
+    and a budget added to the spending means nothing."""
     *before, total = figures
     parts: list[Figure] = []
     sign, right = "=", total
@@ -273,13 +287,11 @@ def _is_written_sum(answer: str, figures: Sequence[Figure], evidence: Evidence) 
         answer[:line_start][-_CONTEXT:]
     ):
         return False
-    return all(not part.is_rough and _is_exact(evidence.amounts, part) for part in parts)
-
-
-def _is_exact(amounts: Sequence[int], figure: Figure) -> bool:
-    paise = figure.rupees * PAISE_PER_RUPEE
-    index = bisect_left(amounts, paise)
-    return index < len(amounts) and amounts[index] == paise
+    added = Counter(part.rupees * PAISE_PER_RUPEE for part in parts)
+    return any(
+        all(paise == int(paise) and column[int(paise)] >= n for paise, n in added.items())
+        for column in evidence.columns
+    )
 
 
 def _beside_limit_word(answer: str, figure: Figure) -> bool:

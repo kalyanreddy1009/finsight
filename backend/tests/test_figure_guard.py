@@ -2,6 +2,7 @@
 
 import json
 import time
+from typing import Any
 
 import pytest
 
@@ -515,6 +516,9 @@ def test_written_sums_and_the_amount_asked_about(answer: str, supported: bool) -
         "Twice: ₹10 + ₹5 = ₹15",
         "3 times (each) ₹10 + ₹5 = ₹15",
         "₹10 + ₹5 = ₹15, times 3",
+        "₹10 + ₹5 = ₹15\n× 3",
+        "**₹100 -**\n₹10 + ₹5 = ₹15",
+        "Difference: ₹10 + ₹5 = ₹15",
     ],
 )
 def test_part_of_a_longer_calculation_is_not_a_sum(answer: str) -> None:
@@ -522,6 +526,18 @@ def test_part_of_a_longer_calculation_is_not_a_sum(answer: str) -> None:
     assert "₹15" in [
         figure.text for figure in unsupported_figures(answer, collect_evidence("?", (), [result]))
     ]
+
+
+@pytest.mark.parametrize(
+    ("result", "answer"),
+    [
+        ({"limit_minor": 1_000_000, "spent_minor": 1_200_000}, "Total spent: ₹10,000 + ₹12,000 = ₹22,000"),
+        ({"items": [{"limit_minor": 1_000_000, "spent_minor": 1_200_000}]}, "₹10,000 + ₹12,000 = ₹22,000"),
+        ({"items": [{"spent_minor": 50_000}]}, "Total: ₹500 + ₹500 = ₹1,000"),
+    ],
+)
+def test_only_separate_rows_of_one_list_may_be_added(result: dict[str, Any], answer: str) -> None:
+    assert unsupported_figures(answer, collect_evidence("?", (), [json.dumps(result)])) != []
 
 
 @pytest.mark.parametrize(
