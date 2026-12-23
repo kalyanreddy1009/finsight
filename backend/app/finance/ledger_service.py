@@ -16,6 +16,7 @@ from datetime import date
 
 from app.database import seed
 from app.database.session import transaction
+from app.finance.tax_rules import suggest_section
 
 _FUNDING_CLASSES = ("ASSET", "LIABILITY")
 _NON_FUNDING_SUBTYPES = ("REIMBURSEMENT_CLEARING", "OPENING_EQUITY", "SYSTEM_CATEGORY")
@@ -816,10 +817,7 @@ class LedgerService:
             "statement_id, merchant_id, category_id, transaction_date, description, clean_description, "
             "external_reference, dedup_fingerprint, amount_minor, user_share_minor, direction, "
             "transaction_type, linked_transaction_id, review_status, tax_section) "
-            # A new expense starts with its category's default tax section; the owner can change it later.
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "CASE WHEN ? = 'EXPENSE' THEN COALESCE("
-            "(SELECT default_tax_section FROM categories WHERE id = ?), 'NONE') ELSE 'NONE' END)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 tx_id,
                 entry_id,
@@ -839,11 +837,35 @@ class LedgerService:
                 tx.transaction_type,
                 tx.linked_transaction_id,
                 tx.review_status or ("PROVISIONAL" if meta.is_provisional else "USER_APPROVED"),
-                tx.transaction_type,
-                tx.category_id,
+                self._initial_tax_section(tx, meta),
             ),
         )
         return tx_id
+
+    def _initial_tax_section(self, tx: TxSpec, meta: EntryMeta) -> str:
+        """Tax section a new row starts with; the owner can change it later.
+
+        An expense takes its category's default section, else a section suggested by its text.
+        Other types stay NONE.
+        """
+        if tx.transaction_type != "EXPENSE":
+            return "NONE"
+        category = self.conn.execute(
+            "SELECT name, default_tax_section FROM categories WHERE id = ?", (tx.category_id,)
+        ).fetchone()
+        if category is None:
+            return "NONE"
+        if category["default_tax_section"] != "NONE":
+            return category["default_tax_section"]
+        merchant_name = None
+        if meta.merchant_id is not None:
+            merchant = self.conn.execute(
+                "SELECT canonical_name FROM merchants WHERE id = ?", (meta.merchant_id,)
+            ).fetchone()
+            merchant_name = merchant["canonical_name"] if merchant is not None else None
+        return suggest_section(
+            [category["name"], merchant_name, meta.clean_description, meta.description]
+        )
 
     # ------------------------------------------------------------- validations
 
