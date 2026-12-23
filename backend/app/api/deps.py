@@ -4,6 +4,7 @@ Handlers are ``async`` on purpose: the connection dependency and the handler the
 event-loop thread, which a sqlite3 connection requires. A single-owner app does not need more.
 """
 
+import math
 import sqlite3
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
@@ -93,7 +94,11 @@ IdempotencyKey = Annotated[str, Depends(idempotency_key)]
 
 
 def client_address(request: Request) -> str:
-    """Peer address only; X-Forwarded-For is deliberately not trusted."""
+    """Peer address only. X-Forwarded-For is deliberately not trusted.
+
+    This relies on uvicorn running with --no-proxy-headers: otherwise uvicorn would take
+    X-Forwarded-For from loopback peers, so a client behind the dev proxy could fake its address.
+    """
     return request.client.host if request.client else "unknown"
 
 
@@ -105,3 +110,56 @@ def get_throttle(request: Request) -> security.LoginThrottle:
 
 
 ThrottleDep = Annotated[security.LoginThrottle, Depends(get_throttle)]
+
+
+def get_rate_limiter(request: Request) -> security.RateLimiter:
+    return request.app.state.rate_limiter
+
+
+LimiterDep = Annotated[security.RateLimiter, Depends(get_rate_limiter)]
+
+_RATE_LIMIT_EXEMPT_PATHS = frozenset({"/api/v1/health"})
+_AI_PATH_PREFIX = "/api/v1/ai"
+_RATE_LIMITED_MESSAGE = "Too many requests. Wait a moment, then try again."
+
+
+def _path_without_root(request: Request) -> str:
+    """The request path as the app's routes see it, so a server --root-path cannot change the bucket.
+
+    The matched route's own template is no use here: this FastAPI version leaves out the /api/v1 prefix.
+    """
+    path = request.scope["path"]
+    root_path = request.scope.get("root_path", "").rstrip("/")
+    return path[len(root_path) :] if root_path and path.startswith(root_path + "/") else path
+
+
+def _rate_limit_bucket(request: Request, settings: Settings) -> tuple[str, int]:
+    path = _path_without_root(request)
+    is_ai_route = path == _AI_PATH_PREFIX or path.startswith(_AI_PATH_PREFIX + "/")
+    if request.method == "POST" and is_ai_route:
+        return "ai", settings.rate_limit_ai_per_minute
+    if request.method in ("GET", "HEAD"):
+        return "reads", settings.rate_limit_reads_per_minute
+    return "writes", settings.rate_limit_writes_per_minute
+
+
+def enforce_rate_limit(
+    request: Request, address: ClientAddress, settings: SettingsDep, limiter: LimiterDep
+) -> None:
+    """Per-client limit applied to every /api/v1 route. OPTIONS preflights and health are exempt.
+
+    Runs as a dependency, so a request with a malformed JSON body is rejected before this check
+    and is not counted.
+    """
+    if request.method == "OPTIONS" or _path_without_root(request) in _RATE_LIMIT_EXEMPT_PATHS:
+        return
+    bucket, limit = _rate_limit_bucket(request, settings)
+    retry_after = limiter.check(f"{bucket}:{address}", limit)
+    if retry_after is None:
+        return
+    raise ApiError(
+        429,
+        "RATE_LIMITED",
+        _RATE_LIMITED_MESSAGE,
+        headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
+    )

@@ -52,8 +52,10 @@ uv sync
 Set the environment variables (see the table below) in the same shell, then start the server:
 
 ```bash
-uv run uvicorn app.main:create_app --factory --reload
+uv run uvicorn app.main:create_app --factory --reload --no-proxy-headers
 ```
+
+`--no-proxy-headers` stops uvicorn from trusting `X-Forwarded-For` from loopback peers. Without it, a client behind the dev proxy could fake its address and dodge the login throttle and the rate limits.
 
 The API listens on `http://127.0.0.1:8000`. Check it with:
 
@@ -82,6 +84,9 @@ Settings are read from `FINSIGHT_*` environment variables only. The app does not
 | `FINSIGHT_OLLAMA_URL` | No | Address of the local Ollama server. Default `http://127.0.0.1:11434`. The host must be `localhost` or a loopback address (`127.0.0.1`, `::1`, any `127.x.x.x`), with no user name or password. Any other host is refused with `AI_NOT_LOCAL`. | Leave unset unless Ollama listens on another port here |
 | `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `qwen3.5:2b`. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you pulled |
 | `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one AI request, in whole seconds. Default `120`. Allowed range `1` to `600`. | Leave unset |
+| `FINSIGHT_RATE_LIMIT_READS_PER_MINUTE` | No | Requests per client address per minute for GET and HEAD. Default `600`. Must be a positive whole number. | Leave unset |
+| `FINSIGHT_RATE_LIMIT_WRITES_PER_MINUTE` | No | Requests per client address per minute for other methods. Default `120`. Must be a positive whole number. | Leave unset |
+| `FINSIGHT_RATE_LIMIT_AI_PER_MINUTE` | No | POST requests under `/api/v1/ai` per client address per minute. Default `20`. Must be a positive whole number. | Leave unset |
 
 Example, with placeholder values only (bash):
 

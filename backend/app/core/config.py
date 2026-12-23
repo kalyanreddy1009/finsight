@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     docs_dir: str = "docs_store"
     # Browser origins allowed to call the API (e.g. the Vite dev server). Empty = same-origin only.
     allowed_origins: list[str] = []
+    # Requests per client address in a 60-second window, counted separately per bucket.
+    rate_limit_reads_per_minute: int = Field(default=600, gt=0)
+    rate_limit_writes_per_minute: int = Field(default=120, gt=0)
+    rate_limit_ai_per_minute: int = Field(default=20, gt=0)
 
 
 @lru_cache

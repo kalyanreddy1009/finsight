@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.api.deps import enforce_rate_limit
 from app.api.v1 import (
     accounts,
     ai,
@@ -18,7 +19,7 @@ from app.api.v1 import (
     transactions,
 )
 
-api_router = APIRouter(prefix="/api/v1")
+api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_rate_limit)])
 for module in (
     health,
     auth,
