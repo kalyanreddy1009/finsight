@@ -42,7 +42,7 @@ _OWED_RE = re.compile(
 # A limit is named right after one of these ("below ₹50,000") or right before one ("₹50,000 se zyada").
 _BEFORE_LIMIT_RE = re.compile(
     r"\b(?:above|below|over|under|than|limit|budget|target|goal|cross\w*|exceed\w*|reach\w*|hit|at least|"
-    r"at most|within|afford|not|vs|versus|against)\b|n['\u2019]t\b|\d (?:out )?of (?:your |the |a )?$",
+    r"at most|within|afford|not|cannot|vs|versus|against)\b|n['\u2019]t\b|\d (?:out )?of (?:your |the |a )?$",
     re.IGNORECASE,
 )
 _AFTER_LIMIT_RE = re.compile(
@@ -53,6 +53,10 @@ _AFTER_LIMIT_RE = re.compile(
 )
 _LIMIT_REACH = 30
 _CONTEXT = 200
+CUT_SHORT_NOTE = "The list is longer, but my answer was cut short here."
+_MIN_LIST_LINES = 3
+# What can follow the part of a cut amount that was read, as ",0" in "₹12,0".
+_CUT_AMOUNT_RE = re.compile(r"[,.\d]*")
 LEFT_OUT_NOTE = "I left out a figure that I could not confirm."
 _VERDICT_RE = re.compile(
     r"(?:yes|no|not|haan|han|ji|nahi|nahin|bilkul|you (?:did|have|are|were) not|you \w+n['\u2019]t)\b|"
@@ -77,6 +81,10 @@ _CHANGE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# What is left after one amount is taken from another.
+_REMAINDER_RE = re.compile(
+    r"\b(?:leaving|leaves|left|remain\w*|bach\w*|baaki|baki)\b|बाकी|बचा", re.IGNORECASE
+)
 _COMPARE_RE = re.compile(r"\b(?:compar\w*|vs|versus|change\w*|than|mukable|tulna)\b", re.IGNORECASE)
 # A judgement such as "you are over budget" may rest on a figure in another sentence.
 _JUDGEMENT_RE = re.compile(
@@ -217,7 +225,8 @@ def unsupported_figures(answer: str, evidence: Evidence) -> list[Figure]:
     ends = [match.end() for match in _SENTENCE_END_RE.finditer(answer)]
     wrong: list[Figure] = []
     previous_end = 0
-    for figure in _money(answer):
+    figures = _money(answer)
+    for position, figure in enumerate(figures):
         index = bisect_right(ends, figure.start)
         sentence_start = ends[index - 1] if index else 0
         sentence_end = ends[index] if index < len(ends) else len(answer)
@@ -225,10 +234,27 @@ def unsupported_figures(answer: str, evidence: Evidence) -> list[Figure]:
         start = max(min(sentence_start, previous_end), figure.start - _CONTEXT)
         owed = _OWED_RE.search(answer, start, min(sentence_end, figure.end + _CONTEXT)) is not None
         is_limit = evidence.stated(figure) and (not evidence.looked_up or _beside_limit_word(answer, figure))
-        if not is_limit and not evidence.reported(figure, owed):
+        is_known = is_limit or evidence.reported(figure, owed)
+        if not is_known and not _is_written_sum(answer, figures[: position + 1]):
             wrong.append(figure)
         previous_end = figure.end
     return wrong
+
+
+def _is_written_sum(answer: str, figures: Sequence[Figure]) -> bool:
+    """The last figure is the exact sum of the ones added up right before it, as in "₹10 + ₹5 = ₹15". The
+    parts are checked as figures of their own."""
+    *before, total = figures
+    added = Decimal(0)
+    count = 0
+    sign, right = "=", total
+    for part in reversed(before):
+        if answer[part.end : right.start].strip() != sign:
+            break
+        added += part.rupees
+        count += 1
+        sign, right = "+", part
+    return count > 1 and added == total.rupees
 
 
 def _beside_limit_word(answer: str, figure: Figure) -> bool:
@@ -268,6 +294,26 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     may_add = len(listed) > 1 and _NOT_ADDED_RE.search(above) is None
     is_sum = may_add and len(wrong) == 1 and abs(wrong[0].rupees) == sum(map(abs, listed))
     return answer if is_sum else above.rstrip()
+
+
+def without_cut_off_line(answer: str, evidence: Evidence) -> str | None:
+    """A list without its last line, when the model ran out of room in the middle of that line's amount, and
+    a note that says so. None unless everything above is supported."""
+    text = answer.rstrip()
+    above, _, last = text.rpartition("\n")
+    figures = _money(last)
+    if (
+        len(_figures(text)) > MAX_FIGURES
+        or not figures
+        or _CUT_AMOUNT_RE.fullmatch(last, figures[-1].end) is None
+    ):
+        return None
+    if _TOTAL_RE.search(last) or sum(1 for line in above.splitlines() if _money(line)) < _MIN_LIST_LINES:
+        return None
+    wrong = unsupported_figures(text, evidence)
+    if len(wrong) != 1 or wrong[0].end != len(text) - len(last) + figures[-1].end or false_comparisons(above):
+        return None
+    return f"{above.rstrip()}\n\n{CUT_SHORT_NOTE}"
 
 
 def without_wrong_comparison(answer: str, evidence: Evidence) -> str | None:
@@ -329,7 +375,7 @@ def with_exact_differences(answer: str, evidence: Evidence) -> str:
 def _is_change(answer: str, figure: Figure) -> bool:
     before = answer[max(0, figure.start - _LIMIT_REACH) : figure.start]
     after = answer[figure.end : figure.end + _LIMIT_REACH]
-    return _CHANGE_RE.search(before) is not None or _CHANGE_RE.search(after) is not None
+    return any(words.search(part) for words in (_CHANGE_RE, _REMAINDER_RE) for part in (before, after))
 
 
 def _is_slip(written: Decimal, exact: Decimal) -> bool:

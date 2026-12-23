@@ -23,6 +23,7 @@ from app.ai.figure_guard import (
     drops_the_amounts,
     false_comparisons,
     with_exact_differences,
+    without_cut_off_line,
     without_wrong_comparison,
     without_wrong_total,
 )
@@ -358,7 +359,9 @@ def tool_dialogue(
 
 
 def _trimmed(answer: str, evidence: Evidence) -> str | None:
-    return None if false_comparisons(answer) else without_wrong_total(answer, evidence)
+    if false_comparisons(answer):
+        return None
+    return without_wrong_total(answer, evidence) or without_cut_off_line(answer, evidence)
 
 
 async def _send(provider: OllamaProvider, request: ModelRequest, deadline: float | None) -> Record | None:

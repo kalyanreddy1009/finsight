@@ -11,6 +11,7 @@ from app.ai.figure_guard import (
     false_comparisons,
     unsupported_figures,
     with_exact_differences,
+    without_cut_off_line,
     without_wrong_comparison,
     without_wrong_total,
 )
@@ -368,6 +369,7 @@ def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
     without_wrong_total(text, evidence)
     without_wrong_comparison(text, evidence)
     with_exact_differences(text, evidence)
+    without_cut_off_line(text, evidence)
     assert time.perf_counter() - started < SECONDS_ALLOWED
 
 
@@ -471,3 +473,49 @@ def test_a_sentence_about_the_period_asked_for_is_not_left_out() -> None:
     answer = "Last month you spent ₹12,067.56 on food. This month you spent ₹99,999.00 more."
     assert shorten(answer, "Food this month?") is None
     assert shorten(answer, "Food last month?") is not None
+
+
+@pytest.mark.parametrize(
+    ("answer", "supported"),
+    [
+        ("Food: ₹18,157.65 + ₹12,067.56 = ₹30,225.21", True),
+        ("Food: ₹18,157.65 + ₹12,067.56 = ₹30,225.99", False),
+        ("Food: ₹18,157.65 + ₹99,999.00 = ₹1,18,156.65", False),
+        ("Food: ₹18,157.65 = ₹30,225.21", False),
+        ("Food ₹18,157.65 and ₹12,067.56 make ₹30,225.21", False),
+        ("No, you cannot safely spend ₹50,000.", True),
+        ("Yes, you can safely spend ₹50,000.", False),
+    ],
+)
+def test_written_sums_and_the_amount_asked_about(answer: str, supported: bool) -> None:
+    evidence = collect_evidence("Can I spend 50000?", (), [SPEND])
+    assert (unsupported_figures(answer, evidence) == []) is supported
+
+
+def test_a_slip_in_what_is_left_is_put_right() -> None:
+    answer = "Budget ₹18,157.65, spent ₹12,067.56, leaving ₹1,090.09."
+    fixed = with_exact_differences(answer, collect_evidence("Budget?", (), [SPEND]))
+    assert fixed == "Budget ₹18,157.65, spent ₹12,067.56, leaving ₹6,090.09."
+
+
+LIST = "Food:\n- 1 May: ₹18,157.65\n- 2 May: ₹12,067.56\n- 3 May: ₹18,157.65\n"
+
+
+@pytest.mark.parametrize("cut", ["₹3", "₹3,", "₹12,0", "₹633.7"])
+def test_an_unfinished_last_line_is_left_out_and_the_reader_is_told(cut: str) -> None:
+    shortened = without_cut_off_line(f"{LIST}- 4 May: {cut}", collect_evidence("Food?", (), [SPEND]))
+    assert shortened == f"{LIST}\nThe list is longer, but my answer was cut short here."
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        f"{LIST}- 4 May: ₹12,000 (Cash)",
+        f"{LIST}Total: ₹99,999",
+        f"{LIST}- 4 May: ₹18,157.65",
+        "- 1 May: ₹18,157.65\n- 2 May: ₹12,0",
+        LIST.replace("₹12,067.56", "₹99,999.00") + "- 4 May: ₹12,0",
+    ],
+)
+def test_other_wrong_lines_are_not_taken_for_a_cut(answer: str) -> None:
+    assert without_cut_off_line(answer, collect_evidence("Food?", (), [SPEND])) is None
