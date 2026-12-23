@@ -34,6 +34,8 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
         "How much did I invest in the stock market this month?",
         "Did my Nifty 50 index fund SIP go through?",
         "Show my share market transactions",
+        "Kal share market wala payment kitne ka tha?",
+        "Kal Nifty ETF kharida tha, kitne ka?",
         "How much did I spend on Food purchases last month?",
         "Total of my Food transactions in May?",
         "How many Food transactions did I make?",

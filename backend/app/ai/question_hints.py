@@ -67,7 +67,9 @@ _FORECAST_RE = re.compile(
     re.IGNORECASE,
 )
 _OWN_DATA_RE = re.compile(
-    r"\b(?:my|mine|i|me|mer[aei]|maine|mujhe|sip|invest\w*|transactions?|bought|sold)\b|मेर|मैंने", re.IGNORECASE
+    r"\b(?:my|mine|i|me|mer[aei]|maine|mujhe|sip|invest\w*|transactions?|bought|sold|"
+    r"kharid\w*|bech\w*|payment|tha|thi)\b|मेर|मैंने",
+    re.IGNORECASE,
 )
 _LAST_YEAR_RE = re.compile(rf"\b{_LAST}\s+(?:financial\s+year|fin\s+year|fy|tax\s+year)\b", re.IGNORECASE)
 

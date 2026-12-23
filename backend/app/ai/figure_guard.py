@@ -78,6 +78,15 @@ _CHANGE_RE = re.compile(
 )
 
 _COMPARE_RE = re.compile(r"\b(?:compar\w*|vs|versus|change\w*|than|mukable|tulna)\b", re.IGNORECASE)
+# A judgement such as "you are over budget" may rest on a figure in another sentence.
+_JUDGEMENT_RE = re.compile(
+    r"\b(?:over|under|within|exceed\w*|cross\w*|limits?|budgets?|control|enough|afford|paar)\b", re.IGNORECASE
+)
+_PERIOD_RE = re.compile(
+    r"\b(?:(?:this|last|is|pichle) (?:month|year|week|mahine|saal|hafte)|today|yesterday|"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b",
+    re.IGNORECASE,
+)
 # Lines that must not be added up: a sum with one of them in it is not a total.
 _NOT_ADDED_RE = re.compile(r"\b(?:total|budget|limit|income|balance|net|saved|savings)\b|कुल", re.IGNORECASE)
 
@@ -106,6 +115,8 @@ class Evidence:
     limits: tuple[Decimal, ...] = ()
     asks_total: bool = False
     asks_change: bool = False
+    asks_judgement: bool = False
+    periods: frozenset[str] = frozenset()
     looked_up: bool = False
 
     def reported(self, figure: Figure, owed: bool) -> bool:
@@ -179,8 +190,14 @@ def collect_evidence(question: str, earlier: Iterable[str], results: Iterable[st
         amounts.evidence([*asked, *said], asked),
         asks_total=_TOTAL_RE.search(question) is not None,
         asks_change=_CHANGE_RE.search(question) is not None or _COMPARE_RE.search(question) is not None,
+        asks_judgement=_JUDGEMENT_RE.search(question) is not None,
+        periods=_periods(question),
         looked_up=bool(seen),
     )
+
+
+def _periods(text: str) -> frozenset[str]:
+    return frozenset(match.group(0).casefold() for match in _PERIOD_RE.finditer(text))
 
 
 def _figures(text: str) -> list[Figure]:
@@ -256,11 +273,13 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
 def without_wrong_comparison(answer: str, evidence: Evidence) -> str | None:
     """The answer without a side sentence that compares with a wrong figure, and a note that says so.
 
-    None unless the rest clearly stands alone: the question asked for no comparison, and every sentence kept
-    has its own looked-up amount and does not point back at another sentence.
+    None unless the rest clearly stands alone. The question asked for no comparison or judgement, and the
+    sentence that goes is not about the period it named. Every sentence kept has its own looked-up amount,
+    makes no judgement and does not point back at another sentence.
     """
     text = answer.strip()
-    if "\n" in text or evidence.asks_change or _VERDICT_RE.match(text) or false_comparisons(text):
+    asks_more = evidence.asks_change or evidence.asks_judgement
+    if "\n" in text or asks_more or _VERDICT_RE.match(text) or false_comparisons(text):
         return None
     wrong = {figure.start for figure in unsupported_figures(text, evidence)}
     figures = _money(text)
@@ -272,14 +291,14 @@ def without_wrong_comparison(answer: str, evidence: Evidence) -> str | None:
         sentence = text[start:end].strip()
         inside = [figure for figure in figures if start <= figure.start < end]
         if any(figure.start in wrong for figure in inside):
-            if not kept or _CHANGE_RE.search(sentence) is None:
+            is_comparison = _CHANGE_RE.search(sentence) is not None
+            if not kept or not is_comparison or evidence.periods & _periods(sentence):
                 return None
-        elif any(evidence.reported(figure, True) for figure in inside) and not _POINTS_BACK_RE.match(
-            sentence
-        ):
-            kept.append(sentence)
-        else:
+            continue
+        has_amount = any(evidence.reported(figure, True) for figure in inside)
+        if not has_amount or _POINTS_BACK_RE.match(sentence) or _JUDGEMENT_RE.search(sentence):
             return None
+        kept.append(sentence)
     return " ".join([*kept, LEFT_OUT_NOTE])
 
 

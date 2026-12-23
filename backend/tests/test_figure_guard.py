@@ -433,10 +433,12 @@ def test_only_a_wrong_side_comparison_is_left_out_and_the_reader_is_told() -> No
         "Food was ₹18,157.65. Rent went up to ₹99,999.00. That is more than the ₹12,067.56 on travel.",
         "Last month you spent ₹12,067.56 on food. This month you spent ₹99,999.00.",
         "Food was ₹18,157.65. Travel was ₹12,067.56.",
+        "You are over budget: food came to ₹18,157.65. There was ₹99,999.00 more than planned.",
+        "You have crossed your limit with ₹18,157.65 on food. It is ₹99,999.00 more than planned.",
     ],
 )
 def test_an_answer_that_may_rest_on_the_wrong_figure_is_not_shortened(answer: str) -> None:
-    assert shorten(answer, "Is food within my 15000 budget?") is None
+    assert shorten(answer, "Food? My plan was 15000") is None
 
 
 @pytest.mark.parametrize(
@@ -456,3 +458,16 @@ def test_a_wrong_comparison_is_not_hidden_when_the_question_asked_for_one(questi
 )
 def test_a_sum_of_lines_that_do_not_belong_together_is_removed(answer: str) -> None:
     assert without_wrong_total(answer, collect_evidence("Food?", (), [SPEND])) == answer.rpartition("\n")[0]
+
+
+@pytest.mark.parametrize(
+    "question", ["Is food under control?", "Am I over budget?", "Can I afford more food?"]
+)
+def test_nothing_is_left_out_when_the_question_asks_for_a_judgement(question: str) -> None:
+    assert shorten("Food was ₹18,157.65. That is up by ₹99,999.00.", question) is None
+
+
+def test_a_sentence_about_the_period_asked_for_is_not_left_out() -> None:
+    answer = "Last month you spent ₹12,067.56 on food. This month you spent ₹99,999.00 more."
+    assert shorten(answer, "Food this month?") is None
+    assert shorten(answer, "Food last month?") is not None
