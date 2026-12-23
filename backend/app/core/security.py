@@ -3,9 +3,10 @@
 import hashlib
 import hmac
 import secrets
+import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -22,6 +23,8 @@ MAX_FAILED_LOGINS = 5
 THROTTLE_WINDOW_SECONDS = 15 * 60
 GLOBAL_FAILED_LOGIN_CEILING = 50
 REFRESH_REUSE_GRACE_SECONDS = 30
+RATE_LIMIT_WINDOW_SECONDS = 60
+RATE_LIMIT_MAX_TRACKED_KEYS = 10_000
 ABSOLUTE_SESSION_LIFETIME_SECONDS = 90 * 24 * 3600
 _ALGORITHM = "HS256"
 
@@ -130,6 +133,68 @@ class LoginThrottle:
     def reset(self, key: str) -> None:
         """A successful login clears that address's failures (the global count is untouched)."""
         self._failures.pop(key, None)
+
+
+class RateLimiter:
+    """In-memory sliding-window rate limiter, safe to share between request threads.
+
+    ``check`` records an allowed hit and returns None. A rejected hit is not recorded; the seconds
+    until the oldest recorded hit leaves the window are returned instead. Memory is bounded: when
+    more than ``max_keys`` keys are tracked, expired and empty keys are dropped first, then the
+    least recently used keys are evicted.
+    """
+
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        window_seconds: float = RATE_LIMIT_WINDOW_SECONDS,
+        max_keys: int = RATE_LIMIT_MAX_TRACKED_KEYS,
+    ) -> None:
+        self._clock = clock
+        self._window_seconds = window_seconds
+        self._max_keys = max_keys
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    @property
+    def tracked_keys(self) -> int:
+        with self._lock:
+            return len(self._hits)
+
+    def check(self, key: str, limit: int) -> float | None:
+        """Return None when the hit is allowed, else the seconds until a slot frees up."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        with self._lock:
+            now = self._clock()
+            hits = self._hits.get(key)
+            if hits is None:
+                hits = deque()
+                self._hits[key] = hits
+            else:
+                self._hits.move_to_end(key)
+            self._prune(hits, now)
+            if len(hits) >= limit:
+                return hits[0] + self._window_seconds - now
+            hits.append(now)
+            self._enforce_bound(now)
+            return None
+
+    def _prune(self, hits: deque[float], now: float) -> None:
+        cutoff = now - self._window_seconds
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+
+    def _enforce_bound(self, now: float) -> None:
+        if len(self._hits) <= self._max_keys:
+            return
+        for key in list(self._hits):
+            hits = self._hits[key]
+            self._prune(hits, now)
+            if not hits:
+                del self._hits[key]
+        while len(self._hits) > self._max_keys:
+            self._hits.popitem(last=False)
 
 
 async def hash_password_async(password: str) -> str:

@@ -39,6 +39,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.settings = settings
     app.state.clock = clock or default_clock
     app.state.login_throttle = security.LoginThrottle(clock=lambda: app.state.clock().timestamp())
+    app.state.rate_limiter = security.RateLimiter()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
