@@ -71,6 +71,7 @@ _YEARS = range(1900, 2101)
 _HALF_RUPEE = Decimal("0.5")
 # A rounded amount may differ from the real one by this share at most, and "over" may understate it by more.
 _ROUGH_SHARE = Decimal("0.05")
+_ABOUT_SHARE = Decimal("0.1")
 _OVER_SHARE = Decimal("0.25")
 
 
@@ -111,12 +112,11 @@ def _figure(
     step = min(step, max(_HALF_RUPEE, size * _ROUGH_SHARE))
     low, high = size - step, size + step
     rough = _ABOUT_RE.search(text[max(0, start - _LOOK_BACK) : start])
-    if rough:
-        low = size if rough.group("over") else min(low, size * (1 - _ROUGH_SHARE))
-        if rough.group("under"):
-            high = size
-        else:
-            high = max(high, size * (1 + (_OVER_SHARE if rough.group("over") else _ROUGH_SHARE)))
+    if rough and rough.group("over"):
+        low, high = size, size * (1 + _OVER_SHARE)
+    elif rough:
+        low = size * (1 - _ABOUT_SHARE)
+        high = size if rough.group("under") else size * (1 + _ABOUT_SHARE)
     return Figure(
         text[start:end], rupees, low, high, step, scale, is_money, is_marked, bool(rough), start, end
     )

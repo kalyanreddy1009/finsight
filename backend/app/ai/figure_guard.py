@@ -53,10 +53,24 @@ _AFTER_LIMIT_RE = re.compile(
 )
 _LIMIT_REACH = 30
 _CONTEXT = 200
+LEFT_OUT_NOTE = "I left out a figure that I could not confirm."
+_VERDICT_RE = re.compile(
+    r"(?:yes|no|not|haan|han|ji|nahi|nahin|bilkul|you (?:did|have|are|were) not|you \w+n['\u2019]t)\b|"
+    r"हाँ|हां|नहीं|जी",
+    re.IGNORECASE,
+)
+# A sentence ends after a digit, a bracket or a word of three letters, so "Dr. Rao" and "1. Food" stay whole.
+_PROSE_BREAK_RE = re.compile(r"(?:(?<=\d\d[.])|(?<=[)%][.])|(?<=[^\W\d]{3}[.!?])|(?<=।))\s+(?=[^\W\d_a-z])")
 _SENTENCE_END_RE = re.compile(r"[.!?।](?=\s)|\n")
 _TOTAL_WORDS = r"(?:total|kul|overall|altogether|sum)\b|कुल"
 _TOTAL_RE = re.compile(_TOTAL_WORDS, re.IGNORECASE)
 _TOTAL_LINE_RE = re.compile(rf"[\W_]{{0,6}}(?:(?:grand|your|aapka|the) )?(?:{_TOTAL_WORDS})", re.IGNORECASE)
+
+_CHANGE_RE = re.compile(
+    r"\b(?:more|less|higher|lower|up|down|increas\w*|decreas\w*|rise|rose|fell|drop\w*|difference|"
+    r"zyada|jyada|kam|badh\w*|ghat\w*)\b|ज़्यादा|ज्यादा|कम|बढ़",
+    re.IGNORECASE,
+)
 
 _ABOVE = r"above|over|more than|greater than|higher than"
 _BELOW = r"below|under|less than|lower than"
@@ -213,7 +227,8 @@ def false_comparisons(answer: str) -> list[str]:
 
 def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     """The answer without its last line, when that is a total the model added up wrongly and everything
-    above it is supported. None when the answer cannot be repaired this way."""
+    above it is supported. A total that is the exact sum of the lines above stays. None when the answer
+    cannot be repaired this way."""
     above, _, last = answer.rstrip().rpartition("\n")
     too_long = len(_figures(answer)) > MAX_FIGURES
     if too_long or evidence.asks_total or _TOTAL_LINE_RE.match(last) is None:
@@ -221,26 +236,71 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     wrong = unsupported_figures(last, evidence)
     if len(wrong) != len(_money(last)) or not _money(above) or unsupported_figures(above, evidence):
         return None
-    return above.rstrip()
+    listed = [figure.rupees for figure in _money(above)]
+    is_sum = len(wrong) == 1 and abs(wrong[0].rupees) in (abs(sum(listed)), sum(map(abs, listed)))
+    return answer if is_sum else above.rstrip()
+
+
+def without_wrong_sentences(answer: str, evidence: Evidence) -> str | None:
+    """The answer without its sentences that hold wrong figures, and a note that says so. None unless it is
+    plain prose whose first amounts are all supported: a yes or no, a list or a comparison may rest on the
+    figure that would go."""
+    text = answer.strip()
+    if (
+        "\n" in text
+        or _VERDICT_RE.match(text)
+        or false_comparisons(text)
+        or len(_figures(text)) > MAX_FIGURES
+    ):
+        return None
+    wrong = {figure.start for figure in unsupported_figures(text, evidence)}
+    figures = _money(text)
+    starts = [0, *(match.end() for match in _PROSE_BREAK_RE.finditer(text)), len(text)]
+    kept: list[str] = []
+    first_amounts_seen = False
+    for start, end in zip(starts, starts[1:], strict=False):
+        inside = [figure.start for figure in figures if start <= figure.start < end]
+        if not wrong.intersection(inside):
+            kept.append(text[start:end].strip())
+            first_amounts_seen = first_amounts_seen or bool(inside)
+        elif not first_amounts_seen:
+            return None
+    return " ".join([*kept, LEFT_OUT_NOTE])
 
 
 def with_exact_differences(answer: str, evidence: Evidence) -> str:
-    """The answer with slips in subtraction put right: a wrong figure within 1% of the exact difference of
-    two looked-up amounts that the answer itself quotes. Any other wrong figure is left for the retry."""
+    """The answer with a slip in subtraction put right. This applies only when the answer quotes exactly two
+    looked-up amounts and one wrong figure, said to be the change, that is a slip away from their difference.
+    With more amounts the wrong figure could belong to another pair, so it is left for the retry."""
     wrong = unsupported_figures(answer, evidence)
-    figures = _money(answer)
-    if not wrong or len(figures) > _MAX_COMPARABLE:
+    known = {abs(item.rupees) for item in _money(answer)} - {abs(item.rupees) for item in wrong}
+    if len(known) != 2 or len({abs(item.rupees) for item in wrong}) != 1:
         return answer
-    quoted = {abs(figure.rupees) for figure in figures if _holds(evidence.amounts, figure)}
-    gaps = {abs(a - b) for a, b in combinations(quoted, 2)}
+    if not all(item.is_marked and _is_change(answer, item) for item in wrong):
+        return answer
+    gap = abs(max(known) - min(known))
+    if not _is_slip(abs(wrong[0].rupees), gap):
+        return answer
+    exact = format_rupees(int(gap * PAISE_PER_RUPEE))
     for figure in reversed(wrong):
-        size = abs(figure.rupees)
-        near = [gap for gap in gaps if gap and abs(gap - size) <= gap * _SLIP_SHARE]
-        if len(near) == 1 and figure.is_marked:
-            sign = "-" if figure.rupees < 0 and figure.text.lstrip("₹ ").startswith(("-", "\u2212")) else ""
-            exact = f"{sign}{format_rupees(int(near[0] * PAISE_PER_RUPEE))}"
-            answer = answer[: figure.start] + exact + answer[figure.end :]
+        answer = answer[: figure.start] + exact + answer[figure.end :]
     return answer
+
+
+def _is_change(answer: str, figure: Figure) -> bool:
+    before = answer[max(0, figure.start - _LIMIT_REACH) : figure.start]
+    after = answer[figure.end : figure.end + _LIMIT_REACH]
+    return _CHANGE_RE.search(before) is not None or _CHANGE_RE.search(after) is not None
+
+
+def _is_slip(written: Decimal, exact: Decimal) -> bool:
+    """Within 1%, or one digit wrong."""
+    if not exact:
+        return False
+    if abs(written - exact) <= exact * _SLIP_SHARE:
+        return True
+    first, second = f"{written:.2f}", f"{exact:.2f}"
+    return len(first) == len(second) and sum(a != b for a, b in zip(first, second, strict=True)) == 1
 
 
 def correction_request(answer: str, evidence: Evidence) -> str | None:
@@ -252,8 +312,8 @@ def correction_request(answer: str, evidence: Evidence) -> str | None:
     if not problems:
         return None
     return (
-        f"That answer has a mistake: {'; '.join(problems)}. Look the figures up again and answer the "
-        "question again. Use only amounts written in the tool results."
+        f"That answer has a mistake: {'; '.join(problems)}. Answer the question again without "
+        "those amounts. Use only amounts written in the tool results."
     )
 
 

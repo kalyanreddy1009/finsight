@@ -22,6 +22,7 @@ from app.ai.figure_guard import (
     correction_request,
     false_comparisons,
     with_exact_differences,
+    without_wrong_sentences,
     without_wrong_total,
 )
 from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
@@ -288,7 +289,8 @@ def tool_dialogue(
 
     The app and the eval script both drive this, so what is scored is what ships. Up to MAX_TOOL_ROUNDS
     rounds of tool calls are followed by one request with no tools offered. An answer whose figures the
-    lookups do not support is trimmed when it can stand without them, else retried once, else withheld.
+    lookups do not support is retried once. If that fails, the wrong part is left out where the rest can
+    stand without it, else the answer is withheld.
     """
     tool_names = frozenset(spec["function"]["name"] for spec in specs)
     messages: list[Record] = [
@@ -337,6 +339,9 @@ def tool_dialogue(
         trimmed = _trimmed(revised, evidence)
         if trimmed is not None:
             return DialogueResult(trimmed, tuple(outcomes))
+    shortened = without_wrong_sentences(answer, evidence)
+    if shortened is not None:
+        return DialogueResult(shortened, tuple(outcomes))
     return DialogueResult(UNCONFIRMED_ANSWER, tuple(outcomes), withheld=True)
 
 

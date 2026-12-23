@@ -11,6 +11,7 @@ from app.ai.figure_guard import (
     false_comparisons,
     unsupported_figures,
     with_exact_differences,
+    without_wrong_sentences,
     without_wrong_total,
 )
 
@@ -164,6 +165,8 @@ def test_a_wrong_total_is_not_hidden_when_the_question_asked_for_it(question: st
         ("takreeban ₹7,26,000", 72_629_820, True),
         ("over 1 lakh rupees", 10_539_260, True),
         ("nearly ₹20,000", 1_980_000, True),
+        ("roughly one lakh rupees", 10_974_455, True),
+        ("roughly one lakh rupees", 11_974_455, False),
         ("about ₹1,00,000", 500_000, False),
         ("about ₹10,000", 500_000, False),
         ("over ₹8 lakh", 72_629_820, False),
@@ -363,6 +366,8 @@ def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
     started = time.perf_counter()
     correction_request(text, evidence)
     without_wrong_total(text, evidence)
+    without_wrong_sentences(text, evidence)
+    with_exact_differences(text, evidence)
     assert time.perf_counter() - started < SECONDS_ALLOWED
 
 
@@ -377,8 +382,11 @@ def test_hundreds_written_with_a_digit_are_read() -> None:
             "₹18,157.65 against ₹12,067.56, up by ₹6,090.90.",
             "₹18,157.65 against ₹12,067.56, up by ₹6,090.09.",
         ),
+        ("₹18,157.65 against ₹12,067.56, ₹7,090.09 more.", "₹18,157.65 against ₹12,067.56, ₹6,090.09 more."),
         ("₹18,157.65 against ₹12,067.56, up by ₹7,000.90.", None),
+        ("₹18,157.65 against ₹12,067.56. Rent was ₹6,090.90.", None),
         ("Food went up by ₹6,090.90.", None),
+        ("₹18,157.65 against ₹12,067.56, up by ₹6,090.90 from ₹5,000.10.", None),
         ("₹18,157.65 against ₹12,067.56, up by ₹6,090.09.", None),
     ],
 )
@@ -386,3 +394,45 @@ def test_only_a_slip_in_subtracting_two_quoted_amounts_is_put_right(
     answer: str, repaired: str | None
 ) -> None:
     assert with_exact_differences(answer, collect_evidence("Food?", (), [SPEND])) == (repaired or answer)
+
+
+def test_a_slip_is_not_repaired_when_a_third_amount_makes_the_pair_unclear() -> None:
+    rows = json.dumps([{"spent_minor": 7_529_081}, {"spent_minor": 4_636_113}, {"spent_minor": 784_633}])
+    answer = "Expenses were ₹75,290.81, up by ₹29,054.23. Shopping was ₹46,361.13 and Food ₹7,846.33."
+    assert with_exact_differences(answer, collect_evidence("Food?", (), [rows])) == answer
+
+
+def test_a_total_that_adds_up_is_kept() -> None:
+    rows = json.dumps([{"amount_minor": 110_000}, {"amount_minor": 49_900}, {"amount_minor": 1_234}])
+    answer = "BESCOM: ₹1,100.00\nAirtel: ₹499.00\nTotal: ₹1,599.00"
+    assert without_wrong_total(answer, collect_evidence("Bills?", (), [rows])) == answer
+
+
+def test_only_a_wrong_side_sentence_is_left_out_and_the_reader_is_told() -> None:
+    answer = "Food was ₹18,157.65. That is up from ₹99,999.00 in May (Rs. 5 less). Travel was ₹12,067.56."
+    shortened = without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND]))
+    assert shortened == (
+        "Food was ₹18,157.65. Travel was ₹12,067.56. I left out a figure that I could not confirm."
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "You spent ₹99,999.00 on food. Last month it was ₹12,067.56.",
+        "You looked at food. It was ₹99,999.00. Last month it was ₹12,067.56.",
+        "Yes, food was ₹18,157.65. That is over ₹99,999.00.",
+        "Ji haan, food par ₹18,157.65 kharch hua. Limit ₹99,999 thi.",
+        "You did not exceed it. Food was ₹18,157.65. The limit is ₹99,999.",
+        "Food: ₹18,157.65\nRent: ₹99,999.00",
+        "Food was ₹18,157.65, which is above ₹50,000. Rent was ₹99,999.00.",
+    ],
+)
+def test_an_answer_that_may_rest_on_the_wrong_figure_is_not_shortened(answer: str) -> None:
+    assert without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND])) is None
+
+
+def test_an_abbreviation_does_not_split_a_sentence() -> None:
+    answer = "Food was ₹18,157.65. You also paid ₹99,999 to Dr. Rao."
+    shortened = without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND]))
+    assert shortened == "Food was ₹18,157.65. I left out a figure that I could not confirm."
