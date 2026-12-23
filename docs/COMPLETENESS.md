@@ -1,0 +1,361 @@
+# FinSight completeness audit
+
+This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
+
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23.
+
+Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
+
+Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are audited. The rules sections (RULES) and the UI v2 section were **not audited yet** and are listed below; no rows were written for them. The spec's §14 holds only reference links and has no requirements.
+
+## Summary
+
+| Source | Done | Partial | Not done | Out of scope |
+|---|---|---|---|---|
+| SPEC (architecture spec §1-§13) | 79 | 46 | 44 | 13 |
+| UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
+| UIV2 (ui-v2-spec) | not audited yet | | | |
+| RULES (web-design-rules) | not audited yet | | | |
+
+Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in the tables.
+
+## §1 Document purpose and invariants
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-1.3.1 | Strict zero-egress mode: a setting that disables all cloud AI calls | Partial | backend/app/core/config.py:16 | `cloud_ai_enabled` is read but nothing uses it (README.md:81). No cloud path exists, so no egress occurs today, but the switch is not wired. |
+| SPEC-1.3.2 | Cloud payloads are bucketed to 500 INR, sensitive categories redacted, per-request consent | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_amounts_round_half_up_to_nearest_500_inr | Bucketing and redaction are implemented and tested. `ZeroTrustPrivacyGateway` is imported only by tests. No consent flow exists. |
+| SPEC-1.4.1 | Every posted journal entry's signed lines sum to zero | Done | backend/app/database/migrations/0001_initial.sql:340; backend/app/finance/ledger_service.py:549; backend/tests/test_schema.py::test_unbalanced_entry_refuses_to_post | Check runs on DRAFT to POSTED (CLAUDE.md:27). |
+| SPEC-1.4.2 | Money is stored and computed as integer minor units; no floats in money paths | Partial | backend/app/core/money.py:9; backend/tests/test_money.py::test_to_minor_rejects_float | Ledger money is integer. `xirr_engine.py:17` converts amounts to float, though it is unused. |
+| SPEC-1.4.2b | Fractional mutual fund units stored as integer micro-units | Not done | `grep -rn "investment_holdings" backend/app` found nothing; the table exists only at backend/app/database/migrations/0001_initial.sql:249 | No code reads or writes holdings. |
+| SPEC-1.4.3 | Re-uploading the same statement returns 409 and writes nothing | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_pipeline.py::test_duplicate_file_raises_with_existing_id | |
+| SPEC-1.4.3b | Replaying an idempotent request does not double-post | Done | backend/app/finance/ledger_service.py:27; backend/app/api/deps.py:77; backend/tests/test_api_ledger.py::test_idempotent_replay_returns_same_transaction_without_double_posting | |
+| SPEC-1.4.4 | AI has no write path to ledger tables | Done | backend/app/ai/assistant.py:1; backend/app/mcp/server.py:1; backend/tests/test_api_ai.py::test_prompt_injection_text_cannot_change_the_ledger | Model gets no tools (assistant.py:1-5). MCP reader opens the DB read-only. |
+
+## §2 Feature architecture
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-2.1.1 | Per-account AES-256-GCM encrypted PDF password rule | Partial | backend/app/ingestion/password_vault.py:17; backend/app/database/migrations/0001_initial.sql:50; backend/tests/test_password_vault.py::test_encrypted_password_round_trips_through_vault | Vault and column exist. No API writes `encrypted_pdf_password`; `backend/app/finance/queries.py:28` excludes it from reads. |
+| SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Not done | `grep -rn "open_and_unlock_pdf\|PDFPasswordVault" backend/app` finds only backend/app/ingestion/password_vault.py | No caller. PDFs are rejected with NO_PARSER (backend/app/ingestion/pipeline.py:475). |
+| SPEC-2.1.3 | P2P split routes friend shares to a receivable; settlement links an incoming credit | Done | backend/app/finance/ledger_service.py:197; backend/app/finance/ledger_service.py:424; backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | Settlement is a user-initiated link (backend/app/api/v1/splits.py:20), not automatic UPI matching. |
+| SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Partial | backend/app/finance/plan_queries.py:377; backend/tests/test_api_plan.py::test_new_expense_takes_the_default_tax_section_of_its_category | Only the category default and manual tags exist. No rule-based auto-tagging was found. |
+| SPEC-2.1.5 | One-tap financial-year tax summary export | Partial | backend/app/api/v1/tax.py:17 | JSON summary only, no export file. |
+| SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
+| SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md:28 lists it as not built. |
+| SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:27; backend/app/finance/xirr_engine.py:81; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md:28). |
+| SPEC-2.1.9 | Refunds net against the original purchase | Done | backend/app/finance/ledger_service.py:369; backend/tests/test_ledger_service.py::test_merchant_refund_offsets_expense; backend/tests/test_api_dashboard.py::test_refund_reduces_month_expense_and_reversal_restores_it | |
+| SPEC-2.1.10 | Transfers and card bill payments paired across a ±3-day window | Done | backend/app/ingestion/transfer_scoring.py:13; backend/app/ingestion/transfer_scoring.py:182; backend/tests/test_transfer_matching.py::test_card_credit_four_days_after_the_bank_debit_is_review_only | Gaps of 4 to 7 days are review-only. |
+| SPEC-2.1.11 | Real-time notification capture of provisional spends (Android/iOS) | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … the Android notification listener and iOS payment shortcut". |
+| SPEC-2.1.12 | Provisional entries merge into the statement row on import | Done | backend/app/ingestion/statement_commit.py:252; backend/app/ingestion/pipeline.py:213; backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
+| SPEC-2.1.13 | Provisional spend can be entered manually in the web app | Partial | backend/app/api/v1/transactions.py:48 | The API accepts `is_provisional`, but the web client never sends it (`grep -rn provisional web/src` finds nothing outside tests). |
+| SPEC-2.1.14 | Subscription price-creep detection above a threshold (default 5%) | Done | backend/app/finance/price_creep.py:47; backend/tests/test_price_creep.py::test_assess_flags_increases_only_above_the_default_five_percent_threshold | |
+| SPEC-2.1.15 | Alerts 7 days before a renewal | Not done | `grep -rn -i "renew" backend/app` finds nothing | README.md:26 says no alerts or renewal reminders yet. |
+| SPEC-2.2.1 | Statement-first onboarding: a statement creates the institution, account and opening balance | Not done | backend/app/api/v1/statements.py:137 requires an existing account_id | No account is created from a statement. |
+| SPEC-2.2.2 | Rows with confidence ≥0.95 and no balance gap are auto-approved | Done | backend/app/ingestion/pipeline.py:30; backend/app/ingestion/pipeline.py:266; backend/tests/test_pipeline.py::test_happy_path_counts_and_staging | |
+| SPEC-2.2.3 | Balance-diff helper shows the cropped PDF row beside the parsed fields | Partial | backend/app/ingestion/pipeline.py:424; backend/app/api/v1/statements.py:170 | Import errors carry expected and actual balances. No PDF crop, since PDFs are not parsed. |
+
+## §3 Technology stack and resources
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-3.1.1 | Python 3.12 backend with FastAPI and Pydantic v2 | Done | backend/.python-version:1; backend/pyproject.toml:5; backend/app/main.py | |
+| SPEC-3.1.2 | SQLCipher-encrypted SQLite database | Partial | backend/app/database/session.py:25; backend/pyproject.toml | `FINSIGHT_DB_DRIVER=sqlcipher` exists, but `sqlcipher3` is not a dependency (README.md:34). Default is plain SQLite. |
+| SPEC-3.1.3 | SQLite in WAL mode with strict synchronous settings | Done | backend/app/database/session.py:14; backend/tests/test_schema.py::test_connection_pragmas_are_applied | `synchronous = FULL` (CLAUDE.md:31). |
+| SPEC-3.1.4 | SQLAlchemy 2.0 and Alembic migrations | Out of scope | CLAUDE.md:25-26 | "Raw sqlite3 DB-API with versioned SQL migrations … no SQLAlchemy or Alembic." |
+| SPEC-3.1.5 | PyMuPDF text and table extraction | Not done | `grep -rn "fitz" backend/app` finds only backend/app/ingestion/password_vault.py:5 | Dependency declared (backend/pyproject.toml:13) but not used for extraction. |
+| SPEC-3.1.6 | RapidOCR fallback for scanned pages | Not done | `grep -rn -i "rapidocr\|ocr" backend/app` found nothing | |
+| SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Not done | `grep -rn -i "onnx\|minilm" backend/app` found nothing | |
+| SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py:88 | |
+| SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md:83, 169). Spec names a different model. |
+| SPEC-3.1.10 | Ollama unloads after a 2-minute keep-alive | Done | backend/app/ai/ollama_provider.py:14; backend/app/ai/ollama_provider.py:101 | `KEEP_ALIVE = "2m"` is sent with each request. |
+| SPEC-3.1.11 | Optional Gemini or OpenAI cloud providers | Not done | `grep -rn -i "gemini\|openai" backend/app` finds only a CHECK constant in backend/app/database/migrations/0001_initial.sql:295 | |
+| SPEC-3.1.12 | Tailscale mesh and Caddy HTTPS | Not done | `git ls-files` has no Caddy or Tailscale configuration | |
+| SPEC-3.1.13 | Docker Compose, `age` and `rclone` backup stack | Not done | `git ls-files \| grep -i docker` finds nothing; README.md:33 "Docker deployment: Not built" | |
+| SPEC-3.1.14 | Native mobile stack (React Native, Expo, Victory Native, FlashList) | Out of scope | CLAUDE.md:6-9 | "There is no native iOS/Android app." |
+| SPEC-3.2.1 | Container CPU and RAM caps (`.wslconfig`, cgroups) | Not done | no compose or .wslconfig file in the repo | Depends on SPEC-3.1.13. |
+
+## §4 Architecture and network
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-4.1.1 | `/api/v1` gateway with JWT auth, idempotency keys and device checks | Done | backend/app/api/v1/router.py:21; backend/app/api/deps.py:77; backend/tests/test_api_auth.py::test_missing_or_malformed_bearer_is_401 | |
+| SPEC-4.1.2 | Rate limiting on endpoints | Partial | backend/app/core/security.py:92; backend/tests/test_api_auth.py::test_login_is_throttled_after_five_failures_for_the_window | Only login and setup are throttled. |
+| SPEC-4.1.3 | Air-gapped PDF worker process | Not done | no worker code or container config in the repo | |
+| SPEC-4.2.1 | Only the API port binds to the private Tailscale IP | Not done | README.md:55-58 binds to 127.0.0.1; no deployment config | |
+| SPEC-4.2.2 | Ollama address restricted to loopback | Done | backend/app/ai/ollama_provider.py:41; backend/tests/test_api_ai.py::test_non_loopback_url_is_refused_with_zero_requests | |
+| SPEC-4.2.3 | Offline replica, outbox and Wake-on-LAN | Out of scope | CLAUDE.md:16-19 | "The offline command outbox and changelog sync … are deferred until offline use is asked for." |
+
+## §5 Backend modules
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-5.1.1 | Argon2id password hashing | Done | backend/app/core/security.py:14; backend/app/core/security.py:28; backend/tests/test_api_auth.py::test_password_is_stored_as_argon2id_only | |
+| SPEC-5.1.2 | Ed25519 or ECDSA device key registration | Not done | backend/app/api/auth_service.py:66 stores a placeholder key; `grep -rn -i "ed25519\|ecdsa" backend/app` finds nothing | |
+| SPEC-5.1.3 | Short-lived access tokens | Done | backend/app/core/security.py:17; backend/app/core/security.py:56 | 15 minutes. |
+| SPEC-5.1.4 | Refresh-token rotation with reuse detection | Done | backend/app/core/security.py:18; backend/tests/test_api_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_device | |
+| SPEC-5.1.5 | Instant remote revocation of a device | Done | backend/app/api/v1/auth.py:178; backend/app/api/auth_service.py:89; backend/tests/test_api_auth.py::test_device_list_and_revoke_other_device | |
+| SPEC-5.2.1 | Account CRUD for bank, card, cash, loan, investment and clearing accounts | Partial | backend/app/api/v1/accounts.py:12; backend/app/api/v1/accounts.py:17 | GET and POST only. No update or delete. |
+| SPEC-5.2.2 | Billing day, due day and credit limit per card | Partial | backend/app/api/v1/accounts.py:38; backend/app/database/migrations/0001_initial.sql:48 | `billing_day` and `credit_limit_minor` are accepted. Due day is not exposed in the create request (checked in accounts.py:30-45 only). |
+| SPEC-5.3.1 | Statement files stored encrypted with AES-256-GCM | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_saved_file_on_disk_does_not_contain_plaintext | One master key for all files, not a unique key per file (see SPEC-7.1.4). |
+| SPEC-5.3.2 | Parser provenance stored on each statement | Done | backend/app/ingestion/pipeline.py:368; backend/app/database/migrations/0001_initial.sql:96 | Parser name, version and fingerprint are stored. |
+| SPEC-5.4.1 | Layout fingerprint halts import on drift | Partial | backend/app/ingestion/drift_guard.py:43; backend/tests/test_pipeline.py::test_layout_drift_halts_and_writes_nothing | CSV headers only (backend/app/ingestion/csv_parser.py:228). No PDF page fingerprint. |
+| SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Not done | `grep -rn "SBIParser\|HDFCParser\|ICICIParser\|AxisParser\|CASParser" backend/app` finds nothing | Only the generic CSV parser exists (backend/app/ingestion/csv_parser.py:189). |
+| SPEC-5.5.1 | Regex extraction of UPI VPA, UTR, IMPS and NEFT references | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_upi_pattern_one_extracts_utr_vpa_and_clean_merchant; backend/tests/test_normalizer.py::test_imps_narration_is_classified_with_utr_and_no_vpa | |
+| SPEC-5.6.1 | Exact VPA and regex-alias categorization | Done | backend/app/ingestion/rule_categorizer.py:148; backend/tests/test_merchant_matching.py::test_user_alias_beats_user_regex_rule_and_library | |
+| SPEC-5.6.2 | ONNX embedding categorizer | Not done | see SPEC-3.1.7 | |
+| SPEC-5.6.3 | Learns merchant rules from user corrections | Partial | backend/app/finance/merchants.py:161; backend/app/api/v1/merchants.py:29 | Users can assign aliases explicitly. Changing a transaction's category does not create a rule. |
+| SPEC-5.7.1 | Atomic balanced journal entries for every money movement | Done | backend/app/finance/ledger_service.py:134; backend/app/finance/ledger_service.py:616 | |
+| SPEC-5.8.1 | Budget utilisation per month and category | Done | backend/app/finance/plan_queries.py:204; backend/app/api/v1/budgets.py:29; backend/tests/test_api_plan.py::test_budget_spent_nets_expense_refund_and_reversal | |
+| SPEC-5.8.2 | Discretionary versus mandatory spend ratio | Not done | `grep -rn "is_discretionary" backend/app` finds only the create path (backend/app/api/v1/categories.py:23) | No ratio is computed. |
+| SPEC-5.8.3 | Threshold breach alerts for budgets | Partial | backend/app/finance/insights.py:23; backend/app/finance/insights.py:225 | Highlights fire at a fixed 90%. The per-category `alert_threshold_pct` (backend/app/database/migrations/0001_initial.sql:223) is not used. |
+| SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Not done | recurring rules are user-entered (backend/app/finance/plan_queries.py:314); no detector found | |
+| SPEC-5.10.1 | Net-worth history | Partial | backend/app/ingestion/statement_commit.py:311; backend/app/finance/queries.py:321 | Balance snapshots are written at commit. Only the current net worth is served. |
+| SPEC-5.11.1 | Fiscal-year tax report by section | Partial | backend/app/api/v1/tax.py:17 | JSON summary with limits, no report output. |
+| SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
+| SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py:119; backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
+| SPEC-5.12.3 | Consent verification before cloud calls | Not done | `grep -rn -i "consent" backend/app --include=*.py` finds nothing | No cloud path. |
+| SPEC-5.13.1 | CQRS sync engine | Out of scope | CLAUDE.md:16-19 | Sync endpoints deferred. |
+
+## §6 Database and ledger
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-6.1.1 | Bank expense posts expense debit and bank credit | Done | backend/app/finance/ledger_service.py:197; backend/tests/test_ledger_service.py::test_standard_bank_expense | |
+| SPEC-6.1.2 | Credit card purchase posts a liability credit | Done | backend/tests/test_ledger_service.py::test_credit_card_purchase | |
+| SPEC-6.1.3 | Card bill payment leaves expense unchanged | Done | backend/tests/test_ledger_service.py::test_card_bill_payment_leaves_expense_unchanged; backend/tests/test_api_dashboard.py::test_card_payment_and_transfer_do_not_move_month_totals | |
+| SPEC-6.1.4 | Own-account transfer leaves net income and expense unchanged | Done | backend/app/finance/ledger_service.py:315; backend/tests/test_ledger_service.py::test_own_account_transfer | |
+| SPEC-6.1.5 | Group split records user share and a pending receivable | Done | backend/app/finance/ledger_service.py:197; backend/tests/test_ledger_service.py::test_group_split_three_ways | |
+| SPEC-6.2.1 | Per-insert zero-sum trigger on journal lines | Out of scope | CLAUDE.md:27-28 | "The spec's per-insert zero-sum trigger is not used (it rejects 3-line entries)." Replaced by the POSTED-time check (SPEC-1.4.1). |
+| SPEC-6.2.2 | Committed journal entries cannot be deleted | Done | backend/app/database/migrations/0001_initial.sql:420; backend/tests/test_schema.py::test_posted_committed_entry_cannot_be_deleted | |
+| SPEC-6.2.3 | Lines of a posted entry cannot be updated or deleted | Done | backend/app/database/migrations/0001_initial.sql:399; backend/tests/test_schema.py::test_line_of_posted_entry_cannot_be_updated | |
+| SPEC-6.2.4 | Devices table with revocation flag | Done | backend/app/database/migrations/0001_initial.sql:4; backend/app/api/auth_service.py:89 | |
+| SPEC-6.2.5 | Audit events for auth and statement actions | Partial | backend/app/api/auth_service.py:49; backend/app/ingestion/pipeline.py:444; backend/app/api/auth_service.py:97 | Written for logins, device revocation and statements. Not for password vault or backup events (not built). |
+| SPEC-6.2.6 | Accounts table with subtypes, balances and card fields | Done | backend/app/database/migrations/0001_initial.sql:32; backend/app/finance/queries.py:77 | |
+| SPEC-6.2.7 | Balance snapshots per account and date | Done | backend/app/ingestion/statement_commit.py:311; backend/tests/test_statement_commit.py::test_snapshot_written_when_everything_posts | |
+| SPEC-6.2.8 | Merchants table with embedding blob | Partial | backend/app/database/migrations/0001_initial.sql:87; backend/app/database/migrations/0005_merchant_aliases.sql:6 | Alias table is used. `embedding_blob` is never written. |
+| SPEC-6.2.9 | Statements table with hashes and reconciliation fields | Done | backend/app/database/migrations/0001_initial.sql:96; backend/app/ingestion/pipeline.py:368 | |
+| SPEC-6.2.10 | Import errors recorded per row | Done | backend/app/ingestion/pipeline.py:424; backend/tests/test_pipeline.py::test_balance_mismatch_creates_import_error_and_forces_review | |
+| SPEC-6.2.11 | Transactions with dedup and external-reference indexes | Done | backend/app/database/migrations/0001_initial.sql:195; backend/app/database/migrations/0001_initial.sql:198 | Indexes on account-date, external reference and dedup fingerprint. |
+| SPEC-6.2.12 | Reimbursable splits table | Done | backend/app/database/migrations/0001_initial.sql:200; backend/app/finance/ledger_service.py:795 | |
+| SPEC-6.2.13 | Budgets and budget categories | Done | backend/app/database/migrations/0001_initial.sql:215; backend/app/finance/plan_queries.py:204 | |
+| SPEC-6.2.14 | Recurring rules | Done | backend/app/database/migrations/0001_initial.sql:232; backend/app/finance/plan_queries.py:314 | |
+| SPEC-6.2.15 | Investment holdings table | Not done | backend/app/database/migrations/0001_initial.sql:249; `grep -rn "investment_holdings" backend/app` finds nothing | Table exists, unused. |
+| SPEC-6.2.16 | Financial goals | Done | backend/app/database/migrations/0001_initial.sql:266; backend/app/finance/plan_queries.py:256; backend/app/api/v1/goals.py:36 | |
+| SPEC-6.2.17 | Monthly category rollups | Not done | backend/app/database/migrations/0001_initial.sql:282; `grep -rn "monthly_category_rollups" backend/app` finds nothing | Table exists, never written. |
+| SPEC-6.2.18 | AI request and insight audit rows | Done | backend/app/ai/assistant.py:217; backend/app/ai/assistant.py:239; backend/tests/test_api_ai.py::test_chat_writes_one_audit_row_without_question_or_answer | |
+| SPEC-6.2.19 | Monotonic server changelog for sync | Out of scope | CLAUDE.md:16-19 | Sync is deferred. |
+
+## §7 Statement ingestion
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-7.1.1 | Reject files over 25 MB or without a PDF or UTF-8 signature | Done | backend/app/ingestion/pipeline.py:29; backend/app/ingestion/pipeline.py:101; backend/tests/test_pipeline.py::test_file_rejections | |
+| SPEC-7.1.2 | SHA-256 duplicate check returns 409 DUPLICATE_STATEMENT | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_api_statements.py | |
+| SPEC-7.1.3 | Password vault unlocks PDFs before parsing | Not done | see SPEC-2.1.2 | |
+| SPEC-7.1.4 | Stored document encrypted with a unique AES-256-GCM key per file | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_each_save_uses_a_fresh_nonce | Per-file nonce, but one shared master key, not a unique key per file. |
+| SPEC-7.1.5 | Layout fingerprint of page 1 headers and column spans | Partial | backend/app/ingestion/drift_guard.py:28; backend/app/ingestion/csv_parser.py:228 | Headers only. Column spans are not computed for PDFs. |
+| SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Not done | see SPEC-3.1.5 and SPEC-3.1.6 | |
+| SPEC-7.1.7 | Institution-specific parser routing | Not done | see SPEC-5.4.2 | |
+| SPEC-7.1.8 | Continuation lines stitched into the parent description | Not done | `grep -rn -i "stitch\|continuation" backend/app` finds nothing | |
+| SPEC-7.1.9 | UPI, IMPS and NEFT regex normalization | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_neft_narration_strips_corporate_noise_from_merchant | |
+| SPEC-7.1.10 | Row-by-row running balance check; mismatch recorded at the exact row | Done | backend/app/ingestion/normalizer.py:70; backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | |
+| SPEC-7.1.11 | Dedup by UTR and fingerprint; provisional rows upgraded in place | Done | backend/app/ingestion/pipeline.py:178; backend/app/ingestion/statement_commit.py:252 | |
+| SPEC-7.1.12 | Exact VPA and alias match before fuzzy matching | Done | backend/app/ingestion/rule_categorizer.py:148 | |
+| SPEC-7.1.13 | Embedding match at cosine similarity ≥0.82 | Not done | see SPEC-3.1.7 | |
+| SPEC-7.1.14 | Transfer, card settlement and refund pairing within ±3 days | Done | backend/app/ingestion/transfer_scoring.py:13; backend/tests/test_transfer_matching.py::test_bank_debit_then_card_credit_books_one_card_settlement | |
+| SPEC-7.1.15 | Confidence-tiered routing to review | Done | backend/app/ingestion/pipeline.py:266; backend/tests/test_statement_commit.py::test_commit_refused_while_rows_pending | |
+| SPEC-7.1.16 | Commit runs in one BEGIN IMMEDIATE transaction | Done | backend/app/ingestion/statement_commit.py:47; backend/app/database/session.py:84; backend/tests/test_statement_commit.py::test_failure_midway_rolls_everything_back | |
+| SPEC-7.1.17 | Rollups and changelog published at commit | Partial | backend/app/ingestion/statement_commit.py:311 | Balance snapshots are written. Category rollups and changelog are not. |
+
+## §8 Financial engines
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-8.1.1 | Reject a split whose reimbursable sum is at or above the total | Partial | backend/app/finance/ledger_service.py:129 | The check uses `>`, so an equal split is accepted (test_ledger_service.py::test_split_equal_to_total_has_no_expense_line). Spec §8.1 says `>=`. |
+| SPEC-8.2.1 | Safe-to-spend formula: cash minus card, obligations and goal locks, floored at zero | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/safe_to_spend.py:50 | |
+| SPEC-8.2.2 | Daily safe burn over the remaining days of the month | Done | backend/app/finance/safe_to_spend.py:56; backend/tests/test_safe_to_spend.py::test_days_remaining_below_one_is_clamped_to_one | |
+| SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Partial | backend/app/finance/xirr_engine.py:81 | Engine exists, not served (see SPEC-2.1.8). Returns None on invalid input, not 0.0 as the spec's sketch does. |
+
+## §9 AI architecture
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-9.1.1 | Known merchants and balances use deterministic code, not AI | Done | backend/app/ingestion/rule_categorizer.py:148; backend/app/finance/safe_to_spend.py:28 | |
+| SPEC-9.1.2 | Offline natural-language Q&A translates questions into read-only SQL templates | Partial | backend/app/ai/assistant.py:157; backend/app/api/v1/ai.py:88 | The local model answers from precomputed facts, with no SQL templates. A tool-calling assistant over the MCP tools is planned as milestone R2 (task brief), so this stays Partial. |
+| SPEC-9.1.3 | Cloud multi-month coaching | Not done | see SPEC-3.1.11 | |
+| SPEC-9.2.1 | Insight schema limits: 160-char headline, 5 observations, 4 actions | Done | backend/app/ai/privacy_filter.py:23; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_more_than_five_observations; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_headline_longer_than_160_chars | |
+| SPEC-9.2.2 | Cloud payload strips names and raw narrations | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_payload_has_exactly_the_five_spec_top_level_keys | Payload builder exists but no cloud call uses it. |
+| SPEC-9.2.3 | Cloud payload hash stored with each request | Partial | backend/tests/test_privacy_gateway.py::test_hash_is_sha256_of_compact_sorted_json | Local chat stores a facts hash. No cloud request exists. |
+| SPEC-9.2.4 | Cloud provider abstraction | Not done | no cloud_providers module (`ls backend/app/ai` shows none) | |
+
+## §10 Client application
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-10.1.1 | Five-tab navigation: Home, Transactions, Accounts, Plan, Assistant | Done | web/src/layout/navItems.ts:1 | CLAUDE.md:14-15 keeps the five tabs. |
+| SPEC-10.1.2 | Home shows safe-to-spend, daily burn, net worth, trend and review | Done | web/src/pages/home/Runway.tsx:64; web/src/pages/home/UpcomingBills.tsx:57 | |
+| SPEC-10.1.3 | Transactions search and filters | Done | backend/app/finance/queries.py:163; backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_filters | Server-side search, not offline. |
+| SPEC-10.1.4 | Statement review and approval queue | Partial | web/src/pages/accounts/StatementReviewView.tsx | Review screen exists. Only CSV uploads are accepted (web/src/pages/accounts/UploadStatementDialog.tsx:60). |
+| SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx | Shows the diff. No cropped PDF row. |
+| SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx | |
+| SPEC-10.1.7 | Receipt or statement link viewer | Not done | `grep -rn -i "receipt" web/src` finds nothing | |
+| SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
+| SPEC-10.1.9 | Billing-cycle grace-period countdown | Not done | `grep -rn -i "grace\|countdown" web/src` finds nothing | |
+| SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Partial | web/src/pages/plan/BillList.tsx:141 | Price-creep badge exists. No calendar view. |
+| SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Not done | no portfolio screen (see SPEC-2.1.7) | |
+| SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
+| SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
+| SPEC-10.1.14 | Live JSON preview before any cloud transmission | Not done | `grep -rn "preview-payload" backend/app web/src` finds nothing | |
+| SPEC-10.1.15 | Device list and backup status on the privacy screen | Partial | backend/app/api/v1/auth.py:159 | Device list is an API. No backup status. |
+| SPEC-10.2.1 | Encrypted on-device SQLCipher replica and keystore | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … hardware keystore / biometric key storage". |
+
+## §11 REST API
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-11.1 | `POST /auth/device-register` issues a device key and refresh token | Partial | backend/app/api/v1/auth.py:86; backend/app/api/v1/auth.py:106 | Replaced by `/auth/setup` and `/auth/login`. No device key (SPEC-5.1.2). |
+| SPEC-11.2 | `POST /auth/device-revoke` | Done | backend/app/api/v1/auth.py:178 | |
+| SPEC-11.3 | `GET /dashboard/summary` | Done | backend/app/api/v1/dashboard.py:10; backend/tests/test_api_dashboard.py::test_dashboard_numbers_for_a_known_ledger | |
+| SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Partial | backend/app/api/v1/accounts.py:12; backend/app/api/v1/accounts.py:17 | No Idempotency-Key handling on POST. |
+| SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Partial | backend/app/api/v1/statements.py:137 | Dedup works. CSV only. |
+| SPEC-11.6 | `GET /statements/{id}/review` | Done | backend/app/api/v1/statements.py:160 | |
+| SPEC-11.7 | `POST /statements/{id}/commit` with Idempotency-Key | Done | backend/app/api/v1/statements.py:187; backend/tests/test_api_statements.py | |
+| SPEC-11.8 | `GET /transactions` cursor-paginated with filters | Done | backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_pagination_walks_every_row_exactly_once_in_order | |
+| SPEC-11.9 | `PATCH /transactions/{id}` with If-Match version | Partial | backend/app/api/v1/transactions.py:62; backend/app/api/v1/transactions.py:106; backend/tests/test_api_ledger.py::test_patch_version_conflict_returns_current_record | Notes, tax section and category only. Splits cannot be edited. |
+| SPEC-11.10 | `POST /splits/{id}/settle` with Idempotency-Key | Done | backend/app/api/v1/splits.py:20; backend/tests/test_api_ledger.py::test_settle_split_flow | |
+| SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
+| SPEC-11.12 | `GET /tax/summary/{fy}` | Partial | backend/app/api/v1/tax.py:17 | Served as `/tax/summary?fy=`, path segment not used. |
+| SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
+| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Split into `/ai/chat` and `/ai/insight`. No Idempotency-Key, no cloud route. |
+| SPEC-11.15 | `POST /sync/push` and `GET /sync/pull` | Out of scope | CLAUDE.md:16-19 | Sync deferred. |
+
+## §12 Security
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-12.1.1 | Lost phone: biometric gate and hardware-bound key | Out of scope | CLAUDE.md:12-13 | Native client dropped. |
+| SPEC-12.1.2 | Lost device revoked remotely | Done | backend/app/api/v1/auth.py:178 | Same as SPEC-5.1.5. |
+| SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Not done | no container config in the repo | |
+| SPEC-12.1.4 | Cloud payloads never carry raw merchant strings; AI reads only rollup views | Partial | backend/app/mcp/server.py:1 | MCP reader is read-only. Cloud payloads are not built and there are no rollup views. |
+| SPEC-12.1.5 | Nightly `VACUUM INTO`, canary check, `age` encryption and offsite sync | Not done | `grep -rn "VACUUM\|rclone" backend` finds nothing | |
+| SPEC-12.1.6 | Replica pull within 15 seconds after a keystore reset | Out of scope | CLAUDE.md:12-13 | Mobile replica dropped. |
+| SPEC-12.2.1 | Hardened `docker-compose.yml` and `.wslconfig` | Not done | no such files in `git ls-files` | |
+
+## §13 Repository, verification and acceptance
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| SPEC-13.1.1 | `mobile/` client tree | Out of scope | CLAUDE.md:11 | "Build a mobile-first responsive web app in `web/` … not `mobile/`." |
+| SPEC-13.1.2 | Backend module layout (parsers/, refund_netting.py, onnx_categorizer.py) | Partial | backend/app/ingestion/csv_parser.py:189 | The parsers folder, `refund_netting.py` and `onnx_categorizer.py` do not exist. |
+| SPEC-13.1.3 | Hypothesis property tests for ledger invariants | Done | backend/tests/test_ledger_invariants.py:174 | |
+| SPEC-13.1.4 | Synthetic PDF corpus regression tests | Not done | no `test_parsers_regression.py` (`git ls-files backend/tests`) | |
+| SPEC-13.1.5 | Privacy gateway tests | Done | backend/tests/test_privacy_gateway.py | |
+| SPEC-13.1.6 | Backup verification script | Not done | `infrastructure/` is not in the repo | |
+| SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Not done | no such files in `git ls-files` | |
+| SPEC-13.2.1 | 10-week delivery schedule | Out of scope | spec §13.2 | A schedule, not a requirement. Its deliverables are audited in §5 to §12. |
+| SPEC-13.3.1 | Encrypted PDFs unlock automatically through the account vault | Not done | see SPEC-2.1.2 | |
+| SPEC-13.3.2 | Every statement row checked against the running balance | Partial | backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | CSV only. |
+| SPEC-13.3.3 | All journal lines sum to zero across the database | Done | backend/app/finance/ledger_service.py:549; backend/tests/test_ledger_invariants.py::test_random_sequences_keep_ledger_consistent | |
+| SPEC-13.3.4 | Card payments and transfers do not change monthly totals | Done | backend/tests/test_api_dashboard.py::test_card_payment_and_transfer_do_not_move_month_totals | |
+| SPEC-13.3.5 | Group split routing and repayment settle without changing income | Done | backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | |
+| SPEC-13.3.6 | Safe-to-spend shown after card liabilities, obligations and goal locks | Done | backend/app/finance/queries.py:321; backend/tests/test_api_plan.py::test_due_mandatory_bill_and_goal_lock_change_dashboard_figures | |
+| SPEC-13.3.7 | CAS import updates valuations and XIRR | Not done | see SPEC-2.1.7 | |
+| SPEC-13.3.8 | Provisional spends merge into statement rows without duplicates | Done | backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
+| SPEC-13.3.9 | Host RAM below 2.5 GB and Ollama unload within 2 minutes | Partial | backend/app/ai/ollama_provider.py:14 | Keep-alive is set. RAM cap is not configured and was not measured in this audit. |
+| SPEC-13.3.10 | No outbound packets to cloud AI without signed consent | Done | backend/app/ai/ollama_provider.py:41 | The only outbound call is to loopback Ollama. No cloud path exists. |
+| SPEC-13.3.11 | Nightly encrypted backups with canary restore | Not done | see SPEC-12.1.5 | |
+
+## UI v3 (docs/ui-v3-spec.md)
+
+| ID | Requirement | Status | Evidence | Notes |
+|---|---|---|---|---|
+| UIV3-2.1 | Accent, on-accent, accent wash, positive and warning token values | Done | web/src/styles/tokens.css:46; web/src/styles/tokens.css:48; web/src/styles/tokens.css:50; web/src/styles/tokens.css:53; web/src/styles/tokens.css:55 | |
+| UIV3-2.2 | Negative token #FF8A80 | Partial | web/src/styles/tokens.css:54 | Set to #FFB0A9. |
+| UIV3-2.3 | Page, surface and line tokens with solid surfaces | Partial | web/src/styles/tokens.css:12; web/src/styles/tokens.css:22 | `--bg` is #0A0C11 (spec #07090D). `--surface` is translucent (spec solid #0F1218). |
+| UIV3-2.4 | Text tokens #F2F4F7, #A3ABB8, #808998 | Partial | web/src/styles/tokens.css:35; web/src/styles/tokens.css:36 | Set as alpha values, not the specified hex. |
+| UIV3-2.5 | Floating chrome fill rgba(15,18,24,.72) and 20px blur | Partial | web/src/styles/tokens.css:71; web/src/styles/tokens.css:72 | Fill .55, blur 32px. |
+| UIV3-2.6 | Category hue tokens | Partial | web/src/styles/tokens.css:58 | Food and groceries match. Not every hue was checked. |
+| UIV3-2.7 | No all-caps labels | Done | web/src/styles/base.css:67 | No `text-transform: uppercase` in web/src/styles. |
+| UIV3-2.8 | Money: paise at 0.8em in tertiary text; whole mode drops paise | Done | web/src/components/Money.tsx:20; web/src/styles/base.css:143 | |
+| UIV3-2.9 | Panel radius 16px | Partial | web/src/styles/tokens.css:96 | `--r-panel` is 20px. |
+| UIV3-2.10 | Reduced motion removes transforms | Done | web/src/styles/base.css:268; web/src/styles/motion.css:64 | |
+| UIV3-2.11 | Reduced transparency makes chrome solid | Done | web/src/styles/tokens.css:233 | Lines use .45 white, not `--control-edge`. |
+| UIV3-3.1 | 48-64rem 4.5rem icon rail with tooltips | Done | web/src/styles/tokens.css:106; web/src/styles/layout.css:221; web/src/components/ChartTooltip.tsx:60 | |
+| UIV3-3.2 | 15rem sidebar at 64rem and wider | Done | web/src/styles/tokens.css:105; web/src/styles/layout.css:390 | |
+| UIV3-3.3 | Bottom tab bar below 48rem | Done | web/src/styles/layout.css:85 | |
+| UIV3-3.4 | Page header turns frosted after scrolling | Done | web/src/components/PageHeader.tsx:22 | Uses a scroll listener, not an IntersectionObserver sentinel. Same behaviour. |
+| UIV3-3.5 | Content column max 70rem | Done | web/src/styles/tokens.css:102 | |
+| UIV3-4.1 | Runway headline "₹N a day" with "safe until" line | Done | web/src/pages/home/Runway.tsx:64; web/src/pages/home/Runway.tsx:67 | |
+| UIV3-4.2 | Equation caption under the strip | Done | web/src/pages/home/Runway.tsx:25 | |
+| UIV3-4.3 | Deficit headline "short this month" | Done | web/src/pages/home/Runway.tsx:55; web/src/pages/home/Runway.test.tsx::shows the per-day figure and the safe-until line | |
+| UIV3-4.4 | Day buttons with roving tabindex and accessible names | Done | web/src/pages/home/Runway.tsx:128; web/src/pages/home/Runway.tsx:129 | |
+| UIV3-4.5 | Income context line shows "Overspent" when spending exceeds income | Partial | web/src/pages/home/ThisMonth.tsx:36 | Shows "Nothing saved yet" instead. No overspent state. |
+| UIV3-4.6 | "Coming up" lists up to five bills, due-soon text within 3 days | Done | web/src/pages/home/UpcomingBills.tsx:7; web/src/pages/home/UpcomingBills.tsx:49 | |
+| UIV3-4.7 | "Review" row only when pending count is above zero | Done | web/src/pages/home/UpcomingBills.tsx:58 | |
+| UIV3-5.1 | Transactions "Add expense" primary action | Done | web/src/pages/transactions/TransactionsPage.tsx | |
+| UIV3-5.2 | "Needs review" toggle chip in the toolbar | Done | web/src/pages/transactions/TransactionFilters.tsx | |
+| UIV3-5.3 | Row shows caption, needs-review dot and label | Done | web/src/pages/transactions/TransactionRow.tsx:12; web/src/pages/transactions/TransactionRow.tsx:38 | |
+| UIV3-6.1 | Bills row "Mark paid" and "More actions" menu | Done | web/src/pages/plan/BillList.tsx:141; web/src/pages/plan/BillList.tsx:145 | |
+| UIV3-6.2 | Goal row "₹X of ₹Y" | Done | web/src/pages/plan/GoalRow.tsx:47 | |
+| UIV3-6.3 | Tax row shows used against limit | Done | web/src/pages/plan/TaxSection.tsx:102 | |
+| UIV3-7.1 | Card utilisation caption "of ₹limit" | Partial | web/src/pages/accounts/AccountRow.tsx:15 | Caption text not verified against the spec's example. |
+| UIV3-8.1 | Status pill "On this device · model" | Done | web/src/pages/assistant/StatusPill.tsx:10 | |
+| UIV3-8.2 | Empty conversation offers "Summarise my month" and suggestion chips | Done | web/src/pages/assistant/SummariseMonth.tsx; web/src/pages/assistant/SuggestionChips.tsx:15 | |
+| UIV3-9.1 | typecheck, lint, test and build pass | Partial | web/package.json:6 | Scripts exist. Not run in this audit: no node_modules in the worktree and no network access. |
+| UIV3-9.2 | Contrast test covers the v3 tokens | Partial | web/src/styles/contrast.test.ts:129 | Test exists. It runs against the implemented token values, which differ from v3 (UIV3-2.x). |
+| UIV3-9.3 | Screens verified at 1440, 1024, 768 and 390 widths | Not done | `grep -rn "1440" web docs` finds nothing | No record of this check. |
+
+## Gaps to finish
+
+Backend
+- SPEC-2.1.2 / SPEC-7.1.3 / SPEC-13.3.1: wire the password vault into statement ingestion (no caller today).
+- SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
+- SPEC-5.4.2 / SPEC-7.1.7: bank parsers for SBI, HDFC, ICICI, Axis; PDF parsing (SPEC-3.1.5).
+- SPEC-7.1.8: stitch continuation lines in descriptions.
+- SPEC-6.2.17 / SPEC-7.1.17: write monthly category rollups.
+- SPEC-5.8.2: discretionary and mandatory spend ratio.
+- SPEC-5.9.1: recurring-charge detection.
+- SPEC-2.1.15: renewal alerts.
+- SPEC-2.2.1: statement-first onboarding.
+- SPEC-8.1.1: reject equal splits as the spec states.
+- SPEC-11.4 / SPEC-11.9 / SPEC-11.12 / SPEC-11.14: Idempotency-Key on accounts, split editing on PATCH, path form of tax summary, idempotency on AI routes.
+- SPEC-2.1.4 / SPEC-2.1.5 / SPEC-5.11.1: automatic tax tagging, export, report output.
+- SPEC-5.2.1: account update and delete endpoints.
+- SPEC-5.1.2: device public-key registration.
+- SPEC-4.1.2: rate limiting beyond login.
+
+AI
+- SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.
+- SPEC-3.1.7 / SPEC-7.1.13 / SPEC-5.6.2: ONNX categorizer.
+- SPEC-3.1.9: the default model differs from the spec.
+- SPEC-9.1.2: tool-calling assistant (planned R2).
+
+Web
+- UIV3-2.2 to UIV3-2.6: token values differ from ui-v3-spec.md.
+- UIV3-2.9: panel radius.
+- UIV3-4.5: "Overspent" state in the income line.
+- SPEC-10.1.4: statement upload accepts CSV only.
+- SPEC-10.1.7 / SPEC-10.1.9 / SPEC-10.1.11: receipt viewer, grace countdown, portfolio screen.
+- SPEC-10.1.10: renewal calendar view.
+- SPEC-2.1.13: web client does not send provisional entries.
+- UIV3-9.3: screen checks at four widths.
+
+Security
+- SPEC-12.1.3 / SPEC-4.1.3: air-gapped PDF worker.
+- SPEC-4.2.1: bind API to private network address.
+- SPEC-12.1.4: rollup-only AI read views (cloud not built).
+
+Ops
+- SPEC-3.1.12 / SPEC-3.1.13 / SPEC-3.2.1 / SPEC-12.2.1 / SPEC-13.1.7: Docker, compose, resource caps, Tailscale and Caddy.
+- SPEC-12.1.5 / SPEC-13.1.6 / SPEC-13.3.11: encrypted backups and canary restore.
+- SPEC-13.3.9: RAM cap and measured unload time.
+- SPEC-13.1.4: synthetic PDF corpus tests.
+
+Docs
+- Update docs/web-design-rules.md and docs/ui-v2-spec.md to reflect the v3 supersession (RULES and UIV2 sections not audited yet).
+
+## Not audited yet
+
+- RULES (docs/web-design-rules.md): no rows written.
+- UIV2 (docs/ui-v2-spec.md): no rows written.
