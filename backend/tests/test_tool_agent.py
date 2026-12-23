@@ -387,10 +387,32 @@ def test_only_an_answer_the_model_had_no_room_to_finish_is_shortened(
 
     answer = run(provider_for(handler), ro).answer
     if done_reason == "length":
-        assert answer.endswith("- ₹500.00\n\nThe list is longer, but my answer was cut short here.")
+        assert answer.endswith("- ₹500.00\n\nMy answer was cut short here, so something may be missing.")
         assert len(bodies) == 2
     else:
         assert answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+@pytest.mark.parametrize("retry_reason", ["length", "stop"])
+def test_a_cut_off_answer_that_cannot_be_shortened_is_asked_for_again(
+    env: ApiEnv, ro: Any, retry_reason: str
+) -> None:
+    cut_list(env)
+    queue = [
+        tool_call("list_transactions"),
+        text("You spent ₹3,000 on food and ₹500"),
+        text("You spent ₹3,000."),
+    ]
+    reasons = ["stop", "length", retry_reason]
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": queue.pop(0), "done_reason": reasons.pop(0)})
+
+    answer = run(provider_for(handler), ro).answer
+    assert "too long" in bodies[2]["messages"][-1]["content"]
+    assert answer == ("You spent ₹3,000." if retry_reason == "stop" else tool_agent.UNCONFIRMED_ANSWER)
 
 
 def test_the_cut_off_mark_is_not_sent_back_to_the_model(ro: Any) -> None:

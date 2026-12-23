@@ -17,6 +17,7 @@ from datetime import date
 from typing import Any
 
 from app.ai.figure_guard import (
+    CUT_SHORT_REQUEST,
     Evidence,
     collect_evidence,
     correction_request,
@@ -331,18 +332,11 @@ def tool_dialogue(
     if looks_like_bad_call(answer, tool_names):
         return DialogueResult("", tuple(outcomes), bad_call=True)
     evidence = _evidence(question, history, outcomes)
-    if message.get(CUT_OFF):
-        # The last line is dropped even when its amount looks right: "₹1,609" may have been "₹1,609.50".
-        shortened = without_cut_off_line(answer, evidence)
-        if shortened is not None:
-            return DialogueResult(shortened, tuple(outcomes))
-    answer = with_exact_differences(answer, evidence)
-    correction = correction_request(answer, evidence)
-    if correction is None:
-        return DialogueResult(answer, tuple(outcomes))
-    trimmed = _trimmed(answer, evidence)
-    if trimmed is not None:
-        return DialogueResult(trimmed, tuple(outcomes))
+    settled = _settled(message, evidence)
+    if settled is not None:
+        return DialogueResult(settled, tuple(outcomes))
+    cut_off = bool(message.get(CUT_OFF))
+    correction = correction_request(answer, evidence) or CUT_SHORT_REQUEST
 
     # The retry offers the tools again: the model was trained with them and often returns nothing without.
     messages = [*messages, _sent_back(message), {"role": "user", "content": correction}]
@@ -355,23 +349,28 @@ def tool_dialogue(
         message = yield ModelRequest(messages, specs, correcting=True)
     revised = _message_text(message or {}).strip()
     evidence = _evidence(question, history, outcomes)
-    if revised and not looks_like_bad_call(revised, tool_names):
-        revised = with_exact_differences(revised, evidence)
-        if correction_request(revised, evidence) is None and not drops_the_amounts(revised, evidence):
-            return DialogueResult(revised, tuple(outcomes))
-        trimmed = _trimmed(revised, evidence)
-        if trimmed is not None:
-            return DialogueResult(trimmed, tuple(outcomes))
-    shortened = without_wrong_comparison(answer, evidence)
+    if message is not None and revised and not looks_like_bad_call(revised, tool_names):
+        settled = _settled(message, evidence)
+        if settled is not None and not drops_the_amounts(settled, evidence):
+            return DialogueResult(settled, tuple(outcomes))
+    shortened = None if cut_off else without_wrong_comparison(answer, evidence)
     if shortened is not None:
         return DialogueResult(shortened, tuple(outcomes))
     return DialogueResult(UNCONFIRMED_ANSWER, tuple(outcomes), withheld=True)
 
 
-def _trimmed(answer: str, evidence: Evidence) -> str | None:
-    if false_comparisons(answer):
-        return None
-    return without_wrong_total(answer, evidence)
+def _settled(message: Record, evidence: Evidence) -> str | None:
+    """The answer in this message as it can be shown, repaired where that is certain. None when it needs a
+    retry. The end of a cut-off answer is never shown: "₹1,609" may be the start of "₹1,609.50"."""
+    answer = _message_text(message).strip()
+    if not answer:
+        return answer
+    if message.get(CUT_OFF):
+        return without_cut_off_line(answer, evidence)
+    answer = with_exact_differences(answer, evidence)
+    if correction_request(answer, evidence) is None:
+        return answer
+    return None if false_comparisons(answer) else without_wrong_total(answer, evidence)
 
 
 async def _send(provider: OllamaProvider, request: ModelRequest, deadline: float | None) -> Record | None:

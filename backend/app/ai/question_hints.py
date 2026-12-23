@@ -71,7 +71,8 @@ _PAYMENT_LIST_RE = re.compile(
     r"\b(?:list|show|each|every|last|recent|latest|transactions?|payments|charges|entries|bills?|due|when|"
     r"delete|remove|change|move|edit|will|should|can|dikhao|batao|hatao|send|transfer|bhej\w*|"
     r"refund\w*|cashback|mil[aei]|how many|kitni baar)\b(?! (?:month|year|week))|"
-    r"^\W*(?:please |pls )?pay\b|हटा|दिखा|भेज|मिला|रिफंड",
+    r"^\W*(?:(?:please|pls|now|ok|okay|and)\W+){0,3}pay\b|"
+    r"\bpay (?:kar|karo|kardo|karna)\b|हटा|दिखा|भेज|मिला|रिफंड",
     re.IGNORECASE,
 )
 # Shops that are named like everyday words, as in "more than I earn".

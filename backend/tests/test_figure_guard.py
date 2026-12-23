@@ -492,12 +492,6 @@ def test_written_sums_and_the_amount_asked_about(answer: str, supported: bool) -
     assert (unsupported_figures(answer, evidence) == []) is supported
 
 
-def test_a_slip_in_what_is_left_is_put_right() -> None:
-    answer = "Budget ₹18,157.65, spent ₹12,067.56, leaving ₹1,090.09."
-    fixed = with_exact_differences(answer, collect_evidence("Budget?", (), [SPEND]))
-    assert fixed == "Budget ₹18,157.65, spent ₹12,067.56, leaving ₹6,090.09."
-
-
 @pytest.mark.parametrize(
     "answer",
     [
@@ -508,7 +502,19 @@ def test_a_slip_in_what_is_left_is_put_right() -> None:
         "500 + ₹10 + ₹5 = ₹15",
         "₹100 minus ₹10 + ₹5 = ₹15",
         "₹10 + ₹5 = ₹15 x 2",
-        "Income ₹10 + ₹5 = ₹15",
+        "Income: ₹10 + ₹5 = ₹15",
+        "Kul kamai: ₹10 + ₹5 = ₹15",
+        "₹10 + ₹5 = ₹15 is your income",
+        "You spent ₹10 + ₹5 = ₹15",
+        "**₹100** - ₹10 + ₹5 = ₹15",
+        "₹100 rupees - ₹10 + ₹5 = ₹15",
+        "₹100/- - ₹10 + ₹5 = ₹15",
+        "₹100 -\n₹10 + ₹5 = ₹15",
+        "₹100 - fee ₹10 + ₹5 = ₹15",
+        "twice ₹10 + ₹5 = ₹15",
+        "Twice: ₹10 + ₹5 = ₹15",
+        "3 times (each) ₹10 + ₹5 = ₹15",
+        "₹10 + ₹5 = ₹15, times 3",
     ],
 )
 def test_part_of_a_longer_calculation_is_not_a_sum(answer: str) -> None:
@@ -518,7 +524,9 @@ def test_part_of_a_longer_calculation_is_not_a_sum(answer: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("lead", ["", "- ", "- Food: ", "* **Food:** ", "1. Food: ", "Total: "])
+@pytest.mark.parametrize(
+    "lead", ["", "- ", "- Food: ", "* **Food:** ", "1. Food: ", "Total: ", "**Food:**\n- Uber: "]
+)
 def test_a_sum_in_a_list_line_is_accepted(lead: str) -> None:
     result = json.dumps({"items": [{"spent_minor": 1_000}, {"spent_minor": 500}]})
     assert unsupported_figures(f"{lead}₹10 + ₹5 = ₹15", collect_evidence("?", (), [result])) == []
@@ -546,6 +554,9 @@ def test_a_sum_of_rounded_parts_is_refused(minor: tuple[int, int], answer: str) 
         ((2_000_000, 2_500_000), "You earned ₹20,000 and spent ₹25,000, leaving ₹5,100."),
         ((10_000_000, 40_000), "Rent was ₹1,00,000 and water ₹400. The remaining bill total is ₹1,00,400."),
         ((1_000_000, 900_000), "Budget ₹10,000, spent ₹9,000 on bachche, ₹1,100."),
+        ((1_000_000, 1_200_000), "Budget status for Food: ₹12,000 of ₹10,000, leaving ₹2,100."),
+        ((1_000_000, 1_200_000), "Budget ₹10,000. You are over budget at ₹12,000, ₹2,100 left."),
+        ((10_000_000, 40_000), "Income ₹1,00,000 and refunds ₹400. Remaining with refunds: ₹1,00,400."),
     ],
 )
 def test_a_figure_that_is_not_what_is_left_is_not_rewritten(known: tuple[int, int], answer: str) -> None:
@@ -565,7 +576,7 @@ LIST = "Food:\n- 1 May: ₹18,157.65\n- 2 May: ₹12,067.56\n- 3 May: ₹18,157.
 @pytest.mark.parametrize("cut", ["- 4 May: ₹3", "- 4 May: ₹12,0", "- 4 M", "- 4 May: ₹18,157.65"])
 def test_the_unfinished_last_line_is_left_out_and_the_reader_is_told(cut: str) -> None:
     shortened = without_cut_off_line(LIST + cut, collect_evidence("Food?", (), [SPEND]))
-    assert shortened == f"{LIST}\nThe list is longer, but my answer was cut short here."
+    assert shortened == f"{LIST}\nMy answer was cut short here, so something may be missing."
 
 
 @pytest.mark.parametrize(
