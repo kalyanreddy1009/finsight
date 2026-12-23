@@ -1395,6 +1395,14 @@ def test_split_retry_with_splits_in_other_order_replays_same_id(world: World) ->
     assert counts(world.conn) == before
 
 
+def test_split_retry_with_a_repeated_name_and_one_missing_vpa_replays_same_id(world: World) -> None:
+    specs = [SplitShareSpec("Asha", None, 40000), SplitShareSpec("Asha", "asha@upi", 40000)]
+    tx = _split_retry(world, "orig", specs)
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", list(reversed(specs))) == tx
+    assert counts(world.conn) == before
+
+
 def test_split_retry_with_same_total_and_different_person_conflicts(world: World) -> None:
     _split_retry(world, "orig", _original_splits())
     _assert_split_retry_conflicts(

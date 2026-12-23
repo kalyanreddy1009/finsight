@@ -1,7 +1,8 @@
 import { ApiError } from "../../api/client";
 
 const GENERIC_MESSAGE = "Something went wrong. Try again.";
-const REUSED_KEY_MESSAGE = "This entry was already sent with different details. Close the form and add it again.";
+const REUSED_KEY_MESSAGE =
+  "This was already sent with different details and may be saved. Check your transactions before you try again.";
 
 // Server messages for VALIDATION_ERROR and NETWORK_ERROR are already user-facing.
 export function describeError(error: unknown): string {

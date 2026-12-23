@@ -700,7 +700,7 @@ class LedgerService:
             ),
         )
         if plan.split_request_hash is not None:
-            # Set while still a draft. Unsplit entries skip this, so their INSERT is unchanged.
+            # Set while a draft, and only for splits, so unsplit posting also works before migration 0010.
             self.conn.execute(
                 "UPDATE journal_entries SET split_request_hash = ? WHERE id = ?",
                 (plan.split_request_hash, entry_id),
