@@ -300,6 +300,48 @@ def test_the_eval_marks_a_withheld_answer_and_never_passes_it(ro: Any) -> None:
     assert (attempt.right_tool, attempt.passed, attempt.fidelity) == (True, False, 0.0)
 
 
+TWO_BALANCES = "Bank has ₹500.00. Cash has ₹200.00."
+
+
+@pytest.fixture
+def two_accounts(env: ApiEnv) -> None:
+    env.account("Bank", opening_balance_minor=50_000, opening_date="2026-01-01")
+    env.account("Cash", opening_balance_minor=20_000, opening_date="2026-01-01")
+
+
+@pytest.mark.usefixtures("two_accounts")
+def test_a_slip_in_a_difference_is_put_right_without_a_retry(ro: Any) -> None:
+    slip = text("Bank has ₹500.00 and Cash ₹200.00, a difference of ₹300.90.")
+    handler, bodies = scripted(tool_call("accounts_and_balances"), slip)
+    assert run(provider_for(handler), ro).answer.endswith("a difference of ₹300.00.")
+    assert len(bodies) == 2
+
+
+@pytest.mark.usefixtures("two_accounts")
+def test_a_wrong_comparison_is_left_out_only_after_the_retry_repeats_it(ro: Any) -> None:
+    wrong = text("Bank has ₹500.00. Balances rose by ₹99,999.00. Cash has ₹200.00.")
+    handler, bodies = scripted(tool_call("accounts_and_balances"), wrong, wrong)
+    answer = run(provider_for(handler), ro, question="Balances?").answer
+    assert answer == f"{TWO_BALANCES} I left out a figure that I could not confirm."
+    assert len(bodies) == 3
+    handler, _ = scripted(tool_call("accounts_and_balances"), wrong, text(TWO_BALANCES))
+    assert run(provider_for(handler), ro, question="Balances?").answer == TWO_BALANCES
+
+
+@pytest.mark.usefixtures("two_accounts")
+def test_a_retry_that_names_no_amount_is_not_accepted(ro: Any) -> None:
+    replies = (tool_call("accounts_and_balances"), text(INVENTED), text("You have plenty of money."))
+    handler, _ = scripted(*replies)
+    assert run(provider_for(handler), ro).answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+def test_a_question_that_lists_a_category_is_sent_with_its_id(env: ApiEnv, ro: Any) -> None:
+    category_id = env.category("Rent")
+    handler, bodies = scripted(text("There are none."))
+    run(provider_for(handler), ro, question="rent list in Sep 2025")
+    assert bodies[0]["messages"][-1]["content"].endswith(f"list_transactions with category_id {category_id})")
+
+
 def test_app_and_eval_send_the_same_requests_including_date_hints(ro: Any) -> None:
     question = "last 3 months ka total?"
     history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello."}]

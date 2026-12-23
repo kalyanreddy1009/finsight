@@ -11,7 +11,7 @@ from app.ai.figure_guard import (
     false_comparisons,
     unsupported_figures,
     with_exact_differences,
-    without_wrong_sentences,
+    without_wrong_comparison,
     without_wrong_total,
 )
 
@@ -366,7 +366,7 @@ def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
     started = time.perf_counter()
     correction_request(text, evidence)
     without_wrong_total(text, evidence)
-    without_wrong_sentences(text, evidence)
+    without_wrong_comparison(text, evidence)
     with_exact_differences(text, evidence)
     assert time.perf_counter() - started < SECONDS_ALLOWED
 
@@ -408,10 +408,13 @@ def test_a_total_that_adds_up_is_kept() -> None:
     assert without_wrong_total(answer, collect_evidence("Bills?", (), [rows])) == answer
 
 
-def test_only_a_wrong_side_sentence_is_left_out_and_the_reader_is_told() -> None:
-    answer = "Food was ₹18,157.65. That is up from ₹99,999.00 in May (Rs. 5 less). Travel was ₹12,067.56."
-    shortened = without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND]))
-    assert shortened == (
+def shorten(answer: str, question: str = "Food?") -> str | None:
+    return without_wrong_comparison(answer, collect_evidence(question, (), [SPEND]))
+
+
+def test_only_a_wrong_side_comparison_is_left_out_and_the_reader_is_told() -> None:
+    answer = "Food was ₹18,157.65. That is up from ₹99,999.00 at Dr. Rao. Travel was ₹12,067.56."
+    assert shorten(answer) == (
         "Food was ₹18,157.65. Travel was ₹12,067.56. I left out a figure that I could not confirm."
     )
 
@@ -419,20 +422,37 @@ def test_only_a_wrong_side_sentence_is_left_out_and_the_reader_is_told() -> None
 @pytest.mark.parametrize(
     "answer",
     [
-        "You spent ₹99,999.00 on food. Last month it was ₹12,067.56.",
-        "You looked at food. It was ₹99,999.00. Last month it was ₹12,067.56.",
-        "Yes, food was ₹18,157.65. That is over ₹99,999.00.",
-        "Ji haan, food par ₹18,157.65 kharch hua. Limit ₹99,999 thi.",
-        "You did not exceed it. Food was ₹18,157.65. The limit is ₹99,999.",
-        "Food: ₹18,157.65\nRent: ₹99,999.00",
-        "Food was ₹18,157.65, which is above ₹50,000. Rent was ₹99,999.00.",
+        "You spent ₹99,999.00 more on food. Last month it was ₹12,067.56.",
+        "You looked at food. It went up by ₹99,999.00. Last month was ₹12,067.56.",
+        "Yes, food was ₹18,157.65. That is up from ₹99,999.00.",
+        "Ji haan, food par ₹18,157.65 kharch hua. Pichle mahine se ₹99,999 zyada.",
+        "Food: ₹18,157.65\nUp by ₹99,999.00",
+        "Food spend is ₹18,157.65. It is up by ₹9,999.00. So you have exceeded your budget.",
+        "You have exceeded your ₹15,000 budget. Food went up to ₹99,999.00.",
+        "Food was ₹18,157.65. Rent was ₹99,999.00. Travel was ₹12,067.56.",
+        "Food was ₹18,157.65. Rent went up to ₹99,999.00. That is more than the ₹12,067.56 on travel.",
+        "Last month you spent ₹12,067.56 on food. This month you spent ₹99,999.00.",
+        "Food was ₹18,157.65. Travel was ₹12,067.56.",
     ],
 )
 def test_an_answer_that_may_rest_on_the_wrong_figure_is_not_shortened(answer: str) -> None:
-    assert without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND])) is None
+    assert shorten(answer, "Is food within my 15000 budget?") is None
 
 
-def test_an_abbreviation_does_not_split_a_sentence() -> None:
-    answer = "Food was ₹18,157.65. You also paid ₹99,999 to Dr. Rao."
-    shortened = without_wrong_sentences(answer, collect_evidence("Food?", (), [SPEND]))
-    assert shortened == "Food was ₹18,157.65. I left out a figure that I could not confirm."
+@pytest.mark.parametrize(
+    "question", ["Is food up on last month?", "Compare food with last month", "Food vs May"]
+)
+def test_a_wrong_comparison_is_not_hidden_when_the_question_asked_for_one(question: str) -> None:
+    assert shorten("Food was ₹18,157.65. That is up by ₹99,999.00.", question) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Budget: ₹18,157.65\nSpent: ₹12,067.56\nTotal: ₹30,225.21",
+        "Total spending: ₹18,157.65\nFood: ₹12,067.56\nTotal: ₹30,225.21",
+        "Food: ₹18,157.65\nTotal: ₹18,157.99",
+    ],
+)
+def test_a_sum_of_lines_that_do_not_belong_together_is_removed(answer: str) -> None:
+    assert without_wrong_total(answer, collect_evidence("Food?", (), [SPEND])) == answer.rpartition("\n")[0]

@@ -6,7 +6,7 @@ import pytest
 
 from app.ai.question_hints import with_hints
 
-CATEGORIES = {"Food": "id-food", "Rent": "id-rent", "Health": "id-health"}
+CATEGORIES = {"Other": "id-other", "Food": "id-food", "Rent": "id-rent", "Health": "id-health"}
 
 
 @pytest.mark.parametrize(
@@ -31,6 +31,15 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
     [
         "How much did I spend last month?",
         "How much was my rent in March 2026?",
+        "How much did I invest in the stock market this month?",
+        "Did my Nifty 50 index fund SIP go through?",
+        "Show my share market transactions",
+        "How much did I spend on Food purchases last month?",
+        "Total of my Food transactions in May?",
+        "How many Food transactions did I make?",
+        "Show my other transactions",
+        "Is mahine bijli ka bill kitna aaya, kharcha kyun badha?",
+        "Mera refund aaya? Maine Amazon par kharch kiya tha",
         "List my accounts",
         "Food and Rent transactions",
         "Current transactions",
@@ -81,6 +90,7 @@ def test_ordinary_words_and_amounts_do_not_remove_the_dates(question: str) -> No
             "kya sensex upar jayega?",
             "(FinSight has no market prices or forecasts, so this cannot be answered.)",
         ),
+        ("Mar 2025 mein kitna aaya, kitna gaya?", "(Income and expenses: monthly_summary)"),
         ("bills in the next two weeks", "(Dates: next two weeks = 2026-06-22 to 2026-07-06)"),
         ("agle 10 din ke bills", "(Dates: agle 10 din = 2026-06-22 to 2026-07-02)"),
         ("Total in February 2024", "(Dates: February 2024 = 2024-02-01 to 2024-02-29)"),

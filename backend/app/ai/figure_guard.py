@@ -59,6 +59,11 @@ _VERDICT_RE = re.compile(
     r"हाँ|हां|नहीं|जी",
     re.IGNORECASE,
 )
+_POINTS_BACK_RE = re.compile(
+    r"(?:so|thus|hence|therefore|that|this(?! month| year| week)|these|those|which|it|they|both|"
+    r"isliye|yeh|ye|yani|iska|iske|isse|isme|dono)\b|इसलिए|यह|ये|इस",
+    re.IGNORECASE,
+)
 # A sentence ends after a digit, a bracket or a word of three letters, so "Dr. Rao" and "1. Food" stay whole.
 _PROSE_BREAK_RE = re.compile(r"(?:(?<=\d\d[.])|(?<=[)%][.])|(?<=[^\W\d]{3}[.!?])|(?<=।))\s+(?=[^\W\d_a-z])")
 _SENTENCE_END_RE = re.compile(r"[.!?।](?=\s)|\n")
@@ -71,6 +76,10 @@ _CHANGE_RE = re.compile(
     r"zyada|jyada|kam|badh\w*|ghat\w*)\b|ज़्यादा|ज्यादा|कम|बढ़",
     re.IGNORECASE,
 )
+
+_COMPARE_RE = re.compile(r"\b(?:compar\w*|vs|versus|change\w*|than|mukable|tulna)\b", re.IGNORECASE)
+# Lines that must not be added up: a sum with one of them in it is not a total.
+_NOT_ADDED_RE = re.compile(r"\b(?:total|budget|limit|income|balance|net|saved|savings)\b|कुल", re.IGNORECASE)
 
 _ABOVE = r"above|over|more than|greater than|higher than"
 _BELOW = r"below|under|less than|lower than"
@@ -96,6 +105,7 @@ class Evidence:
     differences: tuple[int, ...] = ()
     limits: tuple[Decimal, ...] = ()
     asks_total: bool = False
+    asks_change: bool = False
     looked_up: bool = False
 
     def reported(self, figure: Figure, owed: bool) -> bool:
@@ -168,6 +178,7 @@ def collect_evidence(question: str, earlier: Iterable[str], results: Iterable[st
     return replace(
         amounts.evidence([*asked, *said], asked),
         asks_total=_TOTAL_RE.search(question) is not None,
+        asks_change=_CHANGE_RE.search(question) is not None or _COMPARE_RE.search(question) is not None,
         looked_up=bool(seen),
     )
 
@@ -237,35 +248,44 @@ def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
     if len(wrong) != len(_money(last)) or not _money(above) or unsupported_figures(above, evidence):
         return None
     listed = [figure.rupees for figure in _money(above)]
-    is_sum = len(wrong) == 1 and abs(wrong[0].rupees) in (abs(sum(listed)), sum(map(abs, listed)))
+    may_add = len(listed) > 1 and _NOT_ADDED_RE.search(above) is None
+    is_sum = may_add and len(wrong) == 1 and abs(wrong[0].rupees) == sum(map(abs, listed))
     return answer if is_sum else above.rstrip()
 
 
-def without_wrong_sentences(answer: str, evidence: Evidence) -> str | None:
-    """The answer without its sentences that hold wrong figures, and a note that says so. None unless it is
-    plain prose whose first amounts are all supported: a yes or no, a list or a comparison may rest on the
-    figure that would go."""
+def without_wrong_comparison(answer: str, evidence: Evidence) -> str | None:
+    """The answer without a side sentence that compares with a wrong figure, and a note that says so.
+
+    None unless the rest clearly stands alone: the question asked for no comparison, and every sentence kept
+    has its own looked-up amount and does not point back at another sentence.
+    """
     text = answer.strip()
-    if (
-        "\n" in text
-        or _VERDICT_RE.match(text)
-        or false_comparisons(text)
-        or len(_figures(text)) > MAX_FIGURES
-    ):
+    if "\n" in text or evidence.asks_change or _VERDICT_RE.match(text) or false_comparisons(text):
         return None
     wrong = {figure.start for figure in unsupported_figures(text, evidence)}
     figures = _money(text)
+    if not wrong or len(figures) > MAX_FIGURES:
+        return None
     starts = [0, *(match.end() for match in _PROSE_BREAK_RE.finditer(text)), len(text)]
     kept: list[str] = []
-    first_amounts_seen = False
     for start, end in zip(starts, starts[1:], strict=False):
-        inside = [figure.start for figure in figures if start <= figure.start < end]
-        if not wrong.intersection(inside):
-            kept.append(text[start:end].strip())
-            first_amounts_seen = first_amounts_seen or bool(inside)
-        elif not first_amounts_seen:
+        sentence = text[start:end].strip()
+        inside = [figure for figure in figures if start <= figure.start < end]
+        if any(figure.start in wrong for figure in inside):
+            if not kept or _CHANGE_RE.search(sentence) is None:
+                return None
+        elif any(evidence.reported(figure, True) for figure in inside) and not _POINTS_BACK_RE.match(
+            sentence
+        ):
+            kept.append(sentence)
+        else:
             return None
     return " ".join([*kept, LEFT_OUT_NOTE])
+
+
+def drops_the_amounts(answer: str, evidence: Evidence) -> bool:
+    """The answer names no amount although the lookups returned some."""
+    return bool(evidence.amounts or evidence.negative) and not _money(answer)
 
 
 def with_exact_differences(answer: str, evidence: Evidence) -> str:
@@ -312,8 +332,8 @@ def correction_request(answer: str, evidence: Evidence) -> str | None:
     if not problems:
         return None
     return (
-        f"That answer has a mistake: {'; '.join(problems)}. Answer the question again without "
-        "those amounts. Use only amounts written in the tool results."
+        f"That answer has a mistake: {'; '.join(problems)}. Answer the question again with the "
+        "exact amounts from the tool results in their place."
     )
 
 

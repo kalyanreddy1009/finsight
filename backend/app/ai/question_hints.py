@@ -46,9 +46,25 @@ _FEBRUARY_RE = re.compile(
 _LISTING_RE = re.compile(
     r"\b(?:trans?actions?|purchases?|entries|list|stuff|len[ -]?den)\b|\bwale\s+\d", re.IGNORECASE
 )
-_EARNED_RE = re.compile(r"\b(?:kama(?:ya|yi|i)|aaya|aamdani|aamadni)\b|कमाया|कमाई|आमदनी", re.IGNORECASE)
-_SPENT_RE = re.compile(r"\b(?:kharcha?|kharche|gaya|spent|expenses?)\b|खर्च", re.IGNORECASE)
+# A question for a sum or a count is not a request for a list.
+_SUM_RE = re.compile(r"\b(?:how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल", re.IGNORECASE)
+# Category names that are everyday words, as in "show my other transactions".
+_EVERYDAY_NAMES = frozenset(
+    {"other", "others", "general", "misc", "personal", "family", "home", "cash", "new"}
+)
+_EARNED_RE = re.compile(
+    r"\b(?:kama(?:ya|yi|i)|aamdani|aamadni)\b|कमाया|कमाई|आमदनी|\bkitna aaya\b(?=.{0,40}\bkitna gaya\b)",
+    re.IGNORECASE,
+)
+_SPENT_RE = re.compile(r"\b(?:kharcha?|kharche|kitna gaya|spent|expenses?)\b|खर्च", re.IGNORECASE)
 _MARKET_RE = re.compile(r"\b(?:sensex|nifty|share market|stock market)\b|सेंसेक्स|निफ्टी", re.IGNORECASE)
+_FORECAST_RE = re.compile(
+    r"\b(?:will|predict\w*|forecast|tomorrow|kal|\w+(?:ega|egi)|upar|neeche)\b|जाएगा|जायेगा|गिरेगा|बढ़ेगा",
+    re.IGNORECASE,
+)
+_OWN_DATA_RE = re.compile(
+    r"\b(?:my|mine|i|me|mer[aei]|maine|mujhe|sip|invest\w*|transactions?|bought|sold)\b|मेर|मैंने", re.IGNORECASE
+)
 _LAST_YEAR_RE = re.compile(rf"\b{_LAST}\s+(?:financial\s+year|fin\s+year|fy|tax\s+year)\b", re.IGNORECASE)
 
 
@@ -101,10 +117,13 @@ def _date_hints(question: str, today: date) -> list[str]:
 
 def _listed_category(question: str, categories: Mapping[str, str]) -> str | None:
     """The one category whose transactions the question asks to list."""
-    if _LISTING_RE.search(question) is None:
+    if _LISTING_RE.search(question) is None or _SUM_RE.search(question) is not None:
         return None
     named = [
-        name for name in categories if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
+        name
+        for name in categories
+        if name.casefold() not in _EVERYDAY_NAMES
+        and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
     ]
     return named[0] if len(named) == 1 else None
 
@@ -121,6 +140,7 @@ def with_hints(question: str, today: date, categories: Mapping[str, str]) -> str
         lines.append(f"({category} transactions: list_transactions with category_id {categories[category]})")
     elif _EARNED_RE.search(question) and _SPENT_RE.search(question):
         lines.append("(Income and expenses: monthly_summary)")
-    if _MARKET_RE.search(question):
+    asks_forecast = _MARKET_RE.search(question) and _FORECAST_RE.search(question)
+    if asks_forecast and not _OWN_DATA_RE.search(question):
         lines.append("(FinSight has no market prices or forecasts, so this cannot be answered.)")
     return "\n".join([question, *lines])

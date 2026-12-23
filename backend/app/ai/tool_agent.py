@@ -20,9 +20,10 @@ from app.ai.figure_guard import (
     Evidence,
     collect_evidence,
     correction_request,
+    drops_the_amounts,
     false_comparisons,
     with_exact_differences,
-    without_wrong_sentences,
+    without_wrong_comparison,
     without_wrong_total,
 )
 from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
@@ -334,12 +335,12 @@ def tool_dialogue(
     evidence = _evidence(question, history, outcomes)
     if revised and not looks_like_bad_call(revised, tool_names):
         revised = with_exact_differences(revised, evidence)
-        if correction_request(revised, evidence) is None:
+        if correction_request(revised, evidence) is None and not drops_the_amounts(revised, evidence):
             return DialogueResult(revised, tuple(outcomes))
         trimmed = _trimmed(revised, evidence)
         if trimmed is not None:
             return DialogueResult(trimmed, tuple(outcomes))
-    shortened = without_wrong_sentences(answer, evidence)
+    shortened = without_wrong_comparison(answer, evidence)
     if shortened is not None:
         return DialogueResult(shortened, tuple(outcomes))
     return DialogueResult(UNCONFIRMED_ANSWER, tuple(outcomes), withheld=True)
