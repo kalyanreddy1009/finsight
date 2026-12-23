@@ -142,6 +142,7 @@ class TransactionPatchIn(Body):
     notes: Annotated[StrictStr, Field(max_length=2000)] | None = None
     tax_section: TaxSection | None = None
     category_id: Id | None = None
+    splits: Annotated[list[SplitShareIn], Field(max_length=20)] | None = None
 
 
 class ReverseIn(Body):

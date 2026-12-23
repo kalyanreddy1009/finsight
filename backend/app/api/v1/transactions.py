@@ -105,9 +105,13 @@ async def patch_transaction(
     version = parse_if_match_version(if_match, "transaction")
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
-        raise ApiError(422, "VALIDATION_ERROR", "Provide at least one of notes, tax_section, category_id.")
-    if changes.get("tax_section", "") is None or changes.get("category_id", "") is None:
-        raise ApiError(422, "VALIDATION_ERROR", "tax_section and category_id cannot be null.")
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Provide at least one of notes, tax_section, category_id, splits."
+        )
+    if any(changes.get(name, "") is None for name in ("tax_section", "category_id", "splits")):
+        raise ApiError(422, "VALIDATION_ERROR", "tax_section, category_id and splits cannot be null.")
+    if "splits" in changes:
+        changes["splits"] = _split_specs(changes["splits"])
     if queries.get_transaction(conn, transaction_id) is None:
         raise not_found("Transaction")
     try:

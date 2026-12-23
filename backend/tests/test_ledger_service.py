@@ -913,3 +913,195 @@ def test_opening_balance_direction_is_statement_view_and_idempotent(world: World
         world.conn.execute("SELECT direction FROM transactions WHERE id = ?", (rev,)).fetchone()[0] == "DEBIT"
     )
     assert world.svc.verify_integrity().is_clean
+
+
+# ------------------------------------------------------------- split editing
+
+
+def balances(conn: sqlite3.Connection) -> dict[str, int]:
+    return {r[0]: r[1] for r in conn.execute("SELECT id, current_balance_minor FROM accounts")}
+
+
+def split_rows(conn: sqlite3.Connection, tx_id: str) -> list[tuple[str, int]]:
+    return [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT counterparty_name, owed_amount_minor FROM reimbursable_splits "
+            "WHERE transaction_id = ? ORDER BY counterparty_name",
+            (tx_id,),
+        )
+    ]
+
+
+def one_split(name: str, owed: int) -> list[SplitShareSpec]:
+    return [SplitShareSpec(name, None, owed)]
+
+
+def test_replace_splits_adds_splits_to_unsplit_expense(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.svc.replace_splits(tx, one_split("Asha", 30000), DAY, "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 70000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 30000
+    assert world.svc.account_balance(world.bank_a) == -100000
+    assert split_rows(world.conn, tx) == [("Asha", 30000)]
+    assert (
+        world.conn.execute("SELECT user_share_minor FROM transactions WHERE id = ?", (tx,)).fetchone()[0]
+        == 70000
+    )
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_changes_split_amount(world: World) -> None:
+    tx, _ = split_expense(world)
+    world.svc.replace_splits(tx, one_split("Asha", 50000), DAY, "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 70000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 50000
+    assert split_rows(world.conn, tx) == [("Asha", 50000)]
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_with_empty_list_removes_all_splits(world: World) -> None:
+    tx, _ = split_expense(world)
+    world.svc.replace_splits(tx, [], DAY, "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 120000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 0
+    assert split_rows(world.conn, tx) == []
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_equal_to_total_leaves_no_user_share(world: World) -> None:
+    tx = expense(world, "plain", 100000)
+    world.svc.replace_splits(tx, one_split("Asha", 100000), DAY, "edit")
+    assert world.svc.account_balance(world.dining_ledger) == 0
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 100000
+    assert (
+        world.conn.execute("SELECT user_share_minor FROM transactions WHERE id = ?", (tx,)).fetchone()[0] == 0
+    )
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_same_total_different_people_posts_no_entry(world: World) -> None:
+    tx, _ = split_expense(world)
+    before = counts(world.conn)
+    world.svc.replace_splits(tx, [SplitShareSpec("Meera", None, 80000)], DAY, "edit")
+    journal_counts = {k: v for k, v in counts(world.conn).items() if k != "reimbursable_splits"}
+    assert journal_counts == {k: v for k, v in before.items() if k != "reimbursable_splits"}
+    assert split_rows(world.conn, tx) == [("Meera", 80000)]
+    assert world.svc.account_balance(world.dining_ledger) == 40000
+    assert world.svc.verify_integrity().is_clean
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("unknown", "Unknown transaction."),
+        ("income", "Only expenses can be split."),
+        ("transfer", "Only expenses can be split."),
+        ("reversed", "A reversed transaction cannot be split."),
+        ("refunded", "Reverse the refunds of this transaction first."),
+        ("settled", "Splits that have been settled cannot be changed."),
+        ("over_total", "Reimbursable split sum cannot exceed the total amount."),
+    ],
+)
+def test_replace_splits_rejections_change_nothing(world: World, case: str, message: str) -> None:
+    tx, split_ids = split_expense(world)
+    splits = one_split("Asha", 10000)
+    if case == "unknown":
+        tx = "missing"
+    elif case == "income":
+        tx = world.svc.record_income(
+            dest_account_id=world.bank_a, category_id=world.salary, amount_minor=700, tx_date=DAY,
+            idempotency_key="inc",
+        )  # fmt: skip
+    elif case == "transfer":
+        tx = world.svc.record_transfer(
+            from_account_id=world.bank_a, to_account_id=world.bank_b, amount_minor=700, tx_date=DAY,
+            idempotency_key="xfer",
+        )  # fmt: skip
+    elif case == "reversed":
+        world.svc.reverse_entry(
+            journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="r"
+        )
+    elif case == "refunded":
+        world.svc.record_refund(
+            dest_account_id=world.bank_a, original_transaction_id=tx, amount_minor=1000, tx_date=DAY,
+            idempotency_key="ref",
+        )  # fmt: skip
+    elif case == "settled":
+        settle(world, split_ids[0], 10000, "settle")
+    elif case == "over_total":
+        splits = one_split("Asha", 120001)
+    before = (
+        counts(world.conn),
+        balances(world.conn),
+        split_rows(world.conn, tx) if case != "unknown" else [],
+    )
+    with pytest.raises(ValueError, match=message):
+        world.svc.replace_splits(tx, splits, DAY, "edit")
+    after = (
+        counts(world.conn),
+        balances(world.conn),
+        split_rows(world.conn, tx) if case != "unknown" else [],
+    )
+    assert after == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_replace_splits_after_recategorize_uses_new_category(world: World) -> None:
+    travel, travel_ledger = other_category(world)
+    tx = expense(world, "plain", 100000)
+    world.svc.recategorize(tx, travel, DAY, "rc")
+    world.svc.replace_splits(tx, one_split("Asha", 30000), DAY, "edit")
+    assert world.svc.account_balance(travel_ledger) == 70000
+    assert world.svc.account_balance(world.dining_ledger) == 0
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 30000
+    assert world.svc.verify_integrity().is_clean
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [one_split("Asha", 30000), one_split("Asha", 50000)],
+        [one_split("Asha", 30000), []],
+        [[], [SplitShareSpec("Asha", None, 30000), SplitShareSpec("Ravi", None, 20000)]],
+        [one_split("Asha", 100000)],
+    ],
+)
+def test_reverse_after_split_edits_returns_every_balance_to_start(world: World, steps: list) -> None:
+    before = balances(world.conn)
+    tx = expense(world, "plain", 100000)
+    for number, specs in enumerate(steps):
+        world.svc.replace_splits(tx, specs, DAY, f"edit{number}")
+    world.svc.reverse_entry(journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="rev")
+    assert balances(world.conn) == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_retrying_original_expense_after_split_edit_returns_same_id(world: World) -> None:
+    specs = one_split("Asha", 40000)
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=specs,
+    )  # fmt: skip
+    world.svc.replace_splits(tx, one_split("Asha", 30000), DAY, "edit")
+    before = counts(world.conn)
+    replay = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=specs,
+    )  # fmt: skip
+    assert replay == tx
+    assert counts(world.conn) == before
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_retrying_original_expense_with_different_splits_conflicts_after_edit(world: World) -> None:
+    tx = world.svc.record_expense(
+        source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+        idempotency_key="orig", splits=one_split("Asha", 40000),
+    )  # fmt: skip
+    world.svc.replace_splits(tx, one_split("Asha", 30000), DAY, "edit")
+    with pytest.raises(IdempotencyConflictError):
+        world.svc.record_expense(
+            source_account_id=world.bank_a, category_id=world.dining, amount_minor=100000, tx_date=DAY,
+            idempotency_key="orig", splits=one_split("Asha", 30000),
+        )  # fmt: skip
