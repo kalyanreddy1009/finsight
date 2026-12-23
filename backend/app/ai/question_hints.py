@@ -48,7 +48,8 @@ _LISTING_RE = re.compile(
 )
 # A question for a sum or a count, or a request to change something, is not a request for a list.
 _NOT_A_LIST_RE = re.compile(
-    r"\b(?:delete|remove|hatao|change|move|edit|how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल",
+    r"\b(?:delete|remove|hatao|change|move|edit|"
+    r"how (?:much|many)|total|count|kitn[aei]|kul|average)\b|कितन|कुल",
     re.IGNORECASE,
 )
 # Category names that are everyday words, as in "show my other transactions".
