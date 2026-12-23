@@ -28,6 +28,7 @@ from app.ai.figure_guard import (
 )
 from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
 from app.ai.question_hints import with_hints
+from app.ai.zero_spend import with_zero_rows
 from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
 from app.mcp import tools
@@ -126,15 +127,20 @@ def _clean_names(value: Any) -> Any:
     }
 
 
-def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date) -> Record:
+def run_tool(
+    name: str, arguments: Record, conn: sqlite3.Connection, today: date, question: str = ""
+) -> Record:
     """Runs one read-only function from app.mcp.tools, whose own validation raises ToolInputError."""
     arguments = {**server_defaults(name), **arguments}
     if name in TOOLS_WITH_TODAY:
         arguments = {**arguments, "today": today}
-    return add_rupee_fields(_clean_names(getattr(tools, name)(conn, **arguments)))
+    payload = with_zero_rows(name, getattr(tools, name)(conn, **arguments), question, conn)
+    return add_rupee_fields(_clean_names(payload))
 
 
-def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date) -> CallOutcome:
+def check_call(
+    call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date, question: str = ""
+) -> CallOutcome:
     function = call.get("function") if isinstance(call, dict) else None
     name = function.get("name") if isinstance(function, dict) else None
     if not isinstance(name, str):
@@ -145,7 +151,7 @@ def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, 
     if arguments is None:
         return CallOutcome(name, False, True, False, _error("Arguments must be a JSON object."))
     try:
-        payload = run_tool(name, arguments, conn, today)
+        payload = run_tool(name, arguments, conn, today, question)
     except (tools.ToolInputError, TypeError) as error:
         return CallOutcome(name, False, False, False, _error(str(error)), arguments)
     except (ValueError, OverflowError):
@@ -267,11 +273,11 @@ def _evidence(question: str, history: Sequence[Record], outcomes: Sequence[CallO
 
 
 def _run_calls(
-    calls: Sequence[Any], tool_names: frozenset[str], conn: sqlite3.Connection, today: date
+    calls: Sequence[Any], tool_names: frozenset[str], conn: sqlite3.Connection, today: date, question: str
 ) -> list[CallOutcome]:
     if len(calls) > MAX_CALLS_PER_ROUND:
         raise OllamaError(INVALID_RESPONSE)
-    return [check_call(call, tool_names, conn, today) for call in calls]
+    return [check_call(call, tool_names, conn, today, question) for call in calls]
 
 
 def _category_ids(conn: sqlite3.Connection) -> dict[str, str]:
@@ -305,7 +311,7 @@ def tool_dialogue(
         calls = message.get("tool_calls") or []
         if not calls:
             break
-        round_outcomes = _run_calls(calls, tool_names, conn, today)
+        round_outcomes = _run_calls(calls, tool_names, conn, today, question)
         outcomes.extend(round_outcomes)
         messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
     else:
@@ -327,7 +333,7 @@ def tool_dialogue(
     message = yield ModelRequest(messages, specs, correcting=True)
     calls = (message or {}).get("tool_calls") or []
     if message is not None and calls and len(calls) <= MAX_CALLS_PER_ROUND:
-        round_outcomes = _run_calls(calls, tool_names, conn, today)
+        round_outcomes = _run_calls(calls, tool_names, conn, today, question)
         outcomes.extend(round_outcomes)
         messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
         message = yield ModelRequest(messages, specs, correcting=True)

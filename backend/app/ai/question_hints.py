@@ -6,7 +6,7 @@ question. Only those questions get a hint. Any other question is sent as the per
 
 import re
 from calendar import isleap
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
 
 from app.finance.insights import shift_month
@@ -121,15 +121,17 @@ def _date_hints(question: str, today: date) -> list[str]:
     return hints
 
 
+def named_categories(question: str, names: Iterable[str]) -> list[str]:
+    """The category names that appear in the question as whole words."""
+    return [n for n in names if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", question, re.IGNORECASE)]
+
+
 def _listed_category(question: str, categories: Mapping[str, str]) -> str | None:
     """The one category whose transactions the question asks to list."""
     if _LISTING_RE.search(question) is None or _NOT_A_LIST_RE.search(question) is not None:
         return None
     named = [
-        name
-        for name in categories
-        if name.casefold() not in _EVERYDAY_NAMES
-        and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
+        name for name in named_categories(question, categories) if name.casefold() not in _EVERYDAY_NAMES
     ]
     return named[0] if len(named) == 1 else None
 
