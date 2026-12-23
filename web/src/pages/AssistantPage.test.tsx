@@ -173,13 +173,14 @@ describe("AssistantPage summary", () => {
 describe("AssistantPage chat", () => {
   it("sends a suggested question and shows both sides with labels", async () => {
     const user = userEvent.setup();
-    chatMock.mockResolvedValue({ answer: "About ₹4,000 a day.\nKeep an eye on bills.", model: "qwen3:4b", latency_ms: 800, facts: {} });
+    chatMock.mockResolvedValue({ answer: "About ₹4,000 a day.\nKeep an eye on bills.", model: "qwen3:4b", latency_ms: 800, tools_used: [{ name: "budgets", ok: true }] });
     await readyPage();
 
     await user.click(screen.getByRole("button", { name: "How much can I safely spend this week?" }));
 
     const log = screen.getByRole("log", { name: "Conversation" });
     expect(await within(log).findByText(/About ₹4,000 a day\./)).toBeTruthy();
+    expect(within(log).getByText("Looked up: Budgets")).toBeTruthy();
     expect(within(log).getByText("You")).toBeTruthy();
     expect(within(log).getByText("FinSight")).toBeTruthy();
     expect(within(log).getByText("How much can I safely spend this week?")).toBeTruthy();
@@ -188,8 +189,8 @@ describe("AssistantPage chat", () => {
 
   it("sends on Enter, keeps Shift+Enter for a new line, and sends the earlier messages as history", async () => {
     const user = userEvent.setup();
-    chatMock.mockResolvedValueOnce({ answer: "First answer", model: "m", latency_ms: 1, facts: {} });
-    chatMock.mockResolvedValueOnce({ answer: "Second answer", model: "m", latency_ms: 1, facts: {} });
+    chatMock.mockResolvedValueOnce({ answer: "First answer", model: "m", latency_ms: 1, tools_used: [] });
+    chatMock.mockResolvedValueOnce({ answer: "Second answer", model: "m", latency_ms: 1, tools_used: [] });
     await readyPage();
     const input = screen.getByLabelText("Your question") as HTMLTextAreaElement;
 
@@ -212,7 +213,7 @@ describe("AssistantPage chat", () => {
   it("shows an inline error next to the question and retries it with Try again", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(429, "AI_BUSY", "The AI is busy with another request. Wait a moment, then try again."));
-    chatMock.mockResolvedValueOnce({ answer: "Here you go", model: "m", latency_ms: 1, facts: {} });
+    chatMock.mockResolvedValueOnce({ answer: "Here you go", model: "m", latency_ms: 1, tools_used: [] });
     await readyPage();
 
     await user.type(screen.getByLabelText("Your question"), "Which bills are due soon?{Enter}");
@@ -238,7 +239,7 @@ describe("AssistantPage chat", () => {
     await user.type(screen.getByLabelText("Your question"), "Am I on track?{Enter}");
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Thinking…")).toBeTruthy();
-    resolve({ answer: "Mostly.", model: "m", latency_ms: 1, facts: {} });
+    resolve({ answer: "Mostly.", model: "m", latency_ms: 1, tools_used: [] });
     expect(await screen.findByText("Mostly.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Clear conversation" }));
@@ -250,7 +251,7 @@ describe("AssistantPage chat", () => {
   it("shows the server message and Try again for an AI_TIMEOUT error", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(504, "AI_TIMEOUT", "The local AI took too long to answer. Try again in a moment."));
-    chatMock.mockResolvedValueOnce({ answer: "Done", model: "m", latency_ms: 1, facts: {} });
+    chatMock.mockResolvedValueOnce({ answer: "Done", model: "m", latency_ms: 1, tools_used: [] });
     await readyPage();
 
     await user.type(screen.getByLabelText("Your question"), "Timed out?{Enter}");
@@ -291,7 +292,7 @@ describe("AssistantPage chat", () => {
   it("moves focus back to the question box after a suggestion, Send and Try again", async () => {
     const user = userEvent.setup();
     chatMock.mockRejectedValueOnce(new ApiError(429, "AI_BUSY", "The AI is busy with another request. Wait a moment, then try again."));
-    chatMock.mockResolvedValue({ answer: "Noted", model: "m", latency_ms: 1, facts: {} });
+    chatMock.mockResolvedValue({ answer: "Noted", model: "m", latency_ms: 1, tools_used: [] });
     await readyPage();
     const input = screen.getByLabelText("Your question") as HTMLTextAreaElement;
 
@@ -396,7 +397,7 @@ describe("AssistantPage v3 layout", () => {
 
   it("hides the snapshot and suggestions once a message exists", async () => {
     const user = userEvent.setup();
-    chatMock.mockResolvedValue({ answer: "Fine.", model: "m", latency_ms: 1, facts: {} });
+    chatMock.mockResolvedValue({ answer: "Fine.", model: "m", latency_ms: 1, tools_used: [] });
     await readyPage();
 
     await user.type(screen.getByLabelText("Your question"), "Hello{Enter}");

@@ -197,11 +197,17 @@ export interface ChatMessage {
   content: string;
 }
 
+// One read-only lookup the assistant made for an answer.
+export interface ToolUse {
+  name: string;
+  ok: boolean;
+}
+
 export interface ChatReply {
   answer: string;
   model: string;
   latency_ms: number;
-  facts: unknown;
+  tools_used: ToolUse[];
 }
 
 // POST /ai/insight

@@ -13,6 +13,9 @@ STATUS_TIMEOUT_SECONDS = 2.0
 MAX_RESPONSE_BYTES = 64 * 1024
 KEEP_ALIVE = "2m"
 TEMPERATURE = 0.2
+# Tool-calling turns use the sampling of scripts/model_eval.py, so what is scored is what ships.
+TOOL_TEMPERATURE = 0
+TOOL_SEED = 42
 # Facts prompts with the answer, and tool results, need more than 4096; 8192 fits a 4 GB GPU with qwen3.5:2b.
 NUM_CTX = 8192
 
@@ -22,6 +25,8 @@ TIMEOUT = "TIMEOUT"
 PROVIDER_ERROR = "PROVIDER_ERROR"
 INVALID_RESPONSE = "INVALID_RESPONSE"
 NOT_LOCAL = "NOT_LOCAL"
+
+Record = dict[str, Any]
 
 
 class OllamaError(Exception):
@@ -91,9 +96,8 @@ class OllamaProvider:
         )
         return OllamaStatus(reachable=True, models=names)
 
-    async def chat(self, messages: list[dict[str, str]], json_schema: dict[str, Any] | None = None) -> str:
-        self.ensure_local()
-        payload: dict[str, Any] = {
+    def _chat_payload(self, messages: list[Record]) -> Record:
+        return {
             "model": self.model,
             "messages": messages,
             "stream": False,
@@ -101,6 +105,10 @@ class OllamaProvider:
             "keep_alive": KEEP_ALIVE,
             "options": {"temperature": TEMPERATURE, "num_ctx": NUM_CTX},
         }
+
+    async def chat(self, messages: list[dict[str, str]], json_schema: dict[str, Any] | None = None) -> str:
+        self.ensure_local()
+        payload = self._chat_payload(messages)
         if json_schema is not None:
             payload["format"] = json_schema
         data = await self._request("POST", "/api/chat", payload, self.timeout_seconds)
@@ -109,6 +117,23 @@ class OllamaProvider:
         if not isinstance(content, str):
             raise OllamaError(INVALID_RESPONSE)
         return content
+
+    async def chat_message(self, messages: list[Record], tools: list[Record] | None = None) -> Record:
+        """The assistant message from one chat turn, optionally offering tools. Its shape is checked here."""
+        self.ensure_local()
+        payload = self._chat_payload(messages)
+        payload["options"] = {"temperature": TOOL_TEMPERATURE, "seed": TOOL_SEED, "num_ctx": NUM_CTX}
+        if tools is not None:
+            payload["tools"] = tools
+        data = await self._request("POST", "/api/chat", payload, self.timeout_seconds)
+        message = data.get("message") if isinstance(data, dict) else None
+        if not isinstance(message, dict):
+            raise OllamaError(INVALID_RESPONSE)
+        if "content" in message and not isinstance(message["content"], str):
+            raise OllamaError(INVALID_RESPONSE)
+        if "tool_calls" in message and not isinstance(message["tool_calls"], list):
+            raise OllamaError(INVALID_RESPONSE)
+        return message
 
     async def _request(self, method: str, path: str, payload: dict[str, Any] | None, timeout: float) -> Any:
         """One request under a total deadline (httpx timeouts alone are per operation)."""

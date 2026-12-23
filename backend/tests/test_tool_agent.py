@@ -1,0 +1,210 @@
+"""The shared tool-calling core: pinned prompt and tool specs, and the answer loop."""
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Callable, Iterator
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from app.ai import ollama_provider, tool_agent
+from app.ai.ollama_provider import INVALID_RESPONSE, MODEL_MISSING, OllamaError, OllamaProvider
+from app.mcp.server import open_readonly
+from scripts import model_eval as me
+from tests.api_helpers import ApiEnv, build_env
+
+TODAY = date(2026, 11, 12)
+MODEL = "finsight-sft:2b"
+URL = "http://127.0.0.1:11434"
+PROMPT_SHA256 = "04c0b65cedfb942c47c6c92e27b16cf068ef9dcbc36c44a00f8f2e990b985cde"
+SPECS_SHA256 = "99930f4c64ce52057576f1b51afeb917916d76aec9aea2449f1fa9855f277794"
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def reply(message: dict[str, Any]) -> httpx.Response:
+    return httpx.Response(200, json={"message": message, "done": True})
+
+
+def text(content: str) -> dict[str, Any]:
+    return {"role": "assistant", "content": content}
+
+
+def tool_call(name: str, arguments: Any = None) -> dict[str, Any]:
+    function: dict[str, Any] = {"name": name, "arguments": {} if arguments is None else arguments}
+    return {"role": "assistant", "content": "", "tool_calls": [{"function": function}]}
+
+
+def scripted(*messages: dict[str, Any]) -> tuple[Handler, list[dict[str, Any]]]:
+    """Answers with the given assistant messages in order and records every request body."""
+    queue = list(messages)
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return reply(queue.pop(0))
+
+    return handler, seen
+
+
+def provider_for(handler: Handler) -> OllamaProvider:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return OllamaProvider(URL, MODEL, 30, client=client)
+
+
+def sha256(text_value: str) -> str:
+    return hashlib.sha256(text_value.encode("utf-8")).hexdigest()
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> Iterator[ApiEnv]:
+    built = build_env(tmp_path)
+    yield built
+    built.assert_ledger_clean()
+
+
+@pytest.fixture
+def ro(env: ApiEnv) -> Iterator[Any]:
+    conn = open_readonly(Path(env.settings.db_path))
+    yield conn
+    conn.close()
+
+
+def run(provider: OllamaProvider, conn: Any, question: str = "How much did I spend?", **kwargs: Any) -> Any:
+    return asyncio.run(tool_agent.answer_with_tools(provider, conn, TODAY, question, **kwargs))
+
+
+# ------------------------------------------------------------ pinned contract
+
+
+def test_tool_prompt_hash_is_pinned() -> None:
+    assert sha256(tool_agent.TOOL_PROMPT) == PROMPT_SHA256
+
+
+def test_tool_specs_hash_is_pinned() -> None:
+    assert sha256(json.dumps(tool_agent.tool_specs(), sort_keys=True)) == SPECS_SHA256
+
+
+def test_eval_script_uses_the_same_prompt_and_specs() -> None:
+    assert me.TOOL_PROMPT is tool_agent.TOOL_PROMPT
+    assert me.tool_specs() == tool_agent.tool_specs()
+
+
+def test_async_specs_match_the_sync_specs_inside_a_running_loop() -> None:
+    async def inside_loop() -> list[dict[str, Any]]:
+        return await tool_agent.tool_specs_async()
+
+    assert asyncio.run(inside_loop()) == tool_agent.tool_specs()
+
+
+# ------------------------------------------------------------ answer loop
+
+
+def test_plain_answer_without_a_tool_call(ro: Any) -> None:
+    handler, seen = scripted(text("Nothing to show yet."))
+    answer = run(provider_for(handler), ro)
+    assert answer == tool_agent.ToolAnswer("Nothing to show yet.", ())
+    [body] = seen
+    assert "tools" in body
+    assert [m["role"] for m in body["messages"]] == ["system", "user"]
+
+
+def test_messages_put_history_between_system_prompt_and_question(ro: Any) -> None:
+    history = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    handler, seen = scripted(text("ok"))
+    run(provider_for(handler), ro, "next?", history=history)
+    messages = seen[0]["messages"]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    assert messages[0]["content"] == tool_agent.TOOL_PROMPT.format(today=TODAY.isoformat())
+    assert messages[-1] == {"role": "user", "content": "next?"}
+
+
+def test_one_valid_call_runs_the_tool_and_returns_the_final_answer(env: ApiEnv, ro: Any) -> None:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    env.expense(account, env.category("Food"), 300_000, "2026-11-05")
+    handler, seen = scripted(tool_call("monthly_summary"), text("You spent 3000 rupees."))
+    answer = run(provider_for(handler), ro)
+    assert answer == tool_agent.ToolAnswer(
+        "You spent 3000 rupees.", (tool_agent.ToolUse("monthly_summary", True),)
+    )
+    second = seen[1]["messages"]
+    tool_message = second[-1]
+    assert tool_message["role"] == "tool"
+    assert "300000" in tool_message["content"]
+    assert "error" not in json.loads(tool_message["content"])
+
+
+def test_unknown_tool_is_reported_and_the_loop_continues(ro: Any) -> None:
+    handler, seen = scripted(tool_call("transfer_money"), text("I can't move money."))
+    answer = run(provider_for(handler), ro)
+    assert answer.tools_used == (tool_agent.ToolUse("unknown", False),)
+    assert answer.answer == "I can't move money."
+    assert len(seen) == 2
+    assert json.loads(seen[1]["messages"][-1]["content"]) == {"error": "Unknown tool."}
+
+
+def test_max_rounds_then_a_final_request_without_tools(ro: Any) -> None:
+    rounds = [tool_call("monthly_summary") for _ in range(tool_agent.MAX_TOOL_ROUNDS)]
+    handler, seen = scripted(*rounds, text("Final figure."))
+    answer = run(provider_for(handler), ro)
+    assert len(seen) == tool_agent.MAX_TOOL_ROUNDS + 1
+    assert "tools" not in seen[-1]
+    assert all("tools" in body for body in seen[:-1])
+    assert answer.answer == "Final figure."
+    assert answer.tools_used == (tool_agent.ToolUse("monthly_summary", True),) * tool_agent.MAX_TOOL_ROUNDS
+
+
+def test_tool_call_json_left_in_the_text_is_an_invalid_response(ro: Any) -> None:
+    handler, _ = scripted(text('{"name": "monthly_summary", "arguments": {}}'))
+    with pytest.raises(OllamaError) as caught:
+        run(provider_for(handler), ro)
+    assert caught.value.kind == INVALID_RESPONSE
+
+
+@pytest.mark.parametrize("content", ["", "   "])
+def test_blank_final_answer_is_an_invalid_response(ro: Any, content: str) -> None:
+    handler, _ = scripted(text(content))
+    with pytest.raises(OllamaError) as caught:
+        run(provider_for(handler), ro)
+    assert caught.value.kind == INVALID_RESPONSE
+
+
+def test_missing_model_surfaces_as_model_missing(ro: Any) -> None:
+    handler = lambda _: httpx.Response(404, json={"error": "model not found"})  # noqa: E731
+    with pytest.raises(OllamaError) as caught:
+        run(provider_for(handler), ro)
+    assert caught.value.kind == MODEL_MISSING
+
+
+def test_app_samples_tool_turns_exactly_as_the_eval_does() -> None:
+    sampling = me.Sampling()
+    assert (ollama_provider.TOOL_TEMPERATURE, ollama_provider.TOOL_SEED, ollama_provider.NUM_CTX) == (
+        sampling.temperature,
+        sampling.seed,
+        me.NUM_CTX,
+    )
+
+
+def test_too_many_calls_in_one_round_is_an_invalid_response(ro: Any) -> None:
+    burst = {"role": "assistant", "content": "", "tool_calls": tool_call("goals")["tool_calls"] * 9}
+    handler, bodies = scripted(burst, text("never asked"))
+    with pytest.raises(OllamaError) as caught:
+        run(provider_for(handler), ro)
+    assert caught.value.kind == INVALID_RESPONSE
+    assert len(bodies) == 1
+
+
+def test_a_month_out_of_calendar_range_is_a_tool_error_not_a_crash(ro: Any) -> None:
+    handler, bodies = scripted(tool_call("monthly_summary", {"month": "0001-01"}), text("No data."))
+    answer = run(provider_for(handler), ro)
+    assert [(use.name, use.ok) for use in answer.tools_used] == [("monthly_summary", False)]
+    assert "error" in json.loads(bodies[1]["messages"][-1]["content"])
+
+
+def test_an_invented_tool_name_is_not_passed_on(ro: Any) -> None:
+    handler, _ = scripted(tool_call("rent to Ramesh"), text("Sorry."))
+    assert [use.name for use in run(provider_for(handler), ro).tools_used] == ["unknown"]

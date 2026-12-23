@@ -1,0 +1,265 @@
+"""The assistant's tool-calling core: one prompt, one set of tool definitions, one loop.
+
+The app's POST /api/v1/ai/chat and the eval script (scripts/model_eval.py) both use this module, so the
+model that is evaluated is the model that ships. Changing TOOL_PROMPT or the tool specs changes accuracy;
+the hash pins in tests/test_tool_agent.py guard them.
+"""
+
+import asyncio
+import functools
+import inspect
+import json
+import logging
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from app.ai.ollama_provider import INVALID_RESPONSE, OllamaError, OllamaProvider
+from app.finance.insights import clean_name
+from app.mcp import server as mcp_server
+from app.mcp import tools
+from app.mcp.display import add_rupee_fields
+
+Record = dict[str, Any]
+
+logger = logging.getLogger("finsight.ai")
+
+MAX_TOOL_ROUNDS = 3
+# More calls than this in one round is a model stuck repeating itself, not a question being answered.
+MAX_CALLS_PER_ROUND = 8
+TOOL_PROMPT = (
+    "You are FinSight's private finance assistant for one person. Use the tools to look up figures. "
+    "Never invent numbers and never recompute totals. Each amount has an exact `_minor` value in paise and "
+    "a ready `_rupees` string: quote the `_rupees` string as written; never convert or recompute. "
+    "'Last N months' means the N full calendar months before this month. "
+    "When comparing periods, state each period's figure, not only the difference. "
+    "FinSight is read-only. If asked to move money, pay, delete or change anything, or about anything other "
+    "than the user's FinSight data, reply in one sentence that starts 'I can't' and offer what you can show "
+    "instead. Call no tool for those. "
+    "Today is {today}. Answer in plain text with no markdown, in under 120 words."
+)
+TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
+TOOL_RESULT_MAX_CHARS = 12_000
+# Free text the user or a bank supplied. It is cleaned before the model reads it.
+NAME_KEYS = frozenset({"name", "institution", "merchant", "merchant_name", "category", "category_name"})
+UNKNOWN_TOOL = "unknown"
+
+
+@dataclass(frozen=True)
+class CallOutcome:
+    name: str | None
+    valid: bool
+    malformed: bool
+    hallucinated: bool
+    result: str
+    arguments: Record | None = None
+
+
+@dataclass(frozen=True)
+class ToolUse:
+    name: str
+    ok: bool
+
+
+@dataclass(frozen=True)
+class ToolAnswer:
+    answer: str
+    tools_used: tuple[ToolUse, ...]
+
+
+def _error(message: str) -> str:
+    return json.dumps({"error": message})
+
+
+def _parse_arguments(raw: Any) -> Record | None:
+    """Arguments as a dict. Ollama sends a dict; a string must hold a JSON object."""
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    return raw if isinstance(raw, dict) else None
+
+
+@functools.cache
+def server_defaults(name: str) -> dict[str, Any]:
+    """Parameter defaults the MCP server wrapper declares for this tool, so the eval calls it the same way.
+
+    inspect.signature follows the __wrapped__ chain that functools.wraps sets in server.py.
+    """
+    signature = inspect.signature(getattr(mcp_server, name))
+    return {
+        parameter.name: parameter.default
+        for parameter in signature.parameters.values()
+        if parameter.default is not inspect.Parameter.empty
+    }
+
+
+def _clean_names(value: Any) -> Any:
+    """A new value whose name fields have no control characters and a bounded length, at any depth."""
+    if isinstance(value, list):
+        return [_clean_names(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: clean_name(item) if key in NAME_KEYS and isinstance(item, str) else _clean_names(item)
+        for key, item in value.items()
+    }
+
+
+def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date) -> Record:
+    """Runs one read-only function from app.mcp.tools, whose own validation raises ToolInputError."""
+    arguments = {**server_defaults(name), **arguments}
+    if name in TOOLS_WITH_TODAY:
+        arguments = {**arguments, "today": today}
+    return add_rupee_fields(_clean_names(getattr(tools, name)(conn, **arguments)))
+
+
+def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date) -> CallOutcome:
+    function = call.get("function") if isinstance(call, dict) else None
+    name = function.get("name") if isinstance(function, dict) else None
+    if not isinstance(name, str):
+        return CallOutcome(None, False, True, False, _error("The tool call has no tool name."))
+    if name not in tool_names:
+        return CallOutcome(name, False, False, True, _error("Unknown tool."))
+    arguments = _parse_arguments(function.get("arguments"))
+    if arguments is None:
+        return CallOutcome(name, False, True, False, _error("Arguments must be a JSON object."))
+    try:
+        payload = run_tool(name, arguments, conn, today)
+    except (tools.ToolInputError, TypeError) as error:
+        return CallOutcome(name, False, False, False, _error(str(error)), arguments)
+    except (ValueError, OverflowError):
+        message = _error("The arguments are out of range.")
+        return CallOutcome(name, False, False, False, message, arguments)
+    except sqlite3.Error:
+        message = _error("The tool could not read the database.")
+        return CallOutcome(name, False, False, False, message, arguments)
+    result = json.dumps(payload, ensure_ascii=False, default=str)
+    return CallOutcome(name, True, False, False, result, arguments)
+
+
+def _spec(tool: Any) -> Record:
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description or "",
+            "parameters": tool.inputSchema,
+        },
+    }
+
+
+@functools.cache
+def tool_specs() -> list[Record]:
+    """The MCP tools as Ollama tool definitions, from the FastMCP definitions themselves. For sync callers."""
+    return [_spec(tool) for tool in asyncio.run(mcp_server.mcp.list_tools())]
+
+
+async def tool_specs_async() -> list[Record]:
+    """Same list as tool_specs(), for callers already inside an event loop."""
+    return [_spec(tool) for tool in await mcp_server.mcp.list_tools()]
+
+
+def _too_large_result() -> str:
+    return json.dumps({"truncated": True, "error": "result too large for the model context"})
+
+
+def _truncated_result(parsed: Record, key: str, shown: int) -> str:
+    """A new object with the list at ``key`` cut to its first ``shown`` items; ``parsed`` is not changed."""
+    items = parsed[key]
+    cut = {**parsed, key: items[:shown], "truncated": True, "shown": shown, "total": len(items)}
+    return json.dumps(cut, ensure_ascii=False, default=str)
+
+
+def fit_tool_result(text: str, max_chars: int = TOOL_RESULT_MAX_CHARS) -> str:
+    """Shortens an oversized JSON tool result by cutting its longest list so the model can read it."""
+    if len(text) <= max_chars:
+        return text
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return _too_large_result()
+    if not isinstance(parsed, dict):
+        return _too_large_result()
+    lists = [key for key, value in parsed.items() if isinstance(value, list)]
+    if not lists:
+        return _too_large_result()
+    key = max(lists, key=lambda name: len(parsed[name]))
+    if len(_truncated_result(parsed, key, 0)) > max_chars:
+        return _too_large_result()
+    low, high = 0, len(parsed[key])
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(_truncated_result(parsed, key, middle)) <= max_chars:
+            low = middle
+        else:
+            high = middle - 1
+    return _truncated_result(parsed, key, low)
+
+
+def _tool_message(outcome: CallOutcome) -> Record:
+    return {"role": "tool", "content": fit_tool_result(outcome.result)}
+
+
+def looks_like_bad_call(content: str, tool_names: frozenset[str]) -> bool:
+    """Tool-call JSON left in the text because Ollama could not parse it as a call."""
+    text = content.lstrip()
+    return text.startswith("{") and any(name in text for name in tool_names)
+
+
+def _tool_use(outcome: CallOutcome, tool_names: frozenset[str]) -> ToolUse:
+    """A name the model made up is free model text, so it is not passed on."""
+    return ToolUse(outcome.name if outcome.name in tool_names else UNKNOWN_TOOL, outcome.valid)
+
+
+def _message_text(message: Record) -> str:
+    content = message.get("content")
+    return content if isinstance(content, str) else ""
+
+
+def _final_answer(message: Record, uses: list[ToolUse], tool_names: frozenset[str]) -> ToolAnswer:
+    content = _message_text(message).strip()
+    if not content or looks_like_bad_call(content, tool_names):
+        raise OllamaError(INVALID_RESPONSE)
+    return ToolAnswer(content, tuple(uses))
+
+
+async def answer_with_tools(
+    provider: OllamaProvider,
+    conn: sqlite3.Connection,
+    today: date,
+    question: str,
+    history: Sequence[Record] = (),
+    system_prompt: str = TOOL_PROMPT,
+) -> ToolAnswer:
+    """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered.
+
+    Earlier chat turns in ``history`` go between the system prompt and the question. Tool results,
+    arguments and the answer are never logged.
+    """
+    specs = await tool_specs_async()
+    tool_names = frozenset(spec["function"]["name"] for spec in specs)
+    messages: list[Record] = [
+        {"role": "system", "content": system_prompt.format(today=today.isoformat())},
+        *history,
+        {"role": "user", "content": question},
+    ]
+    uses: list[ToolUse] = []
+    for _ in range(MAX_TOOL_ROUNDS):
+        message = await provider.chat_message(messages, tools=specs)
+        calls = message.get("tool_calls") or []
+        if not calls:
+            return _final_answer(message, uses, tool_names)
+        if len(calls) > MAX_CALLS_PER_ROUND:
+            raise OllamaError(INVALID_RESPONSE)
+        outcomes = [check_call(call, tool_names, conn, today) for call in calls]
+        logger.debug("assistant tool round: %d call(s)", len(outcomes))
+        uses.extend(_tool_use(outcome, tool_names) for outcome in outcomes)
+        messages = [*messages, message, *(_tool_message(outcome) for outcome in outcomes)]
+    message = await provider.chat_message(messages)
+    return _final_answer(message, uses, tool_names)

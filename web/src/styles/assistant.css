@@ -279,6 +279,11 @@
   overflow-wrap: anywhere;
 }
 
+.chat-sources {
+  margin: 0;
+  color: var(--text-2);
+}
+
 .chat-error {
   display: flex;
   flex-wrap: wrap;

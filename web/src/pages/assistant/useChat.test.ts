@@ -12,7 +12,7 @@ vi.mock("../../api/ai", async (importOriginal) => ({
 const chatMock = vi.mocked(sendChat);
 
 function reply(answer: string) {
-  return { answer, model: "m", latency_ms: 1, facts: {} };
+  return { answer, model: "m", latency_ms: 1, tools_used: [] };
 }
 
 // Sends one question and waits until the request has finished.

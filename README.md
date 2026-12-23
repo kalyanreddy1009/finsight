@@ -82,8 +82,8 @@ Settings are read from `FINSIGHT_*` environment variables only. The app does not
 | `FINSIGHT_ALLOWED_ORIGINS` | No | JSON list of browser origins allowed to call the API. Empty by default. `"*"` is refused. The Vite dev proxy does not need it. | `'["http://localhost:5173"]'` |
 | `FINSIGHT_CLOUD_AI_ENABLED` | No | Read into settings but nothing uses it yet. | Leave unset |
 | `FINSIGHT_OLLAMA_URL` | No | Address of the local Ollama server. Default `http://127.0.0.1:11434`. The host must be `localhost` or a loopback address (`127.0.0.1`, `::1`, any `127.x.x.x`), with no user name or password. Any other host is refused with `AI_NOT_LOCAL`. | Leave unset unless Ollama listens on another port here |
-| `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `qwen3.5:2b`. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you pulled |
-| `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one AI request, in whole seconds. Default `120`. Allowed range `1` to `600`. | Leave unset |
+| `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `finsight-sft:2b`. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you installed |
+| `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one question or summary, in whole seconds, including every tool lookup. Default `120`. Allowed range `1` to `600`. | Leave unset |
 | `FINSIGHT_RATE_LIMIT_READS_PER_MINUTE` | No | Requests per client address per minute for GET and HEAD. Default `600`. Must be a positive whole number. | Leave unset |
 | `FINSIGHT_RATE_LIMIT_WRITES_PER_MINUTE` | No | Requests per client address per minute for other methods. Default `120`. Must be a positive whole number. | Leave unset |
 | `FINSIGHT_RATE_LIMIT_AI_PER_MINUTE` | No | POST requests under `/api/v1/ai` per client address per minute. Default `20`. Must be a positive whole number. | Leave unset |
@@ -165,13 +165,19 @@ The Assistant tab answers questions with a model that runs on this machine throu
 [Ollama](https://ollama.com). It stays off until Ollama is running and the model is installed.
 
 1. Install Ollama from `ollama.com`.
-2. Pull the default model. Its name is the default of `FINSIGHT_OLLAMA_MODEL`:
+2. Install a model. The default, `finsight-sft:2b`, is qwen3.5:2b fine-tuned on FinSight's own tools. It is
+   not in the Ollama library, so create it from the folder that holds its GGUF file and `Modelfile`:
+
+   ```bash
+   ollama create finsight-sft:2b -f Modelfile
+   ```
+
+   Without that file, use the stock model. It answers noticeably fewer questions correctly:
 
    ```bash
    ollama pull qwen3.5:2b
+   export FINSIGHT_OLLAMA_MODEL=qwen3.5:2b
    ```
-
-   Chosen by `backend/scripts/model_eval.py` on a GTX 1050 Ti (4 GB): best number fidelity and tool-call validity of the four small models tried. Any Ollama model can be set with `FINSIGHT_OLLAMA_MODEL`.
 
 3. Start Ollama. The desktop app runs the server in the background. `ollama serve` runs it in a
    terminal. The default address is `http://127.0.0.1:11434`.
@@ -180,12 +186,14 @@ The Assistant tab answers questions with a model that runs on this machine throu
 
 How it works:
 
-- FinSight computes every figure from the ledger. The model only words them. It gets a snapshot
-  of your numbers and is told not to recompute totals. It has no tools and cannot change the ledger.
+- To answer a question, the model calls FinSight's read-only lookup tools (budgets, bills, spending and so on)
+  and words the result. The lookups use a read-only database connection, so it cannot change the ledger.
+  The page lists what each answer looked up. A small model can still misread a figure: check anything important.
+- The monthly summary works from a snapshot of figures FinSight has already computed, with no tools.
 - One AI request runs at a time. The server refuses a second request with `AI_BUSY` (HTTP 429), and
   the page disables Send and the suggestion chips while a request runs.
 - Each request that reaches the model writes one row to the `ai_requests` table in the local database:
-  the purpose, the outcome, the latency and a hash of the facts. The question and the answer text are not stored.
+  the purpose, the outcome, the latency and a hash (for a question: of its length and the tools used). The question and the answer text are not stored.
   Monthly summaries are also saved in `ai_insights`.
 - Nothing leaves the machine. The only network call goes to the Ollama address above.
 
