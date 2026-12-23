@@ -1,0 +1,59 @@
+# FinSight roadmap to v1.0
+
+v1.0 implements the whole v2.0 specification
+(`finsight_v2_0_technical_architecture_and_engineering_specification.md`). Every gap listed in
+`docs/COMPLETENESS.md` ("Gaps to finish") belongs to exactly one milestone below. A milestone is done
+when every row it owns is marked Done in `docs/COMPLETENESS.md`, with evidence, and the full
+verification suite passes.
+
+Decided 2026-12-23:
+- Scope is the entire spec, including the large subsystems (bank PDF parsers, ONNX categorizer, OCR,
+  CAS holdings, cloud AI with consent, private networking).
+- The in-app assistant answers by calling FinSight's read-only tools with the fine-tuned local model
+  `finsight-sft:2b`. The prompt, tool definitions and loop have one source of truth
+  (`backend/app/ai/tool_agent.py`), shared with the evaluation scripts and pinned by hash tests.
+- Equal reimbursable splits stay allowed. This deviates from spec §8.1 (`>=`): paying the whole bill on
+  someone else's behalf is a real case. Recorded in `docs/COMPLETENESS.md` (SPEC-8.1.1).
+- Statement fixtures are synthetic only. No real statements, ledgers or credentials enter the repository
+  or any cloud service.
+
+## How work is done
+
+- One branch per task and one git worktree per parallel task. Tests are written first. Every substantial
+  change is reviewed before it is merged locally into the integration branch.
+- Commit messages use `<type>: <description>` (feat, fix, refactor, docs, test, chore, perf, ci).
+- Nothing is pushed or published (GitHub, Docker Hub) without the owner's go-ahead.
+- Verification suite: `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check` in
+  `backend/`; `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` in `web/`.
+
+## Milestones
+
+| # | Milestone | Owns (COMPLETENESS IDs) | Depends on |
+|---|---|---|---|
+| M1 | Tool-calling assistant and prompt tuning | SPEC-5.12.1, SPEC-9.1.2, SPEC-3.1.9 | none |
+| M2 | Ledger and API completeness | SPEC-1.4.2, SPEC-2.1.4, SPEC-2.1.5, SPEC-2.1.13, SPEC-2.1.15, SPEC-4.1.2, SPEC-5.1.2, SPEC-5.2.1, SPEC-5.2.2, SPEC-5.3.1, SPEC-5.6.3, SPEC-5.8.2, SPEC-5.9.1, SPEC-5.10.1, SPEC-5.11.1, SPEC-6.2.5, SPEC-6.2.17, SPEC-7.1.4, SPEC-7.1.17, SPEC-11.4, SPEC-11.9, SPEC-11.12, SPEC-11.14 | none |
+| M3 | Statement ingestion: PDF, bank parsers, OCR, isolated worker | SPEC-2.1.2, SPEC-2.2.1, SPEC-3.1.5, SPEC-3.1.6, SPEC-4.1.3, SPEC-5.4.2, SPEC-7.1.3, SPEC-7.1.6, SPEC-7.1.7, SPEC-7.1.8, SPEC-12.1.3, SPEC-13.1.4, SPEC-13.3.1 | M2 (per-file keys) |
+| M4 | Wealth: CAS import, holdings, portfolio | SPEC-2.1.7, SPEC-6.2.15, SPEC-11.11, SPEC-13.3.7, SPEC-10.1.11 | M3 (PDF pipeline) |
+| M5 | AI expansion: ONNX categorizer, cloud provider with consent | SPEC-1.3.1, SPEC-1.3.2, SPEC-3.1.7, SPEC-5.6.2, SPEC-5.12.3, SPEC-6.2.8, SPEC-7.1.13, SPEC-9.1.3, SPEC-9.2.2, SPEC-9.2.3, SPEC-9.2.4, SPEC-10.1.13, SPEC-10.1.14, SPEC-11.13, SPEC-12.1.4 | M1, M2 |
+| M6 | Web completeness and design polish | UIV3-2.2 to 2.6, UIV3-2.9, UIV3-4.5, UIV3-7.1, UIV3-9.1 to 9.3, SPEC-10.1.4, SPEC-10.1.5, SPEC-10.1.7, SPEC-10.1.9, SPEC-10.1.10, SPEC-10.1.15; audit rows for docs/web-design-rules.md and docs/ui-v2-spec.md | M2 to M5 for the screens they feed |
+| M7 | Operations and security: containers, backups, private network, CI and releases | SPEC-3.1.12, SPEC-3.1.13, SPEC-3.2.1, SPEC-4.2.1, SPEC-12.1.5, SPEC-12.2.1, SPEC-13.1.2, SPEC-13.1.6, SPEC-13.1.7, SPEC-13.3.9, SPEC-13.3.11 | M2, M3 |
+| M8 | Release documentation | README landing page, ARCHITECTURE, DESIGN, TUTORIAL, USER_GUIDE, TROUBLESHOOTING, RELEASING, diagrams, screenshots in both themes | M1 to M7 |
+
+## M1: tool-calling assistant and prompt tuning (in progress)
+
+- M1.1 Eval accepts a prompt file (`--system-prompt-file`). Done: 562c37a.
+- M1.2 Move the prompt, tool specs and loop into `backend/app/ai/tool_agent.py`. Switch
+  `POST /api/v1/ai/chat` to tool calls with `finsight-sft:2b`, and return `tools_used`. Branch
+  `feat/assistant-tools`.
+- M1.3 Prompt-tuning loop: find edits on `base/test_quick`, confirm them on `dateshift/test_quick`, and
+  adopt one only if it targets an intent below 95%, beats run-to-run noise on the confirmation split,
+  regresses no intent and survives sentence ablation. The sealed set is used once, for the final score.
+- M1.4 The web chat shows the tools each answer used.
+
+Acceptance: the backend suite passes; the hash tests pin the prompt and specs; the final scores on
+`base` and `dateshift` are recorded in `docs/EVALUATION.md`.
+
+## M2 to M8
+
+Each milestone gets a task breakdown here (files owned, acceptance commands) before its first task
+starts.
