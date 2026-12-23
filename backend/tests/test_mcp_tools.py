@@ -671,3 +671,56 @@ def test_search_merchants_rejects_limit_out_of_bounds(reader, limit: int) -> Non
 def test_search_merchants_rejects_blank_query(reader) -> None:
     with pytest.raises(ToolInputError, match="query"):
         tools.search_merchants(reader, "   ")
+
+
+# --------------------------------------------------- merchant totals and splits
+
+
+def split_patch(env: ApiEnv, tx_id: str, body: dict, version: str = "1"):
+    return env.client.patch(f"{API}/transactions/{tx_id}", json=body, headers={"If-Match": version})
+
+
+def merchant_spend(reader) -> list[tuple[str, int]]:
+    result = tools.spending_by_merchant(reader, "2026-11-01", "2026-11-30", limit=20)
+    return [(m["merchant"], m["spent_minor"]) for m in result["items"]]
+
+
+def test_split_edit_moves_merchant_spend_to_the_users_share(env: ApiEnv, reader) -> None:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 10_000, "2026-11-05")
+    set_merchant(env, tx["id"], "Cafe")
+    response = split_patch(
+        env, tx["id"], {"splits": [{"counterparty_name": "Asha", "owed_amount_minor": 3_000}]}
+    )
+    assert response.status_code == 200, response.text
+    assert merchant_spend(reader) == [("Cafe", 7_000)]
+    assert (
+        tools.spending_by_merchant(reader, "2026-11-01", "2026-11-30", limit=20)["total_expense_minor"]
+        == 7_000
+    )
+
+
+def test_recategorizing_alone_leaves_merchant_spend_unchanged(env: ApiEnv, reader) -> None:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 10_000, "2026-11-05")
+    set_merchant(env, tx["id"], "Cafe")
+    response = split_patch(env, tx["id"], {"category_id": env.category("Travel")})
+    assert response.status_code == 200, response.text
+    assert merchant_spend(reader) == [("Cafe", 10_000)]
+
+
+def test_reversing_a_split_expense_removes_its_merchant(env: ApiEnv, reader) -> None:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 10_000, "2026-11-05")
+    set_merchant(env, tx["id"], "Cafe")
+    assert (
+        split_patch(
+            env, tx["id"], {"splits": [{"counterparty_name": "Asha", "owed_amount_minor": 3_000}]}
+        ).status_code
+        == 200
+    )
+    reversed_response = env.client.post(
+        f"{API}/transactions/{tx['id']}/reverse", json={"transaction_date": "2026-11-20"}, headers=key()
+    )
+    assert reversed_response.status_code == 201, reversed_response.text
+    assert merchant_spend(reader) == []

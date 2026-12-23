@@ -9,11 +9,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app.finance import chart
-from app.finance.ledger_service import LedgerService
+from app.finance.ledger_service import LedgerService, SplitShareSpec
 from app.ingestion import transfer_scoring as ts
 from app.ingestion.drift_guard import verify_layout
 from app.ingestion.pipeline import get_review, ingest_statement, update_row
 from app.ingestion.statement_commit import StatementOutOfOrderError, commit_statement
+from app.ingestion.transfer_matching import find_reversal_target
 from tests.ingestion_fakes import FakeParser, InMemoryDocumentStore, make_statement, upi
 
 OPENING = 10_000_000  # paise
@@ -836,3 +837,67 @@ def test_api_commit_of_an_older_statement_returns_409_out_of_order(tmp_path):
     assert late.json()["error"]["code"] == "STATEMENT_OUT_OF_ORDER"
     assert late.json()["error"]["message"] == "Import statements for this account oldest first."
     env.assert_ledger_clean()
+
+
+# ------------------------------------------------- split expenses are never reversed
+
+
+def committed_expense(conn, store, bank, amount=700_000):
+    stmt = stage(conn, store, bank, [(day(5), "NEFT-ABC", amount, 0)])
+    commit(conn, stmt.statement_id)
+    return rows_of(conn, stmt.statement_id)[0]["committed_transaction_id"]
+
+
+def test_expense_is_a_reversal_target_until_it_gains_a_split(conn, store, bank):
+    tx = committed_expense(conn, store, bank)
+    assert find_reversal_target(conn, bank, 700_000, day(5))["id"] == tx
+    LedgerService(conn).replace_splits(tx, [SplitShareSpec("Asha", None, 300_000)], "split")
+    assert find_reversal_target(conn, bank, 700_000, day(5)) is None
+    assert_clean(conn)
+
+
+def test_partly_settled_split_expense_is_never_a_reversal_target(conn, store, bank):
+    tx = committed_expense(conn, store, bank)
+    ledger = LedgerService(conn)
+    ledger.replace_splits(tx, [SplitShareSpec("Asha", None, 300_000)], "split")
+    split_id = conn.execute("SELECT id FROM reimbursable_splits WHERE transaction_id = ?", (tx,)).fetchone()[
+        0
+    ]
+    ledger.settle_split(
+        split_id=split_id,
+        bank_account_id=bank,
+        amount_minor=100_000,
+        tx_date=day(6),
+        idempotency_key="settle",
+    )
+    assert find_reversal_target(conn, bank, 700_000, day(5)) is None
+    assert_clean(conn)
+
+
+def test_removing_the_splits_makes_the_expense_matchable_again(conn, store, bank):
+    tx = committed_expense(conn, store, bank)
+    ledger = LedgerService(conn)
+    ledger.replace_splits(tx, [SplitShareSpec("Asha", None, 300_000)], "split")
+    assert find_reversal_target(conn, bank, 700_000, day(5)) is None
+    ledger.replace_splits(tx, [], "unsplit")
+    assert find_reversal_target(conn, bank, 700_000, day(5))["id"] == tx
+    assert_clean(conn)
+
+
+def test_split_added_after_staging_stops_the_statement_reversing_that_expense(conn, store, bank):
+    other = make_acct(conn, "Other bank", masked="XXXX9002")
+    old_tx = committed_expense(conn, store, bank)
+    s2 = stage(conn, store, other, [(day(5), "NEFT-XYZ", 0, 700_000)], opening=0)
+    (row,) = rows_of(conn, s2.statement_id)
+    assert row["transfer_counterpart_tx_id"] == old_tx
+    LedgerService(conn).replace_splits(old_tx, [SplitShareSpec("Asha", None, 300_000)], "split")
+    commit(conn, s2.statement_id)
+    status = conn.execute("SELECT review_status FROM transactions WHERE id = ?", (old_tx,)).fetchone()[0]
+    assert status != "SUPERSEDED"
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM reimbursable_splits WHERE transaction_id = ?", (old_tx,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert_clean(conn)

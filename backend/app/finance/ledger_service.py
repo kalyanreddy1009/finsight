@@ -512,7 +512,7 @@ class LedgerService:
                     LineSpec(old_ledger, -moved, "Recategorized from"),
                     LineSpec(new_ledger, moved, "Recategorized to"),
                 )
-                self._post_adjustment(entry_date, idempotency_key, lines)
+                self._post_adjustment(entry_date, idempotency_key, transaction_id, lines)
             self.conn.execute(
                 "UPDATE transactions SET category_id = ?, counterparty_account_id = ?, "
                 "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -520,15 +520,13 @@ class LedgerService:
             )
         return transaction_id
 
-    def replace_splits(
-        self, transaction_id: str, splits: list[SplitShareSpec], entry_date: date, idempotency_key: str
-    ) -> str:
+    def replace_splits(self, transaction_id: str, splits: list[SplitShareSpec], idempotency_key: str) -> str:
         """Replace the reimbursable splits of an EXPENSE, moving the user's share to match.
 
-        Posts a balanced STANDARD adjustment entry only when the user's share changes, then rewrites
-        the ``reimbursable_splits`` rows. Returns ``transaction_id``. Version checks belong to the caller.
+        The adjustment is dated with the expense, so an edit restates that expense's month. Posts a
+        balanced STANDARD adjustment entry only when the user's share changes, then rewrites the
+        ``reimbursable_splits`` rows. Returns ``transaction_id``. Version checks belong to the caller.
         """
-        _check_date(entry_date, "entry_date")
         if not isinstance(idempotency_key, str) or not idempotency_key:
             raise ValueError("idempotency_key must be a non-empty string.")
         with transaction(self.conn):
@@ -541,7 +539,9 @@ class LedgerService:
                     LineSpec(current["counterparty_account_id"], moved, "Split changed"),
                     LineSpec(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID, -moved, "Split changed"),
                 )
-                self._post_adjustment(entry_date, idempotency_key, lines)
+                self._post_adjustment(
+                    date.fromisoformat(current["transaction_date"]), idempotency_key, transaction_id, lines
+                )
             self.conn.execute("DELETE FROM reimbursable_splits WHERE transaction_id = ?", (transaction_id,))
             self._insert_splits(transaction_id, specs)
             self.conn.execute(
@@ -669,12 +669,15 @@ class LedgerService:
             plan.after(tx_id)
         return tx_id
 
-    def _post_adjustment(self, entry_date: date, idempotency_key: str, lines: tuple[LineSpec, ...]) -> None:
+    def _post_adjustment(
+        self, entry_date: date, idempotency_key: str, transaction_id: str, lines: tuple[LineSpec, ...]
+    ) -> None:
         entry_id = str(uuid.uuid4())
         self.conn.execute(
-            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key) "
-            "VALUES (?, ?, 'STANDARD', ?)",
-            (entry_id, entry_date.isoformat(), idempotency_key),
+            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key, "
+            "adjusts_transaction_id) "
+            "VALUES (?, ?, 'STANDARD', ?, ?)",
+            (entry_id, entry_date.isoformat(), idempotency_key, transaction_id),
         )
         for line in lines:
             self._insert_line(entry_id, line)
@@ -703,7 +706,7 @@ class LedgerService:
     def _splittable(self, transaction_id: str) -> sqlite3.Row:
         row = self.conn.execute(
             "SELECT t.id, t.amount_minor, t.user_share_minor, t.counterparty_account_id, t.transaction_type, "
-            "t.review_status, e.entry_type FROM transactions t "
+            "t.transaction_date, t.review_status, e.entry_type FROM transactions t "
             "JOIN journal_entries e ON e.id = t.journal_entry_id WHERE t.id = ?",
             (transaction_id,),
         ).fetchone()

@@ -314,7 +314,7 @@ def apply_transaction_patch(
             )
         if "splits" in changes:
             LedgerService(conn).replace_splits(
-                transaction_id, changes["splits"], today, f"splits:{transaction_id}:{expected_version}"
+                transaction_id, changes["splits"], f"splits:{transaction_id}:{expected_version}"
             )
         notes = changes.get("notes", current["notes"])
         tax_section = changes.get("tax_section", current["tax_section"])
