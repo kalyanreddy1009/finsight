@@ -32,6 +32,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.ai import assistant  # noqa: E402
 from app.ai.ollama_provider import NUM_CTX, is_local_url  # noqa: E402
+from app.ai.question_hints import with_date_hints  # noqa: E402
 from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-exported for scripts and tests
     MAX_TOOL_ROUNDS,
     TOOL_PROMPT,
@@ -356,7 +357,7 @@ def run_dialogue(
     messages: list[Record] = [
         {"role": "system", "content": template.format(today=ctx.today.isoformat())},
         *history,
-        {"role": "user", "content": question.text},
+        {"role": "user", "content": with_date_hints(question.text, ctx.today)},
     ]
     transcript: list[Record] = list(messages)
     outcomes: list[CallOutcome] = []

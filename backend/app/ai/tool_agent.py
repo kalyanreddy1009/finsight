@@ -17,6 +17,7 @@ from datetime import date
 from typing import Any
 
 from app.ai.ollama_provider import INVALID_RESPONSE, OllamaError, OllamaProvider
+from app.ai.question_hints import with_date_hints
 from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
 from app.mcp import tools
@@ -247,7 +248,7 @@ async def answer_with_tools(
     messages: list[Record] = [
         {"role": "system", "content": system_prompt.format(today=today.isoformat())},
         *history,
-        {"role": "user", "content": question},
+        {"role": "user", "content": with_date_hints(question, today)},
     ]
     uses: list[ToolUse] = []
     for _ in range(MAX_TOOL_ROUNDS):
