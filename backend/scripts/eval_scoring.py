@@ -13,7 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from app.ai.figure_guard import false_comparisons, worded_figures
+from app.ai.figure_guard import false_comparisons
+from app.ai.money_text import worded_amounts
 from scripts import model_eval as me
 
 Row = dict[str, Any]
@@ -121,7 +122,7 @@ def find_amounts(text: str) -> list[Amount]:
 def _question_figures(question: str) -> list[Amount]:
     """Figures the question states that an answer may repeat: money, or a plain number of 100 or more
     that is not a year. Money written in words ("one and a half lakh") counts too."""
-    worded = [Amount(figure.rupees, figure.tolerance, True, False) for figure in worded_figures(question)]
+    worded = [Amount(figure.rupees, Decimal("0.5"), True, False) for figure in worded_amounts(question)]
     figures = find_amounts(question)
     return worded + [amount for amount in figures if amount.money or _is_plain_question_figure(amount)]
 

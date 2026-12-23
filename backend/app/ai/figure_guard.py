@@ -1,61 +1,49 @@
 """Checks an answer's rupee figures against the user's data.
 
-A figure is supported when a tool returned it, when it is the difference of two amounts a tool returned,
-or when the conversation already states it. Anything else was made up or miscalculated by the model.
-Direct comparisons ("₹A, which is below ₹B") are checked as well.
+A figure is supported when a tool returned it, when it is the difference of two comparable amounts, or when
+it repeats a limit the person named. Anything else was made up or miscalculated by the model. Direct
+comparisons ("₹A, which is below ₹B") are checked as well.
 
-Every pattern here runs on model output, so none may backtrack over long runs of the same character.
+Every step here runs on model output, so its cost must stay in line with the length of the text.
 """
 
 import json
 import re
 from bisect import bisect_left
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import combinations, islice
 from typing import Any
+
+from app.ai.money_text import Figure, written_amounts
 
 PAISE_PER_RUPEE = 100
 MINOR_SUFFIX = "_minor"
-_THOUSAND, _LAKH, _CRORE = 1_000, 100_000, 10_000_000
-_SCALES = {
-    **dict.fromkeys(("thousand", "hazar", "hazaar", "k", "हज़ार", "हजार"), _THOUSAND),
-    **dict.fromkeys(("lakhs", "lakh", "lacs", "lac", "l", "लाख"), _LAKH),
-    **dict.fromkeys(("crores", "crore", "cr", "करोड़", "करोड़"), _CRORE),
-}
-_WORDS = {
-    **{"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8},
-    **{"nine": 9, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25, "thirty": 30, "forty": 40},
-    **{"fifty": 50, "hundred": 100, "ek": 1, "do": 2, "teen": 3, "paanch": 5, "das": 10},
-}
+# An answer with more amounts than this is refused unchecked, which also bounds the work done here.
+MAX_FIGURES = 200
+_MAX_COMPARABLE = 40
+# With many differences to match, a figure given only to the rupee would match one of them by chance.
+_MAX_LOOSE_DIFFERENCES = 100
+_MAX_LIMITS = 5
+_RUPEE_STEP = Decimal("0.5")
+_PAISA_STEP = Decimal("0.005")
 
-
-def _either(words: Iterable[str]) -> str:
-    return "|".join(sorted(words, key=len, reverse=True))
-
-
-# \b does not end a word after a Devanagari vowel sign, so word ends are spelled out.
-_END = r"(?![\w\u0900-\u097f])"
-_SCALE = _either(_SCALES)
-_DIGITS = r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?"
-_MARK = r"₹|\bINR|\bRs\.?|\brupees|रुपये|रुपए|रु\.?"
-_AFTER = r"rupees?|रुपये|रुपए|₹"
-_FIGURE = (
-    rf"(?:(?P<mark>{_MARK})[ \t]?(?P<sign>[-\u2212])?|(?<![\w.,-]))(?P<number>{_DIGITS})"
-    rf"(?:[ \t]?(?P<scale>{_SCALE}){_END})?(?:[ \t]?(?P<after>{_AFTER}){_END})?"
+_SIGNED_KEY_RE = re.compile(r"balance|net|saving|surplus", re.IGNORECASE)
+_OWED_RE = re.compile(
+    r"\b(?:ow(?:e|ed|es|ing)|outstanding|debts?|dues?|overdrawn|overspent|deficit|liabilit(?:y|ies)|negative|"
+    r"minus|loans?|credit card|short(?:fall)?|bakaya|karz|udhaar)\b|बकाया|कर्ज|उधार",
+    re.IGNORECASE,
 )
-_FIGURE_RE = re.compile(_FIGURE, re.IGNORECASE)
-_WORDED_RE = re.compile(
-    rf"\b(?P<word>{_either(_WORDS)})(?P<half> and a half)? (?P<scale>{_SCALE}){_END}", re.IGNORECASE
+_LIMIT_RE = re.compile(
+    r"\b(?:above|below|over|under|than|limit|budget|cross(?:ed)?|exceed(?:s|ed)?|at least|at most|within|"
+    r"zyada|jyada|kam|upar|neeche|afford)\b|ज़्यादा|ज्यादा|कम|ऊपर|नीचे",
+    re.IGNORECASE,
 )
-_ABOUT_RE = re.compile(
-    r"(?:about|around|approximately|roughly|nearly|over|almost|lagbhag|karib|लगभग|~) ?$", re.IGNORECASE
-)
-_DATE_RE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
-_PLAIN_MIN = Decimal(100)
-_YEARS = range(1900, 2101)
-# Differences are only accepted for figures given to the rupee or finer; a rounded one would match too much.
-_EXACT = Decimal("0.5")
+_TOTAL_WORDS = r"(?:total|kul|overall|altogether|sum)\b|कुल"
+_TOTAL_RE = re.compile(_TOTAL_WORDS, re.IGNORECASE)
+_TOTAL_LINE_RE = re.compile(rf"[\W_]{{0,6}}(?:(?:grand|your|aapka|the) )?(?:{_TOTAL_WORDS})", re.IGNORECASE)
 
 _ABOVE = r"above|over|more than|greater than|higher than"
 _BELOW = r"below|under|less than|lower than"
@@ -63,115 +51,124 @@ _IS_RE = re.compile(
     rf",? (?:which|that) is (?!not )(?:\w+ )?(?P<word>{_ABOVE}|{_BELOW}) (?:the |your )?", re.IGNORECASE
 )
 _DELTA_RE = re.compile(rf" ?(?:{_ABOVE}|{_BELOW}|more|less|higher|lower)\b", re.IGNORECASE)
-_VERDICT_RE = re.compile(r"(?:yes|no|haan|han|nahi|nahin|हाँ|हां|नहीं)" + _END, re.IGNORECASE)
-_SENTENCE_RE = re.compile(r"(?<=[.!?।])\s|\n")
 
 
-@dataclass(frozen=True)
-class Figure:
-    """An amount as written. ``tolerance`` is half the last digit shown, so 1.5 lakh matches ₹1,49,800."""
-
-    text: str
-    rupees: Decimal
-    tolerance: Decimal
-    is_money: bool
-    start: int
-    end: int
-
-
-def _round_unit(digits: str, scale: int) -> Decimal:
-    """The size of the last digit that is not a trailing zero: 1000 for 7,26,000."""
-    whole, _, fraction = digits.partition(".")
-    if fraction:
-        return Decimal(scale).scaleb(-len(fraction))
-    zeros = len(whole) - len(whole.rstrip("0"))
-    return Decimal(scale) * 10 ** min(zeros, max(len(whole) - 1, 0))
-
-
-def written_figures(text: str) -> Iterator[Figure]:
-    for match in _FIGURE_RE.finditer(text):
-        digits = match.group("number").replace(",", "")
-        word = match.group("scale")
-        scale = _SCALES[word.lower()] if word else 1
-        tolerance = Decimal(scale).scaleb(-len(digits.partition(".")[2])) / 2
-        if _ABOUT_RE.search(text[max(0, match.start() - 16) : match.start()]):
-            tolerance = max(tolerance, _round_unit(digits, scale))
-        rupees = Decimal(digits) * scale
-        if match.group("sign") or text[: match.start()][-1:] in ("-", "\u2212"):
-            rupees = -rupees
-        is_money = bool(match.group("mark") or word or match.group("after"))
-        yield Figure(match.group(0), rupees, tolerance, is_money, match.start(), match.end())
-
-
-def worded_figures(text: str) -> Iterator[Figure]:
-    """Amounts written in words, such as "one and a half lakh"."""
-    for match in _WORDED_RE.finditer(text):
-        count = Decimal(_WORDS[match.group("word").lower()]) + (Decimal("0.5") if match.group("half") else 0)
-        rupees = count * _SCALES[match.group("scale").lower()]
-        yield Figure(match.group(0), rupees, _EXACT, True, match.start(), match.end())
-
-
-def _figures(text: str) -> list[Figure]:
-    return [*written_figures(text), *worded_figures(text)]
-
-
-def _amounts(value: Any) -> Iterator[int]:
-    """Every ``*_minor`` amount in a tool result, at any depth, without its sign."""
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key.endswith(MINOR_SUFFIX) and isinstance(item, int) and not isinstance(item, bool):
-                yield abs(item)
-            else:
-                yield from _amounts(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _amounts(item)
+def _holds(amounts: Sequence[int], figure: Figure) -> bool:
+    """Whether a sorted list of paise has an amount the figure can stand for."""
+    index = bisect_left(amounts, figure.low * PAISE_PER_RUPEE)
+    return index < len(amounts) and amounts[index] <= figure.high * PAISE_PER_RUPEE
 
 
 @dataclass(frozen=True)
 class Evidence:
-    """What an answer may quote: amounts from the tools in sorted paise, and rupees already stated."""
+    """What an answer may quote. Amounts are sorted paise without sign; ``negative`` holds balances and
+    savings that are below zero. ``limits`` are rupees the conversation states."""
 
-    paise: tuple[int, ...]
-    stated: tuple[Decimal, ...]
+    amounts: tuple[int, ...] = ()
+    negative: tuple[int, ...] = ()
+    differences: tuple[int, ...] = ()
+    limits: tuple[Decimal, ...] = ()
+    asks_total: bool = False
 
-    def supports(self, figure: Figure) -> bool:
-        rupees = abs(figure.rupees)
-        if rupees == 0 or any(abs(rupees - known) <= figure.tolerance for known in self.stated):
+    def reported(self, figure: Figure, owed: bool) -> bool:
+        """The figure is zero, or comes from a tool result directly or as a difference."""
+        if figure.rupees == 0 or _holds(self.amounts, figure):
             return True
-        target, tolerance = rupees * PAISE_PER_RUPEE, figure.tolerance * PAISE_PER_RUPEE
-        if self._has(target, tolerance):
-            return True
-        return figure.tolerance <= _EXACT and any(self._has(low + target, tolerance) for low in self.paise)
+        if _holds(self.negative, figure):
+            return figure.rupees < 0 or owed
+        loose = len(self.differences) <= _MAX_LOOSE_DIFFERENCES
+        size = abs(figure.rupees)
+        exact = replace(figure, low=size - figure.step, high=size + figure.step)
+        return figure.step <= (_RUPEE_STEP if loose else _PAISA_STEP) and _holds(self.differences, exact)
 
-    def _has(self, target: Decimal, tolerance: Decimal) -> bool:
-        index = bisect_left(self.paise, target - tolerance)
-        return index < len(self.paise) and self.paise[index] <= target + tolerance
+    def stated(self, figure: Figure) -> bool:
+        return any(figure.low <= limit <= figure.high for limit in self.limits)
 
 
-def _is_limit(figure: Figure) -> bool:
-    """A plain number in a question that can be an amount: 100 or more, and not a year."""
-    return abs(figure.rupees) >= _PLAIN_MIN and figure.rupees not in _YEARS
+@dataclass
+class _Amounts:
+    """Amounts gathered from tool results, grouped so that only comparable ones are subtracted."""
+
+    positive: set[int]
+    negative: set[int]
+    by_key: defaultdict[str, set[int]]
+    differences: set[int]
+
+    def add(self, value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                self.add(item)
+        elif isinstance(value, dict):
+            own: list[int] = []
+            for key, item in value.items():
+                if key.endswith(MINOR_SUFFIX) and isinstance(item, int) and not isinstance(item, bool):
+                    own.append(item)
+                    self.by_key[key].add(item)
+                    below_zero = item < 0 and _SIGNED_KEY_RE.search(key) is not None
+                    (self.negative if below_zero else self.positive).add(abs(item))
+                else:
+                    self.add(item)
+            self._subtract(own)
+
+    def _subtract(self, values: Iterable[int]) -> None:
+        self.differences.update(abs(abs(a) - abs(b)) for a, b in combinations(values, 2))
+
+    def evidence(self, limits: Sequence[Decimal], asked: Sequence[Decimal], asks_total: bool) -> Evidence:
+        for values in self.by_key.values():
+            if len(values) <= _MAX_COMPARABLE:
+                self._subtract(values)
+        for limit in asked[:_MAX_LIMITS]:
+            paise = int(limit * PAISE_PER_RUPEE)
+            self.differences.update(abs(amount - paise) for amount in self.positive | self.negative)
+        return Evidence(
+            tuple(sorted(self.positive)),
+            tuple(sorted(self.negative - self.positive)),
+            tuple(sorted(self.differences)),
+            tuple(limits),
+            asks_total,
+        )
 
 
 def collect_evidence(question: str, earlier: Iterable[str], results: Iterable[str]) -> Evidence:
     """``results`` are tool results as the model saw them. ``earlier`` are the chat's previous messages, of
     which only amounts marked as money count."""
-    asked = _figures(_DATE_RE.sub(" ", question))
-    stated = [abs(figure.rupees) for figure in asked if figure.is_money or _is_limit(figure)]
-    stated += [abs(figure.rupees) for text in earlier for figure in _figures(text) if figure.is_money]
-    paise = {amount for result in results for amount in _amounts(json.loads(result))}
-    return Evidence(tuple(sorted(paise)), tuple(stated))
+    asked = [abs(item.rupees) for item in _figures(question) if item.is_money or item.could_be_amount]
+    said = [abs(item.rupees) for text in earlier for item in _figures(text) if item.is_money]
+    amounts = _Amounts(set(), set(), defaultdict(set), set())
+    for result in results:
+        amounts.add(json.loads(result))
+    return amounts.evidence([*asked, *said], asked, _TOTAL_RE.search(question) is not None)
+
+
+def _figures(text: str) -> list[Figure]:
+    return list(islice(written_amounts(text), MAX_FIGURES + 1))
+
+
+def _money(text: str) -> list[Figure]:
+    return [figure for figure in _figures(text) if figure.is_money]
 
 
 def unsupported_figures(answer: str, evidence: Evidence) -> list[Figure]:
-    """The rupee figures in ``answer`` that the evidence does not support."""
-    return [figure for figure in _figures(answer) if figure.is_money and not evidence.supports(figure)]
+    """The rupee figures in ``answer`` that the evidence does not support.
+
+    An amount from the conversation is the person's limit, not their data, so it needs a looked-up figure or
+    a comparing word beside it, unless nothing was looked up.
+    """
+    figures = _money(answer)
+    owed = _OWED_RE.search(answer) is not None
+    reported = [evidence.reported(figure, owed) for figure in figures]
+    looked_up = bool(evidence.amounts or evidence.negative)
+    limits_fit = not looked_up or any(reported) or _LIMIT_RE.search(answer) is not None
+    return [
+        figure
+        for figure, known in zip(figures, reported, strict=True)
+        if not known and not (limits_fit and evidence.stated(figure))
+    ]
 
 
 def false_comparisons(answer: str) -> list[str]:
     """What is really true, for each statement such as "₹7,26,298, which is below ₹1,00,000" that is not."""
-    figures = sorted((figure for figure in _figures(answer) if figure.is_money), key=lambda item: item.start)
+    figures = _money(answer)
     starts = {figure.start: figure for figure in figures}
     truths: list[str] = []
     for left in figures:
@@ -185,26 +182,23 @@ def false_comparisons(answer: str) -> list[str]:
     return truths
 
 
-def without_unsupported(answer: str, evidence: Evidence) -> str | None:
-    """The answer without the lines or sentences that hold unsupported figures, or None when it cannot
-    stand without them: it opens with a yes or no, or no supported figure is left."""
-    if _VERDICT_RE.match(answer.lstrip()):
+def without_wrong_total(answer: str, evidence: Evidence) -> str | None:
+    """The answer without its last line, when that is a total the model added up wrongly and everything
+    above it is supported. None when the answer cannot be repaired this way."""
+    above, _, last = answer.rstrip().rpartition("\n")
+    if evidence.asks_total or _TOTAL_LINE_RE.match(last) is None:
         return None
-    lines: list[str] = []
-    for line in answer.split("\n"):
-        kept = [part for part in _SENTENCE_RE.split(line) if not unsupported_figures(part, evidence)]
-        if kept or not line:
-            lines.append(" ".join(kept))
-    trimmed = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    if not any(figure.is_money for figure in _figures(trimmed)):
+    wrong = unsupported_figures(last, evidence)
+    if len(wrong) != len(_money(last)) or not _money(above) or unsupported_figures(above, evidence):
         return None
-    return None if unsupported_figures(trimmed, evidence) else trimmed
+    return above.rstrip()
 
 
 def correction_request(answer: str, evidence: Evidence) -> str | None:
     """What to ask the model to fix in its answer, or None when nothing wrong was found."""
-    unsupported = unsupported_figures(answer, evidence)
-    problems = [f"{figure.text} is not in the tool results" for figure in unsupported]
+    if len(_figures(answer)) > MAX_FIGURES:
+        return "That answer is too long. Answer the question again in a few lines."
+    problems = [_problem(figure, evidence) for figure in unsupported_figures(answer, evidence)]
     problems += [f"in fact {truth}" for truth in false_comparisons(answer)]
     if not problems:
         return None
@@ -212,3 +206,9 @@ def correction_request(answer: str, evidence: Evidence) -> str | None:
         f"That answer has a mistake: {'; '.join(problems)}. Look the figures up again and answer the "
         "question again. Use only amounts written in the tool results."
     )
+
+
+def _problem(figure: Figure, evidence: Evidence) -> str:
+    if _holds(evidence.negative, figure):
+        return f"{figure.text} is below zero in the tool results"
+    return f"{figure.text} is not in the tool results"

@@ -21,7 +21,7 @@ from app.ai.figure_guard import (
     collect_evidence,
     correction_request,
     false_comparisons,
-    without_unsupported,
+    without_wrong_total,
 )
 from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
 from app.ai.question_hints import with_date_hints
@@ -334,7 +334,7 @@ def tool_dialogue(
 
 
 def _trimmed(answer: str, evidence: Evidence) -> str | None:
-    return None if false_comparisons(answer) else without_unsupported(answer, evidence)
+    return None if false_comparisons(answer) else without_wrong_total(answer, evidence)
 
 
 async def _send(provider: OllamaProvider, request: ModelRequest, deadline: float | None) -> Record | None:

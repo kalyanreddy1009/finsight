@@ -418,8 +418,8 @@ def ask_tools(ctx: EvalContext, model: str, question: Question) -> Attempt:
     fidelity = score_fidelity(dialogue.answer, sources, question.needs_number)
     return Attempt(
         question.qid,
-        passed=valid and right and fidelity.passed,
-        fidelity=fidelity.score,
+        passed=valid and right and fidelity.passed and not dialogue.withheld,
+        fidelity=0.0 if dialogue.withheld else fidelity.score,
         latency_s=_elapsed(started),
         rates=dialogue.rates,
         valid_call=valid,

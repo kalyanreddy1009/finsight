@@ -10,7 +10,7 @@ from app.ai.figure_guard import (
     correction_request,
     false_comparisons,
     unsupported_figures,
-    without_unsupported,
+    without_wrong_total,
 )
 
 SPEND = json.dumps({"items": [{"name": "Food", "spent_minor": 1_815_765}, {"spent_minor": 1_206_756}]})
@@ -30,6 +30,7 @@ def flagged(
     [
         "Food was ₹18,157.65, up from Rs 12,067.56.",
         "That is ₹6,090.09 more.",
+        "That is about ₹6,090.09 more.",
         "Food was Rs.18,157.65 and INR12,067.56.",
         "Nothing was spent: ₹0.",
         "About 18 thousand rupees on food.",
@@ -124,17 +125,141 @@ def test_true_or_indirect_comparisons_are_left_alone(answer: str) -> None:
     assert false_comparisons(answer) == []
 
 
-def test_only_the_line_with_the_wrong_total_is_removed() -> None:
+def test_only_a_wrong_last_total_line_is_removed() -> None:
     evidence = collect_evidence("Food?", (), [SPEND])
-    answer = "Food: ₹18,157.65\nLast month: ₹12,067.56\n\nTotal: ₹99,999.00"
-    assert without_unsupported(answer, evidence) == "Food: ₹18,157.65\nLast month: ₹12,067.56"
+    answer = "Food: ₹18,157.65\nLast month: ₹12,067.56\n\n**Total:** ₹99,999.00"
+    assert without_wrong_total(answer, evidence) == "Food: ₹18,157.65\nLast month: ₹12,067.56"
 
 
 @pytest.mark.parametrize(
-    "answer", ["Food was ₹99,999.00.", "Yes, it was ₹18,157.65. That is ₹99,999.00 more."]
+    "answer",
+    [
+        "Food was ₹99,999.00.",
+        "Total: ₹99,999.00",
+        "You spent ₹99,999.00 on food this month.\nLast month it was ₹12,067.56.",
+        "1. Food: ₹18,157.65\n2. Rent: ₹99,999.00\n3. Travel: ₹12,067.56",
+        "Food: ₹18,157.65\nRent: ₹99,999.00",
+        "Food was ₹18,157.65. You also spent ₹99,999 at Dr. Rao.",
+        "Your total is ₹99,999.00.\nThat includes food at ₹18,157.65.",
+        "Food: ₹88,888.00\nTotal: ₹99,999.00",
+        "Food: ₹18,157.65\nTotal: ₹99,999.00, up from ₹12,067.56",
+    ],
 )
-def test_an_answer_that_depends_on_the_wrong_figure_is_not_trimmed(answer: str) -> None:
-    assert without_unsupported(answer, collect_evidence("Food?", (), [SPEND])) is None
+def test_nothing_else_is_ever_removed(answer: str) -> None:
+    assert without_wrong_total(answer, collect_evidence("Food?", (), [SPEND])) is None
+
+
+@pytest.mark.parametrize("question", ["What is the total?", "kul kitna hua?"])
+def test_a_wrong_total_is_not_hidden_when_the_question_asked_for_it(question: str) -> None:
+    evidence = collect_evidence(question, (), [SPEND])
+    assert without_wrong_total("Food: ₹18,157.65\nTotal: ₹99,999.00", evidence) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "real_minor", "is_known"),
+    [
+        ("about 80 thousand rupees", 8_058_924, True),
+        ("approx. ₹7,26,000", 72_629_820, True),
+        ("takreeban ₹7,26,000", 72_629_820, True),
+        ("over 1 lakh rupees", 10_539_260, True),
+        ("nearly ₹20,000", 1_980_000, True),
+        ("about ₹1,00,000", 500_000, False),
+        ("about ₹10,000", 500_000, False),
+        ("over ₹8 lakh", 72_629_820, False),
+        ("nearly ₹20,000", 2_050_000, False),
+        ("₹1 lakh", 14_000_000, False),
+        ("The turnover ₹10,00,000", 95_100_000, False),
+    ],
+)
+def test_rough_amounts_must_be_close_and_in_the_right_direction(
+    answer: str, real_minor: int, is_known: bool
+) -> None:
+    assert (flagged(answer, "How much?", json.dumps({"spent_minor": real_minor})) == []) is is_known
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "99,999 INR",
+        "99,999 rs",
+        "99,999 Rs.",
+        "₹\u00a099,999",
+        "₹\u202f99,999",
+        "₹  99,999",
+        "**₹**99,999",
+        "₹(99,999)",
+        "₹~99999",
+        "रू 99,999",
+        "99,999 रुपयों",
+        "-99,999 rupees",
+        "5 million rupees",
+        "five hundred rupees",
+        "dedh lakh",
+    ],
+)
+def test_every_way_of_writing_money_is_checked(answer: str) -> None:
+    assert len(flagged(f"It was {answer} in all.", "Food?", SPEND)) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["₹7 lakh 26 thousand", "7 lakh and 26 thousand rupees", "seven lakh twenty six thousand rupees"],
+)
+def test_an_amount_in_parts_is_read_as_one(answer: str) -> None:
+    assert flagged(f"Net worth is {answer}.", "Net worth?", NET_WORTH) == []
+
+
+def test_two_hundred_thousand_is_two_lakh() -> None:
+    result = json.dumps({"spent_minor": 20_000_000})
+    assert flagged("It was two hundred thousand rupees.", "Food?", result) == []
+
+
+def test_amounts_side_by_side_stay_separate() -> None:
+    assert flagged("₹18,157.65 Rs. 99,999", "Food?", SPEND) == ["Rs. 99,999"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_known"),
+    [
+        ("Your balance is ₹5,000.00.", False),
+        ("Your balance is -₹5,000.00.", True),
+        ("You owe ₹5,000.00.", True),
+        ("The credit card stands at ₹5,000.00.", True),
+    ],
+)
+def test_a_balance_below_zero_must_be_shown_as_one(answer: str, is_known: bool) -> None:
+    result = json.dumps({"balance_minor": -500_000})
+    assert (flagged(answer, "Balance?", result) == []) is is_known
+
+
+def test_a_limit_is_not_accepted_as_what_was_spent() -> None:
+    question = "Did I spend over 50,000 on food?"
+    assert flagged("You spent ₹50,000 on food.", question, SPEND) == ["₹50,000"]
+    assert flagged("No, it is below ₹50,000.", question, SPEND) == []
+    assert flagged("No, you spent ₹18,157.65, not ₹50,000.", question, SPEND) == []
+
+
+def test_the_gap_to_a_limit_in_the_question_is_supported() -> None:
+    answer = "Yes, food was ₹18,157.65, which is ₹3,157.65 over ₹15,000."
+    assert flagged(answer, "Is food over my 15000 limit?", SPEND) == []
+
+
+def test_differences_are_taken_only_between_comparable_amounts() -> None:
+    result = json.dumps({"budget": {"limit_minor": 900_000}, "bill": {"due_minor": 200_000}})
+    assert flagged("That is ₹7,000 more.", "Food?", result) == ["₹7,000"]
+    same_row = json.dumps({"limit_minor": 900_000, "spent_minor": 200_000})
+    assert flagged("That is ₹7,000 more.", "Food?", same_row) == []
+
+
+def test_a_long_list_does_not_make_whole_rupee_figures_match_by_chance() -> None:
+    rows = json.dumps([{"amount_minor": 10_007 + 791 * step * step} for step in range(30)])
+    assert flagged("That is ₹8 more.", "Food?", rows) == ["₹8"]
+    assert flagged("That is ₹7.91 more.", "Food?", rows) == []
+
+
+def test_an_answer_with_too_many_amounts_is_sent_back() -> None:
+    evidence = collect_evidence("Food?", (), [SPEND])
+    assert "too long" in str(correction_request("₹18,157.65 " * 201, evidence))
 
 
 def test_the_correction_names_the_problem_and_a_sound_answer_needs_none() -> None:
@@ -143,11 +268,30 @@ def test_the_correction_names_the_problem_and_a_sound_answer_needs_none() -> Non
     assert "₹99,999 is not in the tool results" in str(correction_request("Food was ₹99,999.", evidence))
 
 
-@pytest.mark.parametrize("filler", [" ", "₹ ", "1", "1,", "1,00,", "a ", "\n", "₹1 lakh ", "one and a "])
+@pytest.mark.parametrize(
+    "filler",
+    [
+        " ",
+        "₹ ",
+        "1",
+        "1,",
+        "1,00,",
+        "a ",
+        "\n",
+        "₹1 lakh ",
+        "one and a ",
+        "₹7 ",
+        "1 ",
+        "a lakh ",
+        "₹**",
+        "7 lakh 2 thousand ",
+    ],
+)
 def test_long_hostile_text_is_checked_quickly(filler: str) -> None:
     text = (filler * 65_536)[:65_536]
-    evidence = collect_evidence("Food?", (), [SPEND])
+    rows = [{"amount_minor": 10_007 + 7_919 * step} for step in range(460)]
+    evidence = collect_evidence("Food?", (text,), [json.dumps(rows)])
     started = time.perf_counter()
     correction_request(text, evidence)
-    without_unsupported(text, evidence)
+    without_wrong_total(text, evidence)
     assert time.perf_counter() - started < SECONDS_ALLOWED

@@ -268,6 +268,38 @@ def test_a_wrong_extra_line_is_removed_without_asking_again(env: ApiEnv, ro: Any
     assert len(bodies) == 2
 
 
+def test_a_retry_with_too_many_calls_is_an_error_free_fixed_answer(ro: Any) -> None:
+    flood = {**tool_call("goals"), "tool_calls": tool_call("goals")["tool_calls"] * 9}
+    handler, bodies = scripted(text(INVENTED), flood)
+    assert run(provider_for(handler), ro).answer == tool_agent.UNCONFIRMED_ANSWER
+    assert len(bodies) == 2
+
+
+def _eval_dialogue(ro: Any, *replies: dict[str, Any]) -> me.Dialogue:
+    handler, _ = scripted(*replies)
+    client = httpx.Client(base_url=URL, transport=httpx.MockTransport(handler))
+    ctx = me.build_context(client, ro, TODAY, runs=1)
+    return me.run_dialogue(ctx, MODEL, me.Question("q", "Balances?", False, ""))
+
+
+def test_the_eval_marks_a_trimmed_answer_as_corrected_and_a_sound_one_as_not(env: ApiEnv, ro: Any) -> None:
+    env.account("Bank", opening_balance_minor=50_000, opening_date="2026-01-01")
+    call = tool_call("accounts_and_balances")
+    trimmed = _eval_dialogue(ro, call, text("Bank: ₹500.00\nTotal: ₹900.00"))
+    assert (trimmed.answer, trimmed.corrected, trimmed.withheld) == ("Bank: ₹500.00", True, False)
+    assert not _eval_dialogue(ro, call, text("Bank: ₹500.00")).corrected
+
+
+def test_the_eval_marks_a_withheld_answer_and_never_passes_it(ro: Any) -> None:
+    replies = (tool_call("goals"), text(INVENTED), text(INVENTED))
+    assert _eval_dialogue(ro, *replies).withheld
+    handler, _ = scripted(*replies)
+    client = httpx.Client(base_url=URL, transport=httpx.MockTransport(handler))
+    ctx = me.build_context(client, ro, TODAY, runs=1)
+    attempt = me.ask_tools(ctx, MODEL, me.Question("q", "Goals?", False, "goals"))
+    assert (attempt.right_tool, attempt.passed, attempt.fidelity) == (True, False, 0.0)
+
+
 def test_app_and_eval_send_the_same_requests_including_date_hints(ro: Any) -> None:
     question = "last 3 months ka total?"
     history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello."}]
@@ -280,6 +312,7 @@ def test_app_and_eval_send_the_same_requests_including_date_hints(ro: Any) -> No
     dialogue = me.run_dialogue(ctx, MODEL, me.Question("q", question, False, ""), history=history)
     assert [body["messages"] for body in app_bodies] == [body["messages"] for body in eval_bodies]
     assert [body.get("tools") for body in app_bodies] == [body.get("tools") for body in eval_bodies]
+    assert [body["options"] for body in app_bodies] == [body["options"] for body in eval_bodies]
     assert app_bodies[0]["messages"][-1]["content"].endswith("= 2026-08-01 to 2026-10-31)")
     assert dialogue.corrected
 

@@ -107,9 +107,7 @@ def _fuzzy_suggestion(key: str, candidates: list[tuple[str, str, str]]) -> dict[
     return _suggestion(best[0], best[1], round(best_ratio * 100))
 
 
-def _suggest(
-    key: str, index: MerchantIndex, candidates: list[tuple[str, str, str]]
-) -> dict[str, Any] | None:
+def _suggest(key: str, index: MerchantIndex, candidates: list[tuple[str, str, str]]) -> dict[str, Any] | None:
     """Alias match first (97); only when none applies, the best fuzzy name or alias (>= 70%)."""
     alias = _alias_suggestion(index, key)
     if alias is not None:
@@ -152,9 +150,7 @@ def _backfill_merchant(conn: sqlite3.Connection, key: str, merchant_id: str) -> 
         f"SELECT t.id, t.clean_description {_COUNTED_EXPENSE_SQL} AND t.merchant_id IS NULL"
     ).fetchall()
     matches = [(merchant_id, row["id"]) for row in rows if descriptor_key(row["clean_description"]) == key]
-    conn.executemany(
-        "UPDATE transactions SET merchant_id = ? WHERE id = ? AND merchant_id IS NULL", matches
-    )
+    conn.executemany("UPDATE transactions SET merchant_id = ? WHERE id = ? AND merchant_id IS NULL", matches)
     return len(matches)
 
 
