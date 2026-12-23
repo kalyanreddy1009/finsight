@@ -9,7 +9,7 @@ import sqlite3
 from datetime import date
 from typing import Any
 
-from app.ai.question_hints import named_categories
+from app.ai.question_hints import names_in
 from app.finance.insights import clean_name
 
 Record = dict[str, Any]
@@ -44,7 +44,7 @@ def with_zero_rows(
     by_name: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
         by_name.setdefault(row["name"].casefold(), []).append(row)
-    named = [by_name[key] for key in named_categories(question, by_name)]
+    named = [by_name[key] for key in names_in(question, by_name)]
     if not named or conn.execute(_HAS_RECORDS_SQL, (period[1],)).fetchone() is None:
         return payload
     listed = {item["category_id"] for item in payload["categories"]}

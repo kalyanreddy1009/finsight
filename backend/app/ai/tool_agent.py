@@ -284,6 +284,10 @@ def _category_ids(conn: sqlite3.Connection) -> dict[str, str]:
     return {row[0]: row[1] for row in conn.execute("SELECT name, id FROM categories ORDER BY name")}
 
 
+def _merchant_names(conn: sqlite3.Connection) -> list[str]:
+    return [row[0] for row in conn.execute("SELECT canonical_name FROM merchants ORDER BY canonical_name")]
+
+
 def tool_dialogue(
     conn: sqlite3.Connection,
     today: date,
@@ -300,10 +304,11 @@ def tool_dialogue(
     stand without it, else the answer is withheld.
     """
     tool_names = frozenset(spec["function"]["name"] for spec in specs)
+    asked = with_hints(question, today, _category_ids(conn), _merchant_names(conn))
     messages: list[Record] = [
         {"role": "system", "content": system_prompt.format(today=today.isoformat())},
         *history,
-        {"role": "user", "content": with_hints(question, today, _category_ids(conn))},
+        {"role": "user", "content": asked},
     ]
     outcomes: list[CallOutcome] = []
     for _ in range(MAX_TOOL_ROUNDS):

@@ -60,6 +60,18 @@ _EARNED_RE = re.compile(
     r"\b(?:kama(?:ya|yi|i)|aamdani|aamadni)\b|कमाया|कमाई|आमदनी|\bkitna aaya\b(?=.{0,40}\bkitna gaya\b)",
     re.IGNORECASE,
 )
+# "How much went to this shop": a sum is asked for, not the payments one by one.
+_PAID_TOTAL_RE = re.compile(
+    r"\b(?:paid|(?:did|do) (?:i|we) pay|gave|given|diya|spent|spend|spending|"
+    r"kitn[aei]|kharcha?|total|above|below|over|under|more than|less than)\b|"
+    r"कितन|खर्च",
+    re.IGNORECASE,
+)
+_PAYMENT_LIST_RE = re.compile(
+    r"\b(?:list|show|each|every|last|recent|latest|transactions?|payments|charges|entries|bills?|due|when|"
+    r"delete|remove|change|move|edit|will|should|can|dikhao|batao)\b(?! (?:month|year|week))",
+    re.IGNORECASE,
+)
 _SPENT_RE = re.compile(r"\b(?:kharcha?|kharche|kitna gaya|spent|expenses?)\b|खर्च", re.IGNORECASE)
 _MARKET_RE = re.compile(r"\b(?:sensex|nifty|share market|stock market)\b|सेंसेक्स|निफ्टी", re.IGNORECASE)
 _FORECAST_RE = re.compile(
@@ -121,9 +133,9 @@ def _date_hints(question: str, today: date) -> list[str]:
     return hints
 
 
-def named_categories(question: str, names: Iterable[str]) -> list[str]:
-    """The category names that appear in the question as whole words. Everyday words are left out, and so is
-    a name that only appears inside a longer one, such as Rent in "house rent"."""
+def names_in(question: str, names: Iterable[str]) -> list[str]:
+    """The category or merchant names that appear in the question as whole words. Everyday words
+    are left out, and so is a name that only appears inside a longer one, such as Rent in "house rent"."""
     spans = {
         name: [
             match.span() for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
@@ -143,13 +155,24 @@ def _listed_category(question: str, categories: Mapping[str, str]) -> str | None
     """The one category whose transactions the question asks to list."""
     if _LISTING_RE.search(question) is None or _NOT_A_LIST_RE.search(question) is not None:
         return None
-    named = named_categories(question, categories)
+    named = names_in(question, categories)
     return named[0] if len(named) == 1 else None
 
 
-def with_hints(question: str, today: date, categories: Mapping[str, str]) -> str:
+def _paid_merchant(question: str, merchants: Iterable[str]) -> str | None:
+    """The one merchant whose total the question asks for."""
+    if _PAID_TOTAL_RE.search(question) is None or _PAYMENT_LIST_RE.search(question) is not None:
+        return None
+    named = names_in(question, merchants)
+    return named[0] if len(named) == 1 else None
+
+
+def with_hints(
+    question: str, today: date, categories: Mapping[str, str], merchants: Iterable[str] = ()
+) -> str:
     """The question, followed by facts the code can work out exactly: the dates of a relative period, and
-    which lookup answers it when the model is known to pick a wrong one. ``categories`` maps name to id."""
+    which lookup answers it when the model is known to pick a wrong one. ``categories`` maps name to id;
+    ``merchants`` holds the merchant names."""
     lines: list[str] = []
     dates = _date_hints(question, today)
     if dates:
@@ -159,6 +182,8 @@ def with_hints(question: str, today: date, categories: Mapping[str, str]) -> str
         lines.append(f"({category} transactions: list_transactions with category_id {categories[category]})")
     elif _EARNED_RE.search(question) and _SPENT_RE.search(question):
         lines.append("(Income and expenses: monthly_summary)")
+    elif (merchant := _paid_merchant(question, merchants)) is not None:
+        lines.append(f"(Total paid to {merchant}: spending_by_merchant)")
     asks_forecast = _MARKET_RE.search(question) and _FORECAST_RE.search(question)
     if asks_forecast and not _OWN_DATA_RE.search(question):
         lines.append("(FinSight has no market prices or forecasts, so this cannot be answered.)")

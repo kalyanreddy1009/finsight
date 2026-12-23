@@ -102,3 +102,39 @@ def test_ordinary_words_and_amounts_do_not_remove_the_dates(question: str) -> No
 )
 def test_questions_the_model_gets_wrong_get_one_exact_fact(question: str, hint: str) -> None:
     assert with_hints(question, date(2026, 6, 22), CATEGORIES) == f"{question}\n{hint}"
+
+
+TODAY = date(2026, 6, 22)
+SHOPS = ["Bharat Petroleum", "Flipkart", "Ramesh Kumar", "Uber", "Uber Eats"]
+
+
+@pytest.mark.parametrize(
+    ("question", "shop"),
+    [
+        ("How much have I spent at flipkart this year?", "Flipkart"),
+        ("Bharat Petroleum ko June mein kitna diya?", "Bharat Petroleum"),
+        ("Did I pay Ramesh Kumar more than 50000 last month?", "Ramesh Kumar"),
+        ("Uber Eats total in May", "Uber Eats"),
+    ],
+)
+def test_a_question_for_one_shops_total_names_the_lookup(question: str, shop: str) -> None:
+    hinted = with_hints(question, TODAY, CATEGORIES, SHOPS)
+    assert hinted.endswith(f"(Total paid to {shop}: spending_by_merchant)")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Show my last 5 Flipkart payments",
+        "What was my latest payment to Uber?",
+        "When did I pay Ramesh Kumar?",
+        "Can I pay Ramesh Kumar 50000?",
+        "Did I spend more on Uber or Flipkart?",
+        "How much did I spend this month?",
+        "Delete what I paid Uber",
+        "pay Uber 500",
+        "Pay Ramesh Kumar",
+    ],
+)
+def test_other_questions_about_shops_are_unchanged(question: str) -> None:
+    assert with_hints(question, TODAY, CATEGORIES, SHOPS) == question
