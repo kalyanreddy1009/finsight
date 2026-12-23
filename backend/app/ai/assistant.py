@@ -1,7 +1,8 @@
-"""Local AI assistant: builds the facts snapshot from deterministic engines, prompts and audit rows.
+"""Local AI monthly insight: builds the facts snapshot from deterministic engines, prompts and audit rows.
 
-The model gets no tools and no write path. Nothing it returns is written to a ledger table; the
-only rows stored are ``ai_requests`` (audit, no question or answer text) and ``ai_insights``.
+For insights the model gets no tools and no write path; chat uses ``app.ai.tool_agent`` instead.
+Nothing the model returns is written to a ledger table. The only rows stored are ``ai_requests``
+(audit, no question or answer text) and ``ai_insights``.
 """
 
 import hashlib

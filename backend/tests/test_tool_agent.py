@@ -141,7 +141,7 @@ def test_one_valid_call_runs_the_tool_and_returns_the_final_answer(env: ApiEnv, 
 def test_unknown_tool_is_reported_and_the_loop_continues(ro: Any) -> None:
     handler, seen = scripted(tool_call("transfer_money"), text("I can't move money."))
     answer = run(provider_for(handler), ro)
-    assert answer.tools_used == (tool_agent.ToolUse("transfer_money", False),)
+    assert answer.tools_used == (tool_agent.ToolUse("unknown", False),)
     assert answer.answer == "I can't move money."
     assert len(seen) == 2
     assert json.loads(seen[1]["messages"][-1]["content"]) == {"error": "Unknown tool."}
@@ -187,3 +187,24 @@ def test_app_samples_tool_turns_exactly_as_the_eval_does() -> None:
         sampling.seed,
         me.NUM_CTX,
     )
+
+
+def test_too_many_calls_in_one_round_is_an_invalid_response(ro: Any) -> None:
+    burst = {"role": "assistant", "content": "", "tool_calls": tool_call("goals")["tool_calls"] * 9}
+    handler, bodies = scripted(burst, text("never asked"))
+    with pytest.raises(OllamaError) as caught:
+        run(provider_for(handler), ro)
+    assert caught.value.kind == INVALID_RESPONSE
+    assert len(bodies) == 1
+
+
+def test_a_month_out_of_calendar_range_is_a_tool_error_not_a_crash(ro: Any) -> None:
+    handler, bodies = scripted(tool_call("monthly_summary", {"month": "0001-01"}), text("No data."))
+    answer = run(provider_for(handler), ro)
+    assert [(use.name, use.ok) for use in answer.tools_used] == [("monthly_summary", False)]
+    assert "error" in json.loads(bodies[1]["messages"][-1]["content"])
+
+
+def test_an_invented_tool_name_is_not_passed_on(ro: Any) -> None:
+    handler, _ = scripted(tool_call("rent to Ramesh"), text("Sorry."))
+    assert [use.name for use in run(provider_for(handler), ro).tools_used] == ["unknown"]

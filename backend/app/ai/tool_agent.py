@@ -17,6 +17,7 @@ from datetime import date
 from typing import Any
 
 from app.ai.ollama_provider import INVALID_RESPONSE, OllamaError, OllamaProvider
+from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
 from app.mcp import tools
 from app.mcp.display import add_rupee_fields
@@ -26,6 +27,8 @@ Record = dict[str, Any]
 logger = logging.getLogger("finsight.ai")
 
 MAX_TOOL_ROUNDS = 3
+# More calls than this in one round is a model stuck repeating itself, not a question being answered.
+MAX_CALLS_PER_ROUND = 8
 TOOL_PROMPT = (
     "You are FinSight's private finance assistant for one person. Use the tools to look up figures. "
     "Never invent numbers and never recompute totals. Each amount has an exact `_minor` value in paise and "
@@ -39,6 +42,9 @@ TOOL_PROMPT = (
 )
 TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
 TOOL_RESULT_MAX_CHARS = 12_000
+# Free text the user or a bank supplied. It is cleaned before the model reads it.
+NAME_KEYS = frozenset({"name", "institution", "merchant", "merchant_name", "category", "category_name"})
+UNKNOWN_TOOL = "unknown"
 
 
 @dataclass(frozen=True)
@@ -93,12 +99,24 @@ def server_defaults(name: str) -> dict[str, Any]:
     }
 
 
+def _clean_names(value: Any) -> Any:
+    """A new value whose name fields have no control characters and a bounded length, at any depth."""
+    if isinstance(value, list):
+        return [_clean_names(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: clean_name(item) if key in NAME_KEYS and isinstance(item, str) else _clean_names(item)
+        for key, item in value.items()
+    }
+
+
 def run_tool(name: str, arguments: Record, conn: sqlite3.Connection, today: date) -> Record:
     """Runs one read-only function from app.mcp.tools, whose own validation raises ToolInputError."""
     arguments = {**server_defaults(name), **arguments}
     if name in TOOLS_WITH_TODAY:
         arguments = {**arguments, "today": today}
-    return add_rupee_fields(getattr(tools, name)(conn, **arguments))
+    return add_rupee_fields(_clean_names(getattr(tools, name)(conn, **arguments)))
 
 
 def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, today: date) -> CallOutcome:
@@ -115,6 +133,9 @@ def check_call(call: Any, tool_names: frozenset[str], conn: sqlite3.Connection, 
         payload = run_tool(name, arguments, conn, today)
     except (tools.ToolInputError, TypeError) as error:
         return CallOutcome(name, False, False, False, _error(str(error)), arguments)
+    except (ValueError, OverflowError):
+        message = _error("The arguments are out of range.")
+        return CallOutcome(name, False, False, False, message, arguments)
     except sqlite3.Error:
         message = _error("The tool could not read the database.")
         return CallOutcome(name, False, False, False, message, arguments)
@@ -191,6 +212,11 @@ def looks_like_bad_call(content: str, tool_names: frozenset[str]) -> bool:
     return text.startswith("{") and any(name in text for name in tool_names)
 
 
+def _tool_use(outcome: CallOutcome, tool_names: frozenset[str]) -> ToolUse:
+    """A name the model made up is free model text, so it is not passed on."""
+    return ToolUse(outcome.name if outcome.name in tool_names else UNKNOWN_TOOL, outcome.valid)
+
+
 def _message_text(message: Record) -> str:
     content = message.get("content")
     return content if isinstance(content, str) else ""
@@ -229,9 +255,11 @@ async def answer_with_tools(
         calls = message.get("tool_calls") or []
         if not calls:
             return _final_answer(message, uses, tool_names)
+        if len(calls) > MAX_CALLS_PER_ROUND:
+            raise OllamaError(INVALID_RESPONSE)
         outcomes = [check_call(call, tool_names, conn, today) for call in calls]
         logger.debug("assistant tool round: %d call(s)", len(outcomes))
-        uses.extend(ToolUse(outcome.name or "unknown", outcome.valid) for outcome in outcomes)
+        uses.extend(_tool_use(outcome, tool_names) for outcome in outcomes)
         messages = [*messages, message, *(_tool_message(outcome) for outcome in outcomes)]
     message = await provider.chat_message(messages)
     return _final_answer(message, uses, tool_names)
