@@ -13,6 +13,7 @@ passed or not; it is off by default.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -60,6 +61,13 @@ SCORE_KEYS = (
 UNSCORED: Row = {**dict.fromkeys(SCORE_KEYS, None), "passed": False}
 
 
+def prompt_sha256(template: str) -> str:
+    return hashlib.sha256(template.encode("utf-8")).hexdigest()
+
+
+DEFAULT_PROMPT_SHA256 = prompt_sha256(me.TOOL_PROMPT)
+
+
 class EvalDatasetError(Exception):
     """The dataset, the results file or the run cannot be used. The message says what to fix."""
 
@@ -81,6 +89,14 @@ class Settings:
     temperature: float
     seed: int
     repeats: int
+    system_prompt: str | None = None  # None means TOOL_PROMPT; used in TOOLS mode only
+
+
+def settings_prompt_sha256(settings: Settings) -> str:
+    """Hash of the system prompt a TOOLS run sends: the file's template, or TOOL_PROMPT by default."""
+    if settings.system_prompt is None:
+        return DEFAULT_PROMPT_SHA256
+    return prompt_sha256(settings.system_prompt)
 
 
 def sampling_for(settings: Settings, job: Job) -> me.Sampling:
@@ -186,7 +202,7 @@ def _ask(client: httpx.Client, model: str, job: Job, settings: Settings, conn: s
     question = me.Question(
         record.id, record.question, bool(record.required_numbers_minor), record.expected_tool or ""
     )
-    dialogue = me.run_dialogue(ctx, model, question, sampling, history)
+    dialogue = me.run_dialogue(ctx, model, question, sampling, history, system_prompt=settings.system_prompt)
     return Turn(dialogue.answer, dialogue.outcomes, dialogue.rates, dialogue.messages, dialogue.tools)
 
 
@@ -214,6 +230,7 @@ def _row(
         "temperature": settings.temperature,
         "seed": settings.seed,
         "repeat": job.repeat,
+        "prompt_sha256": settings_prompt_sha256(settings) if job.mode == TOOLS else None,
         **scored,
     }
 
@@ -386,7 +403,7 @@ def _row_identity(row: Row) -> tuple[Any, ...]:
 
 def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any], settings: Settings) -> list[Row]:
     """On --resume keep finished rows (failed rows are retried) and refuse rows from another dataset hash,
-    temperature or seed. Otherwise refuse to overwrite a non-empty results file."""
+    temperature, seed or system prompt. Otherwise refuse to overwrite a non-empty results file."""
     if args.resume:
         prior = read_results(args.results)
         if any(row.get("dataset_hash") != stamp["dataset_hash"] for row in prior):
@@ -395,15 +412,33 @@ def _kept_rows(args: argparse.Namespace, stamp: dict[str, Any], settings: Settin
             raise EvalDatasetError("results were made at another temperature; use another --results file")
         if any(int(row.get("seed", SAMPLE_SEED)) != settings.seed for row in prior):
             raise EvalDatasetError("results were made with another seed; use another --results file")
+        current_prompt = settings_prompt_sha256(settings)
+        if any(
+            row.get("prompt_sha256", DEFAULT_PROMPT_SHA256) != current_prompt
+            for row in prior
+            if row["mode"] == TOOLS
+        ):
+            raise EvalDatasetError("results were made with another prompt; use another --results file")
         return [row for row in prior if row["error"] in (None, NOT_APPLICABLE)]
     if args.results.is_file() and args.results.stat().st_size > 0 and not args.force:
         raise EvalDatasetError("results file has rows; use --resume to continue or --force to overwrite")
     return []
 
 
+def _system_prompt(path: Path | None) -> str | None:
+    """The --system-prompt-file template, checked before any model call. None when no file is given."""
+    if path is None:
+        return None
+    try:
+        return me.load_prompt_template(path)
+    except ValueError as error:
+        raise EvalDatasetError(str(error)) from None
+
+
 def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
     """Rewrites the kept rows atomically, then appends one result line per (model, mode, record, repeat).
     With --save-trajectories, each passing run also appends a trajectory line."""
+    system_prompt = _system_prompt(args.system_prompt_file)
     records = select_records(
         load_records(args.data),
         args.limit,
@@ -427,7 +462,13 @@ def run_evaluation(args: argparse.Namespace, client: httpx.Client) -> None:
             'synthetic ("synthetic": true, or a generator_version)'
         )
     stamp = load_manifest(args.data)
-    settings = Settings(think=args.think, temperature=args.temperature, seed=args.seed, repeats=args.repeats)
+    settings = Settings(
+        think=args.think,
+        temperature=args.temperature,
+        seed=args.seed,
+        repeats=args.repeats,
+        system_prompt=system_prompt,
+    )
     kept = _kept_rows(args, stamp, settings)
     if kept and args.save_trajectories is not None:
         raise EvalDatasetError("trajectories must be saved in a fresh run; use --force")
@@ -666,6 +707,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--exclude-sample-per-intent",
         type=_positive_int,
         help="with --intent-quota, skip the records --sample-per-intent K (same --seed) would pick",
+    )
+    parser.add_argument(
+        "--system-prompt-file",
+        type=Path,
+        help="TOOLS-mode system prompt template from a UTF-8 file, with {today} and no other fields "
+        "(default: the built-in TOOL_PROMPT)",
     )
     parser.add_argument("--seed", type=int, default=SAMPLE_SEED, help="seed for sampling and repeats")
     parser.add_argument(

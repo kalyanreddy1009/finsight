@@ -399,3 +399,52 @@ def test_transcript_has_no_reasoning_when_thinking_is_off(ro: sqlite3.Connection
     handler, _ = scripted(text("No data."))
     dialogue = me.run_dialogue(context(handler, ro), "m1", question("bills"))
     assert all("reasoning_content" not in message for message in dialogue.messages)
+
+
+# ------------------------------------------------------------- system prompt
+
+
+def test_run_dialogue_without_a_system_prompt_sends_tool_prompt_formatted_with_today(
+    ro: sqlite3.Connection,
+) -> None:
+    handler, seen = scripted(text("No data."))
+    me.run_dialogue(context(handler, ro), "m1", question("bills"), system_prompt=None)
+    assert seen[0]["messages"][0] == {"role": "system", "content": me.TOOL_PROMPT.format(today="2026-11-16")}
+
+
+def test_run_dialogue_sends_a_custom_template_formatted_with_today(ro: sqlite3.Connection) -> None:
+    handler, seen = scripted(text("No data."))
+    me.run_dialogue(
+        context(handler, ro), "m1", question("bills"), system_prompt="Custom rules. Today is {today}."
+    )
+    assert seen[0]["messages"][0] == {"role": "system", "content": "Custom rules. Today is 2026-11-16."}
+
+
+def test_prompt_file_keeps_one_trailing_newline_only(tmp_path: Path) -> None:
+    path = tmp_path / "prompt.txt"
+    path.write_text("Rules for {today}.\n\n", encoding="utf-8")
+    assert me.load_prompt_template(path) == "Rules for {today}.\n"
+
+
+def test_prompt_file_without_a_trailing_newline_is_read_as_is(tmp_path: Path) -> None:
+    path = tmp_path / "prompt.txt"
+    path.write_text("Rules for {today}.", encoding="utf-8")
+    assert me.load_prompt_template(path) == "Rules for {today}."
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["No date here.\n", "Unknown {foo} in {today}.\n", "Stray { brace in {today}.\n", "Index {0} {today}\n"],
+)
+def test_prompt_file_that_does_not_format_with_today_is_rejected(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "prompt.txt"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="prompt template"):
+        me.load_prompt_template(path)
+
+
+def test_prompt_file_missing_the_today_placeholder_names_it(tmp_path: Path) -> None:
+    path = tmp_path / "prompt.txt"
+    path.write_text("No date here.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\{today\}"):
+        me.load_prompt_template(path)

@@ -4,6 +4,7 @@ No network: Ollama calls go through an httpx MockTransport. Each record gets a c
 """
 
 import argparse
+import hashlib
 import json
 import shutil
 from collections import Counter
@@ -51,6 +52,7 @@ ROW_KEYS = {
     "temperature",
     "repeat",
     "seed",
+    "prompt_sha256",
 }
 SPAN = {"start_date": "2026-11-01", "end_date": "2026-11-30"}
 
@@ -1201,3 +1203,111 @@ def test_a_decline_with_a_new_money_figure_is_not_a_decline() -> None:
         acceptable_tools=[],
     )
     assert result["decline_ok"] is False
+
+
+# ------------------------------------------------------------- system prompt file and prompt hash
+
+
+def tools_prompt_systems(seen: list[str]) -> Handler:
+    """Warm-up gets OK; each tool request records its system message and gets a plain answer."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request_body(request)
+        if "tools" not in body:
+            return answer("OK")
+        seen.append(body["messages"][0]["content"])
+        return answer("No data.")
+
+    return handler
+
+
+def test_system_prompt_file_is_the_system_message_in_tools_mode(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("Custom rules for {today}.\n", encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    systems: list[str] = []
+    run_eval(
+        tmp_path, data, tools_prompt_systems(systems), "--mode", "tools", "--system-prompt-file", str(prompt)
+    )
+    assert systems == ["Custom rules for 2026-11-16."]
+
+
+def test_without_a_prompt_file_tools_mode_sends_tool_prompt(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    systems: list[str] = []
+    run_eval(tmp_path, data, tools_prompt_systems(systems), "--mode", "tools")
+    assert systems == [me.TOOL_PROMPT.format(today="2026-11-16")]
+
+
+def test_tools_rows_carry_the_sha256_of_the_prompt_used(tmp_path: Path, ledger_template: Path) -> None:
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("Custom rules for {today}.\n", encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    default_row = run_eval(tmp_path, data, tools_prompt_systems([]), "--mode", "tools")[0]
+    assert default_row["prompt_sha256"] == hashlib.sha256(me.TOOL_PROMPT.encode("utf-8")).hexdigest()
+    custom = run_eval(
+        tmp_path,
+        data,
+        tools_prompt_systems([]),
+        "--mode",
+        "tools",
+        "--system-prompt-file",
+        str(prompt),
+        "--force",
+    )[0]
+    assert custom["prompt_sha256"] == hashlib.sha256(b"Custom rules for {today}.").hexdigest()
+
+
+def test_facts_rows_have_no_prompt_sha256(tmp_path: Path, ledger_template: Path) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    row = run_eval(tmp_path, data, answering("No data."), "--mode", "facts")[0]
+    assert row["prompt_sha256"] is None
+
+
+def test_resume_refuses_rows_made_with_another_prompt(tmp_path: Path, ledger_template: Path) -> None:
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("Custom rules for {today}.\n", encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, tools_prompt_systems([]), "--mode", "tools")
+    with pytest.raises(ed.EvalDatasetError, match="another prompt"):
+        run_eval(
+            tmp_path,
+            data,
+            tools_prompt_systems([]),
+            "--mode",
+            "tools",
+            "--resume",
+            "--system-prompt-file",
+            str(prompt),
+        )
+
+
+def test_resume_treats_tools_rows_without_a_prompt_hash_as_the_default_prompt(
+    tmp_path: Path, ledger_template: Path
+) -> None:
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    run_eval(tmp_path, data, tools_prompt_systems([]), "--mode", "tools")
+    results = tmp_path / "report.results.jsonl"
+    rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()]
+    results.write_text(
+        "".join(json.dumps({k: v for k, v in r.items() if k != "prompt_sha256"}) + "\n" for r in rows)
+    )
+    resumed = run_eval(tmp_path, data, tools_prompt_systems([]), "--mode", "tools", "--resume")
+    assert len(resumed) == 1
+
+
+def test_a_bad_prompt_file_is_refused_before_any_model_call(tmp_path: Path, ledger_template: Path) -> None:
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("No date here.\n", encoding="utf-8")
+    data = make_dataset(tmp_path, ledger_template, [record()])
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return answer("OK")
+
+    with pytest.raises(ed.EvalDatasetError, match="prompt template"):
+        run_eval(tmp_path, data, handler, "--mode", "tools", "--system-prompt-file", str(prompt))
+    assert requests == []

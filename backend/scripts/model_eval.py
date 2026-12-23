@@ -62,6 +62,7 @@ TOOL_PROMPT = (
     "instead. Call no tool for those. "
     "Today is {today}. Answer in plain text with no markdown, in under 120 words."
 )
+PROMPT_CHECK_DATE = "2000-01-01"
 TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
 TOOL_RESULT_MAX_CHARS = 12_000
 
@@ -459,18 +460,35 @@ def _finish(
     return Dialogue(content, tuple(outcomes), tuple(rates))
 
 
+def load_prompt_template(path: Path) -> str:
+    """A system prompt template from a file: UTF-8, one trailing newline removed. It must format with
+    ``today`` and nothing else, so a bad file fails here rather than in the middle of a run."""
+    text = path.read_text(encoding="utf-8")
+    template = text[:-1] if text.endswith("\n") else text
+    if "{today}" not in template:
+        raise ValueError(f"prompt template {path}: it must contain the {{today}} placeholder")
+    try:
+        template.format(today=PROMPT_CHECK_DATE)
+    except (KeyError, IndexError, ValueError) as error:
+        raise ValueError(f"prompt template {path}: {error}") from None
+    return template
+
+
 def run_dialogue(
     ctx: EvalContext,
     model: str,
     question: Question,
     sampling: Sampling | None = None,
     history: Sequence[Record] = (),
+    system_prompt: str | None = None,
 ) -> Dialogue:
     """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered.
-    Earlier chat turns in ``history`` go between the system prompt and the question."""
+    Earlier chat turns in ``history`` go between the system prompt and the question. ``system_prompt``
+    is a template with ``{today}``; None uses TOOL_PROMPT."""
     chosen = sampling or Sampling()
+    template = TOOL_PROMPT if system_prompt is None else system_prompt
     messages: list[Record] = [
-        {"role": "system", "content": TOOL_PROMPT.format(today=ctx.today.isoformat())},
+        {"role": "system", "content": template.format(today=ctx.today.isoformat())},
         *history,
         {"role": "user", "content": question.text},
     ]
