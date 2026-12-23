@@ -57,6 +57,7 @@ def test_credit_card_opening_balance_is_amount_owed(env: ApiEnv) -> None:
             "opening_balance_minor": 50_000,
             "opening_date": DAY,
         },
+        **key(),
     )["data"]
     assert created["account_class"] == "LIABILITY"
     assert created["current_balance_minor"] == -50_000
@@ -76,7 +77,7 @@ def test_credit_card_opening_balance_is_amount_owed(env: ApiEnv) -> None:
     ],
 )
 def test_account_create_validation(env: ApiEnv, body: dict) -> None:
-    response = env.client.post(f"{API}/accounts", json=body)
+    response = env.client.post(f"{API}/accounts", json=body, headers=key())
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
     assert env.client.get(f"{API}/accounts").json()["data"] == []

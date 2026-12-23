@@ -14,7 +14,7 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import chart
-from app.finance.ledger_service import LedgerService
+from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.finance.safe_to_spend import calculate_safe_to_spend_minor
 
 Record = dict[str, Any]
@@ -95,24 +95,100 @@ class OpeningBalance:
     on: date
 
 
+def _insert_with_opening(
+    conn: sqlite3.Connection, opening: OpeningBalance | None, fields: dict[str, Any]
+) -> str:
+    """Insert an account and, if given, its opening balance. Runs inside the caller's transaction."""
+    account_id = chart.create_account(conn, **fields)
+    if opening is not None:
+        signed = -opening.amount_minor if fields["account_class"] == "LIABILITY" else opening.amount_minor
+        LedgerService(conn).record_opening_balance(
+            account_id=account_id,
+            amount_minor=signed,
+            entry_date=opening.on,
+            idempotency_key=f"opening-balance:{account_id}",
+        )
+        conn.execute("UPDATE accounts SET opening_balance_minor = ? WHERE id = ?", (signed, account_id))
+    return account_id
+
+
 def create_account_with_opening(
     conn: sqlite3.Connection, opening: OpeningBalance | None, **fields: Any
 ) -> Record:
     """Create an account and, if given, its opening balance in one transaction."""
     with transaction(conn):
-        account_id = chart.create_account(conn, **fields)
-        if opening is not None:
-            signed = -opening.amount_minor if fields["account_class"] == "LIABILITY" else opening.amount_minor
-            LedgerService(conn).record_opening_balance(
-                account_id=account_id,
-                amount_minor=signed,
-                entry_date=opening.on,
-                idempotency_key=f"opening-balance:{account_id}",
-            )
-            conn.execute("UPDATE accounts SET opening_balance_minor = ? WHERE id = ?", (signed, account_id))
+        account_id = _insert_with_opening(conn, opening, fields)
     account = get_account(conn, account_id)
     assert account is not None
     return account
+
+
+def create_account_once(
+    conn: sqlite3.Connection,
+    idempotency_key: str,
+    request_hash: str,
+    opening: OpeningBalance | None,
+    **fields: Any,
+) -> Record:
+    """Create an account at most once per idempotency key, in one transaction.
+
+    The key lookup runs inside the write transaction, so concurrent requests with the same key
+    cannot both create an account. A replay with the same request hash returns the account the
+    first call created, in its current state. A replay with a different hash is a conflict.
+    """
+    with transaction(conn):
+        replay = conn.execute(
+            "SELECT request_hash, account_id FROM account_requests WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if replay is not None:
+            if replay["request_hash"] != request_hash:
+                raise IdempotencyConflictError("Idempotency key reused with different arguments.")
+            account_id = replay["account_id"]
+        else:
+            account_id = _insert_with_opening(conn, opening, fields)
+            conn.execute(
+                "INSERT INTO account_requests (idempotency_key, request_hash, account_id) VALUES (?, ?, ?)",
+                (idempotency_key, request_hash, account_id),
+            )
+    account = get_account(conn, account_id)
+    assert account is not None
+    return account
+
+
+class AccountNotEmptyError(Exception):
+    """An account with a non-zero balance cannot be closed."""
+
+
+def update_account(
+    conn: sqlite3.Connection, account_id: str, expected_version: int, changes: dict[str, Any]
+) -> Record | None:
+    """Apply account changes if the version still matches (atomic); None if unknown or hidden."""
+    with transaction(conn):
+        current = get_account(conn, account_id)
+        if current is None or current["account_subtype"] in HIDDEN_ACCOUNT_SUBTYPES:
+            return None
+        if current["version"] != expected_version:
+            raise VersionConflictError(current)
+        if changes.get("is_active") is False and current["current_balance_minor"] != 0:
+            raise AccountNotEmptyError()
+        merged = {**current, **changes}
+        conn.execute(
+            "UPDATE accounts SET name = ?, institution = ?, credit_limit_minor = ?, billing_day = ?, "
+            "due_day = ?, is_liquid = ?, is_active = ?, version = version + 1, "
+            "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+            (
+                merged["name"],
+                merged["institution"],
+                merged["credit_limit_minor"],
+                merged["billing_day"],
+                merged["due_day"],
+                merged["is_liquid"],
+                merged["is_active"],
+                account_id,
+            ),
+        )
+    return get_account(conn, account_id)
 
 
 # -------------------------------------------------------------- categories

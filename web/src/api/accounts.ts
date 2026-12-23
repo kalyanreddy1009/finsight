@@ -21,7 +21,7 @@ export async function listAccounts(): Promise<Account[]> {
   return data;
 }
 
-export async function createAccount(body: AccountCreateBody): Promise<Account> {
-  const { data } = await request<Account>("POST", "/accounts", { body });
+export async function createAccount(body: AccountCreateBody, idempotencyKey: string): Promise<Account> {
+  const { data } = await request<Account>("POST", "/accounts", { body, idempotencyKey });
   return data;
 }

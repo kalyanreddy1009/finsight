@@ -3,7 +3,7 @@ import { listSplits, type Split } from "../../api/splits";
 import type { Account } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Money } from "../../components/Money";
-import { assetAccounts } from "./accountOptions";
+import { activeAccounts, assetAccounts } from "./accountOptions";
 import { formatIsoDate } from "./format";
 import { LoadError } from "../../components/LoadError";
 import { RepaymentDialog } from "./RepaymentDialog";
@@ -43,7 +43,7 @@ export function SplitsSection({ accounts }: SplitsSectionProps) {
       </div>
       <RepaymentDialog
         split={active}
-        bankAccounts={assetAccounts(accounts)}
+        bankAccounts={assetAccounts(activeAccounts(accounts))}
         onClose={() => setActive(null)}
         onSettled={() => {
           setActive(null);
