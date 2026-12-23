@@ -134,7 +134,7 @@ def run_tool(
     arguments = {**server_defaults(name), **arguments}
     if name in TOOLS_WITH_TODAY:
         arguments = {**arguments, "today": today}
-    payload = with_zero_rows(name, getattr(tools, name)(conn, **arguments), question, conn)
+    payload = with_zero_rows(name, getattr(tools, name)(conn, **arguments), question, conn, today)
     return add_rupee_fields(_clean_names(payload))
 
 

@@ -6,7 +6,7 @@ question. Only those questions get a hint. Any other question is sent as the per
 
 import re
 from calendar import isleap
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
 
 from app.finance.insights import shift_month
@@ -122,17 +122,28 @@ def _date_hints(question: str, today: date) -> list[str]:
 
 
 def named_categories(question: str, names: Iterable[str]) -> list[str]:
-    """The category names that appear in the question as whole words."""
-    return [n for n in names if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", question, re.IGNORECASE)]
+    """The category names that appear in the question as whole words. Everyday words are left out, and so is
+    a name that only appears inside a longer one, such as Rent in "house rent"."""
+    spans = {
+        name: [
+            match.span() for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.IGNORECASE)
+        ]
+        for name in names
+        if name.casefold() not in _EVERYDAY_NAMES
+    }
+    every = [span for found in spans.values() for span in found]
+    return [name for name, found in spans.items() if any(not _inside_longer(span, every) for span in found)]
+
+
+def _inside_longer(span: tuple[int, int], others: Sequence[tuple[int, int]]) -> bool:
+    return any(a <= span[0] and span[1] <= b and b - a > span[1] - span[0] for a, b in others)
 
 
 def _listed_category(question: str, categories: Mapping[str, str]) -> str | None:
     """The one category whose transactions the question asks to list."""
     if _LISTING_RE.search(question) is None or _NOT_A_LIST_RE.search(question) is not None:
         return None
-    named = [
-        name for name in named_categories(question, categories) if name.casefold() not in _EVERYDAY_NAMES
-    ]
+    named = named_categories(question, categories)
     return named[0] if len(named) == 1 else None
 
 

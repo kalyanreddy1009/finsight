@@ -19,6 +19,7 @@ _NET_SPEND_SQL = (
     "JOIN journal_entries e ON e.id = l.journal_entry_id "
     "WHERE e.status = 'POSTED' AND l.account_id = ? AND e.entry_date BETWEEN ? AND ?"
 )
+_HAS_RECORDS_SQL = "SELECT 1 FROM journal_entries WHERE status = 'POSTED' AND entry_date <= ? LIMIT 1"
 
 
 def _period(name: str, payload: Record) -> tuple[str, str] | None:
@@ -29,18 +30,32 @@ def _period(name: str, payload: Record) -> tuple[str, str] | None:
     return None
 
 
-def with_zero_rows(name: str, payload: Record, question: str, conn: sqlite3.Connection) -> Record:
-    """The lookup result, plus a zero row for each category the question names that had no spending."""
+def with_zero_rows(
+    name: str, payload: Record, question: str, conn: sqlite3.Connection, today: date
+) -> Record:
+    """The lookup result, plus a zero row for each category the question names that had no spending.
+
+    A period that has not started, or that ends before the first record, gets no zero: nothing is known.
+    """
     period = _period(name, payload)
-    if period is None:
+    if period is None or period[0] > today.isoformat():
         return payload
     rows = conn.execute("SELECT id, name, ledger_account_id FROM categories WHERE category_type = 'EXPENSE'")
-    expense = {row["name"]: row for row in rows}
+    by_name: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        by_name.setdefault(row["name"].casefold(), []).append(row)
+    named = [by_name[key] for key in named_categories(question, by_name)]
+    if not named or conn.execute(_HAS_RECORDS_SQL, (period[1],)).fetchone() is None:
+        return payload
     listed = {item["category_id"] for item in payload["categories"]}
+    # Categories may share a name, so a zero needs every one of them to be empty.
     zero = [
-        {"category_id": expense[named]["id"], "name": clean_name(named), "spent_minor": 0, "share_bp": 0}
-        for named in named_categories(question, expense)
-        if expense[named]["id"] not in listed
-        and conn.execute(_NET_SPEND_SQL, (expense[named]["ledger_account_id"], *period)).fetchone()[0] == 0
+        {"category_id": same[0]["id"], "name": clean_name(same[0]["name"]), "spent_minor": 0, "share_bp": 0}
+        for same in named
+        if all(row["id"] not in listed and _net_spend(conn, row, period) == 0 for row in same)
     ]
     return {**payload, "categories": [*payload["categories"], *zero]} if zero else payload
+
+
+def _net_spend(conn: sqlite3.Connection, category: sqlite3.Row, period: tuple[str, str]) -> int:
+    return int(conn.execute(_NET_SPEND_SQL, (category["ledger_account_id"], *period)).fetchone()[0])

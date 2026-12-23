@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -5,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app.ai.tool_agent import run_tool
+from app.ai.tool_agent import run_tool, tool_dialogue, tool_specs
 from app.mcp.server import open_readonly
 from tests.api_helpers import ApiEnv, build_env
 
@@ -59,3 +60,42 @@ def test_a_category_with_more_refunds_than_spending_is_not_called_zero(env: ApiE
     response = env.client.post("/api/v1/transactions", json=body, headers={"Idempotency-Key": "refund-1"})
     assert response.status_code == 201
     assert "Rent" not in spent(run_tool("monthly_summary", {}, ro, TODAY, "rent this month?"))
+
+
+def test_a_shorter_name_inside_a_longer_one_gets_no_zero(env: ApiEnv, ro: Any) -> None:
+    env.category("House Rent")
+    result = run_tool("monthly_summary", {}, ro, TODAY, "How much was house rent this month?")
+    assert spent(result) == {"Food": "₹3,000.00", "House Rent": "₹0.00"}
+
+
+def test_categories_that_share_a_name_get_one_zero_only_when_all_are_empty(env: ApiEnv, ro: Any) -> None:
+    env.category("Fuel")
+    used = env.category("fuel")
+    question = "fuel this month?"
+    names = [c["name"] for c in run_tool("monthly_summary", {}, ro, TODAY, question)["categories"]]
+    assert len(names) == 2
+    bank = env.sql("SELECT id FROM accounts WHERE name = 'Bank'")[0][0]
+    env.expense(bank, used, 250_000, "2026-11-06")
+    assert spent(run_tool("monthly_summary", {}, ro, TODAY, question)) == {
+        "Food": "₹3,000.00",
+        "fuel": "₹2,500.00",
+    }
+
+
+@pytest.mark.parametrize("month", ["2026-12", "2027-01", "2019-01"])
+def test_no_zero_for_a_month_with_nothing_known(ro: Any, month: str) -> None:
+    assert spent(run_tool("monthly_summary", {"month": month}, ro, TODAY, "rent that month?")) == {}
+
+
+def test_an_everyday_word_is_not_taken_for_a_category(env: ApiEnv, ro: Any) -> None:
+    env.category("Other")
+    result = run_tool("monthly_summary", {}, ro, TODAY, "What other things did I buy?")
+    assert spent(result) == {"Food": "₹3,000.00"}
+
+
+def test_the_model_is_sent_the_zero(ro: Any) -> None:
+    dialogue = tool_dialogue(ro, TODAY, "total rent this month?", tool_specs())
+    next(dialogue)
+    call = {"function": {"name": "monthly_summary", "arguments": {}}}
+    request = dialogue.send({"role": "assistant", "content": "", "tool_calls": [call]})
+    assert spent(json.loads(request.messages[-1]["content"]))["Rent"] == "₹0.00"
