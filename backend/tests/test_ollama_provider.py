@@ -205,7 +205,7 @@ def test_chat_message_sends_tools_and_returns_the_message() -> None:
     assert body["tools"] == tools
     assert body["think"] is False
     assert body["stream"] is False
-    assert body["options"] == {"temperature": 0.2, "num_ctx": 8192}
+    assert body["options"] == {"temperature": 0, "seed": 42, "num_ctx": 8192}
     assert str(seen[0].url) == f"{URL}/api/chat"
 
 

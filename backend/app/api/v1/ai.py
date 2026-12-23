@@ -19,6 +19,7 @@ from app.api.envelope import ok
 from app.api.errors import ApiError
 from app.api.v1.schemas import ChatIn
 from app.core.config import Settings
+from app.database.session import connect
 from app.mcp import server as mcp_server
 
 logger = logging.getLogger("finsight.api")
@@ -128,6 +129,11 @@ def _chat_digest(question_length: int, tool_names: list[str]) -> str:
 
 def _open_tool_reader(settings: Settings) -> sqlite3.Connection:
     """A read-only connection for the tools, so the model's tool calls cannot write the ledger."""
+    if settings.db_driver == "sqlcipher":
+        # The MCP server's own opener has no key support, so open as the app does and then block writes.
+        conn = connect(settings.db_path, settings.db_key.get_secret_value() if settings.db_key else None)
+        conn.execute("PRAGMA query_only = ON")
+        return conn
     try:
         return mcp_server.open_readonly(mcp_server.resolve_db_path(settings))
     except mcp_server.DatabaseUnavailableError:

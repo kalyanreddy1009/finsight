@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -186,7 +187,7 @@ def test_chat_success_offers_the_tools_and_returns_tools_used(env: ApiEnv, fake:
     assert body["stream"] is False
     assert body["keep_alive"] == "2m"
     assert body["model"] == MODEL
-    assert body["options"] == {"temperature": 0.2, "num_ctx": 8192}
+    assert body["options"] == {"temperature": 0, "seed": 42, "num_ctx": 8192}
     assert "format" not in body
     offered = {tool["function"]["name"] for tool in body["tools"]}
     assert offered >= {"monthly_summary", "list_transactions"}
@@ -591,3 +592,25 @@ def test_second_request_is_refused_while_the_first_awaits_the_model(env: ApiEnv,
     assert outcome["first"].status_code == 200
     assert not ai_routes.AI_LOCK.locked()
     assert len(fake.chat_bodies()) == 1
+
+
+def test_tool_reader_for_an_encrypted_database_uses_the_key_and_refuses_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[tuple[str, str | None]] = []
+
+    def fake_connect(path: str, key: str | None) -> sqlite3.Connection:
+        opened.append((str(path), key))
+        return sqlite3.connect(":memory:")
+
+    monkeypatch.setattr(ai_routes, "connect", fake_connect)
+    db_path = str(tmp_path / "ledger.db")
+    settings = Settings(db_path=db_path, db_driver="sqlcipher", db_key="example-key")
+
+    reader = ai_routes._open_tool_reader(settings)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            reader.execute("CREATE TABLE t (id INTEGER)")
+    finally:
+        reader.close()
+    assert opened == [(db_path, "example-key")]

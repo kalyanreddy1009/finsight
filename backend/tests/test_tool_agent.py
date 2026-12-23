@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.ai import tool_agent
+from app.ai import ollama_provider, tool_agent
 from app.ai.ollama_provider import INVALID_RESPONSE, MODEL_MISSING, OllamaError, OllamaProvider
 from app.mcp.server import open_readonly
 from scripts import model_eval as me
@@ -178,3 +178,12 @@ def test_missing_model_surfaces_as_model_missing(ro: Any) -> None:
     with pytest.raises(OllamaError) as caught:
         run(provider_for(handler), ro)
     assert caught.value.kind == MODEL_MISSING
+
+
+def test_app_samples_tool_turns_exactly_as_the_eval_does() -> None:
+    sampling = me.Sampling()
+    assert (ollama_provider.TOOL_TEMPERATURE, ollama_provider.TOOL_SEED, ollama_provider.NUM_CTX) == (
+        sampling.temperature,
+        sampling.seed,
+        me.NUM_CTX,
+    )

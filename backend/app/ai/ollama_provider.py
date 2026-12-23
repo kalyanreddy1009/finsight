@@ -13,6 +13,9 @@ STATUS_TIMEOUT_SECONDS = 2.0
 MAX_RESPONSE_BYTES = 64 * 1024
 KEEP_ALIVE = "2m"
 TEMPERATURE = 0.2
+# Tool-calling turns use the sampling of scripts/model_eval.py, so what is scored is what ships.
+TOOL_TEMPERATURE = 0
+TOOL_SEED = 42
 # Facts prompts with the answer, and tool results, need more than 4096; 8192 fits a 4 GB GPU with qwen3.5:2b.
 NUM_CTX = 8192
 
@@ -119,6 +122,7 @@ class OllamaProvider:
         """The assistant message from one chat turn, optionally offering tools. Its shape is checked here."""
         self.ensure_local()
         payload = self._chat_payload(messages)
+        payload["options"] = {"temperature": TOOL_TEMPERATURE, "seed": TOOL_SEED, "num_ctx": NUM_CTX}
         if tools is not None:
             payload["tools"] = tools
         data = await self._request("POST", "/api/chat", payload, self.timeout_seconds)
