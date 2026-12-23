@@ -180,7 +180,7 @@ describe("add account", () => {
       account_subtype: "CASH",
       opening_balance_minor: 500050,
       opening_date: "2026-04-01",
-    });
+    }, expect.any(String));
   });
 });
 

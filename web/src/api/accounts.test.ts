@@ -25,9 +25,9 @@ describe("accounts API", () => {
     const body: AccountCreateBody = { name: "Card", account_subtype: "CREDIT_CARD", credit_limit_minor: 5000000 };
     requestMock.mockResolvedValue({ data: { id: "a2", ...body }, meta: null });
 
-    const created = await createAccount(body);
+    const created = await createAccount(body, "key-1");
 
-    expect(requestMock).toHaveBeenCalledWith("POST", "/accounts", { body });
+    expect(requestMock).toHaveBeenCalledWith("POST", "/accounts", { body, idempotencyKey: "key-1" });
     expect(created).toEqual({ id: "a2", ...body });
   });
 });

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { createAccount } from "../../api/accounts";
 import type { UserAccountSubtype } from "../../api/types";
 import { Button } from "../../components/Button";
@@ -31,6 +31,8 @@ interface AddAccountFormProps {
 
 // Mounted only while the dialog is open, so every opening starts from an empty form.
 function AddAccountForm({ onCancel, onCreated, onBusyChange }: AddAccountFormProps) {
+  // One key per attempt-until-success, so a retry after a lost response cannot duplicate the account.
+  const idempotencyKey = useRef(crypto.randomUUID());
   const [values, setValues] = useState<AccountFormValues>(EMPTY_ACCOUNT_FORM);
   const [errors, setErrors] = useState<AccountFormErrors>({});
   const [saving, setSaving] = useState(false);
@@ -56,7 +58,8 @@ function AddAccountForm({ onCancel, onCreated, onBusyChange }: AddAccountFormPro
     setSaving(true);
     setServerError(null);
     try {
-      await createAccount(body);
+      await createAccount(body, idempotencyKey.current);
+      idempotencyKey.current = crypto.randomUUID();
       onCreated();
     } catch (error) {
       setServerError(messageFor(error));
