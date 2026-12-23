@@ -70,13 +70,22 @@ _BUDGET_CATEGORIES_SQL = (
     "FROM budget_categories bc JOIN categories c ON c.id = bc.category_id "
     "WHERE bc.budget_id = ? ORDER BY c.name, c.id"
 )
-_TAX_TOTALS_SQL = (
-    "SELECT t.tax_section, COALESCE(SUM(t.user_share_minor), 0) AS total_minor, "
-    "COUNT(*) AS transaction_count FROM transactions t "
-    "JOIN journal_entries e ON e.id = t.journal_entry_id "
+_TAX_FROM_SQL = "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
+_TAX_WHERE_SQL = (
     "WHERE t.tax_section != 'NONE' AND t.transaction_type IN ('EXPENSE', 'INVESTMENT') "
     "AND t.review_status != 'SUPERSEDED' AND e.status = 'POSTED' "
-    "AND t.transaction_date BETWEEN ? AND ? GROUP BY t.tax_section ORDER BY t.tax_section"
+    "AND t.transaction_date BETWEEN ? AND ?"
+)
+_TAX_TOTALS_SQL = (
+    "SELECT t.tax_section, COALESCE(SUM(t.user_share_minor), 0) AS total_minor, "
+    f"COUNT(*) AS transaction_count {_TAX_FROM_SQL}{_TAX_WHERE_SQL} "  # noqa: S608
+    "GROUP BY t.tax_section ORDER BY t.tax_section"
+)
+_TAX_ITEMS_SQL = (
+    "SELECT t.tax_section, t.id AS transaction_id, t.transaction_date AS date, m.canonical_name AS merchant, "
+    "t.description, t.user_share_minor AS amount_minor "
+    f"{_TAX_FROM_SQL}LEFT JOIN merchants m ON m.id = t.merchant_id {_TAX_WHERE_SQL} "  # noqa: S608
+    "ORDER BY t.tax_section, t.transaction_date, t.id"
 )
 
 
@@ -377,4 +386,10 @@ def delete_recurring(conn: sqlite3.Connection, rule_id: str) -> bool:
 def tax_section_totals(conn: sqlite3.Connection, start: date, end: date) -> list[Record]:
     """Per tax section: summed user share and count, for POSTED, non-superseded (not reversed) rows."""
     rows = conn.execute(_TAX_TOTALS_SQL, (start.isoformat(), end.isoformat())).fetchall()
+    return [dict(r) for r in rows]
+
+
+def tax_items(conn: sqlite3.Connection, start: date, end: date) -> list[Record]:
+    """Itemised rows behind ``tax_section_totals``: the same filters, ordered by section, date, then id."""
+    rows = conn.execute(_TAX_ITEMS_SQL, (start.isoformat(), end.isoformat())).fetchall()
     return [dict(r) for r in rows]

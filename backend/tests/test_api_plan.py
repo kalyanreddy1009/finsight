@@ -797,3 +797,112 @@ def test_list_recurring_applies_the_rule_threshold(env: ApiEnv) -> None:
     with env.db() as conn:
         conn.execute("UPDATE recurring_rules SET price_creep_threshold_pct = 1.5 WHERE id = ?", (rule["id"],))
     assert env.client.get(f"{API}/recurring").json()["data"][0]["is_price_creep"] is True
+
+
+# ------------------------------------------------------- itemised tax report
+
+
+def itemised(env: ApiEnv, fy: int) -> dict[str, Any]:
+    response = env.client.get(f"{API}/tax/summary/{fy}")
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+def test_itemised_items_sum_to_section_totals_with_splits_and_reversals(env: ApiEnv) -> None:
+    account = bank(env)
+    dining = env.category("Dining")
+    split = env.expense(
+        account,
+        dining,
+        90_000,
+        "2026-06-01",
+        splits=[{"counterparty_name": "Asha", "owed_amount_minor": 30_000}],
+    )
+    tag_tax(env, split["id"], "80C")
+    plain = env.expense(account, dining, 4_000, "2026-06-02")
+    tag_tax(env, plain["id"], "80C")
+    reversed_tx = env.expense(account, dining, 7_000, "2026-06-03")
+    tag_tax(env, reversed_tx["id"], "80C")
+    reverse(env, reversed_tx["id"])
+
+    data = itemised(env, 2026)
+    section = data["sections"][0]
+    assert section["tax_section"] == "80C"
+    assert section["total_minor"] == 64_000
+    assert section["transaction_count"] == 2
+    assert [item["amount_minor"] for item in section["items"]] == [60_000, 4_000]
+    assert sum(item["amount_minor"] for item in section["items"]) == section["total_minor"]
+    assert data["total_minor"] == 64_000
+
+
+def test_itemised_items_are_ordered_by_date_then_transaction_id(env: ApiEnv) -> None:
+    account = bank(env)
+    dining = env.category("Dining")
+    ids = [
+        env.expense(account, dining, 1_000, day)["id"] for day in ["2026-07-02", "2026-07-01", "2026-07-02"]
+    ]
+    for tx_id in ids:
+        tag_tax(env, tx_id, "80D")
+
+    items = itemised(env, 2026)["sections"][0]["items"]
+    expected = sorted([("2026-07-02", ids[0]), ("2026-07-01", ids[1]), ("2026-07-02", ids[2])])
+    assert [(item["date"], item["transaction_id"]) for item in items] == expected
+
+
+def test_itemised_items_respect_fy_boundaries_for_31_march_and_1_april(env: ApiEnv) -> None:
+    account = bank(env)
+    dining = env.category("Dining")
+    for day in ["2026-03-31", "2026-04-01", "2027-03-31", "2027-04-01"]:
+        tag_tax(env, env.expense(account, dining, 1_000, day)["id"], "80C")
+
+    fy_2025 = itemised(env, 2025)["sections"][0]["items"]
+    fy_2026 = itemised(env, 2026)["sections"][0]["items"]
+    assert [item["date"] for item in fy_2025] == ["2026-03-31"]
+    assert [item["date"] for item in fy_2026] == ["2026-04-01", "2027-03-31"]
+
+
+def test_itemised_items_report_merchant_name_or_null_and_description(env: ApiEnv) -> None:
+    account = bank(env)
+    dining = env.category("Dining")
+    with_merchant = env.expense(account, dining, 2_500, "2026-08-01", description="Clinic visit")
+    tag_tax(env, with_merchant["id"], "80D")
+    env.sql("INSERT INTO merchants (id, canonical_name) VALUES ('m-clinic', 'City Clinic')")
+    env.sql("UPDATE transactions SET merchant_id = 'm-clinic' WHERE id = ?", (with_merchant["id"],))
+    without_merchant = env.expense(account, dining, 1_500, "2026-08-02", description="Pharmacy")
+    tag_tax(env, without_merchant["id"], "80D")
+
+    items = itemised(env, 2026)["sections"][0]["items"]
+    assert items == [
+        {
+            "transaction_id": with_merchant["id"],
+            "date": "2026-08-01",
+            "merchant": "City Clinic",
+            "description": "Clinic visit",
+            "amount_minor": 2_500,
+        },
+        {
+            "transaction_id": without_merchant["id"],
+            "date": "2026-08-02",
+            "merchant": None,
+            "description": "Pharmacy",
+            "amount_minor": 1_500,
+        },
+    ]
+
+
+def test_itemised_summary_of_a_year_without_tagged_rows_is_empty(env: ApiEnv) -> None:
+    data = itemised(env, 2030)
+    assert data["sections"] == []
+    assert data["total_minor"] == 0
+    assert data["start_date"] == "2030-04-01"
+    assert data["end_date"] == "2031-03-31"
+
+
+@pytest.mark.parametrize("fy", [1999, 2101])
+def test_itemised_summary_rejects_year_out_of_range(env: ApiEnv, fy: int) -> None:
+    assert env.client.get(f"{API}/tax/summary/{fy}").status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/tax/summary/2026", "/tax/summary/2026/export"])
+def test_itemised_tax_routes_reject_anonymous_requests(env: ApiEnv, path: str) -> None:
+    assert env.anon.get(f"{API}{path}").status_code == 401
