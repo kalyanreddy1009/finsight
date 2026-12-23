@@ -1,12 +1,16 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from starlette.requests import Request
 
+from app.api.deps import client_address, enforce_rate_limit
+from app.api.errors import ApiError
 from app.core import security
 from app.core.config import Settings
-from tests.api_helpers import API, ORIGIN, ApiEnv, build_env
+from tests.api_helpers import API, ApiEnv, build_env, make_client
 
 
 @dataclass
@@ -217,15 +221,21 @@ def test_ai_requests_count_only_against_the_ai_bucket(limited_env) -> None:
     assert write.status_code == 201
 
 
-def test_health_and_cors_preflight_are_exempt(limited_env) -> None:
+def test_health_is_exempt(limited_env) -> None:
     env, _ = limited_env(rate_limit_reads_per_minute=1)
-    preflight = {"Origin": ORIGIN, "Access-Control-Request-Method": "GET"}
 
     health = [env.anon.get(f"{API}/health").status_code for _ in range(3)]
-    options = [env.anon.options(f"{API}/auth/status", headers=preflight).status_code for _ in range(3)]
 
     assert health == [200, 200, 200]
-    assert all(status != 429 for status in options)
+
+
+def test_each_peer_address_has_its_own_budget(limited_env) -> None:
+    env, _ = limited_env(rate_limit_reads_per_minute=1)
+    other = make_client(env.app, address="10.0.0.2")
+
+    assert env.anon.get(f"{API}/auth/status").status_code == 200
+    assert env.anon.get(f"{API}/auth/status").status_code == 429
+    assert other.get(f"{API}/auth/status").status_code == 200
 
 
 def test_two_app_instances_keep_separate_limits(tmp_path: Path) -> None:
@@ -238,3 +248,94 @@ def test_two_app_instances_keep_separate_limits(tmp_path: Path) -> None:
 
     assert first.anon.get(f"{API}/auth/status").status_code == 429
     assert second.anon.get(f"{API}/auth/status").status_code == 200
+
+
+# ------------------------------------------------------------------ dependency-level tests
+
+
+def _request(method: str, path: str, root_path: str = "") -> Request:
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "root_path": root_path,
+        "headers": [],
+        "query_string": b"",
+        "client": ("10.0.0.1", 50000),
+    }
+    return Request(scope)
+
+
+def _enforce(request: Request, limiter: security.RateLimiter, settings: Settings) -> None:
+    enforce_rate_limit(request, client_address(request), settings, limiter)
+
+
+def test_options_preflight_is_never_counted() -> None:
+    limiter = security.RateLimiter(clock=FakeMonotonic())
+    settings = Settings(rate_limit_reads_per_minute=1, rate_limit_writes_per_minute=1)
+    request = _request("OPTIONS", "/api/v1/accounts")
+
+    for _ in range(3):
+        _enforce(request, limiter, settings)
+
+    assert limiter.tracked_keys == 0
+
+
+def test_get_ai_route_counts_as_a_read() -> None:
+    limiter = security.RateLimiter(clock=FakeMonotonic())
+    settings = Settings(rate_limit_reads_per_minute=1, rate_limit_ai_per_minute=1)
+    request = _request("GET", "/api/v1/ai/status")
+    _enforce(request, limiter, settings)
+
+    with pytest.raises(ApiError) as excinfo:
+        _enforce(request, limiter, settings)
+
+    assert excinfo.value.code == "RATE_LIMITED"
+
+
+def test_root_path_does_not_change_the_health_exemption() -> None:
+    limiter = security.RateLimiter(clock=FakeMonotonic())
+    settings = Settings(rate_limit_reads_per_minute=1)
+    health = _request("GET", "/proxy/api/v1/health", root_path="/proxy")
+    status = _request("GET", "/proxy/api/v1/auth/status", root_path="/proxy")
+
+    for _ in range(3):
+        _enforce(health, limiter, settings)
+    _enforce(status, limiter, settings)
+
+    with pytest.raises(ApiError):
+        _enforce(status, limiter, settings)
+
+
+def test_root_path_does_not_move_ai_requests_out_of_the_ai_bucket() -> None:
+    limiter = security.RateLimiter(clock=FakeMonotonic())
+    settings = Settings(rate_limit_ai_per_minute=1, rate_limit_writes_per_minute=100)
+    chat = _request("POST", "/proxy/api/v1/ai/chat", root_path="/proxy")
+
+    _enforce(chat, limiter, settings)
+
+    with pytest.raises(ApiError):
+        _enforce(chat, limiter, settings)
+
+
+# ------------------------------------------------------------------ limiter edge cases
+
+
+def test_least_recently_used_key_is_evicted_and_rejections_refresh_recency() -> None:
+    limiter, _ = _limiter(max_keys=2)
+    assert limiter.check("a", 1) is None
+    assert limiter.check("b", 1) is None
+    assert limiter.check("a", 1) is not None  # rejected, but a is now the most recent
+    assert limiter.check("c", 1) is None  # evicts b, the least recently used
+
+    assert limiter.check("a", 1) is not None  # a is still limited
+    assert limiter.tracked_keys == 2
+
+
+def test_concurrent_hits_on_one_key_allow_exactly_the_limit() -> None:
+    limiter, _ = _limiter()
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(lambda _: limiter.check("shared", 50), range(400)))
+
+    assert sum(result is None for result in results) == 50

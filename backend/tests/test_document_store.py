@@ -330,3 +330,37 @@ def test_swapping_two_files_contents_fails_to_load(store, store_root):
         store.load(first_relative, first_digest)
     with pytest.raises(DocumentStoreError):
         store.load(second_relative, second_digest)
+
+
+def _unwrap_data_key(blob: bytes, digest: str) -> bytes:
+    aad = digest.encode("ascii")
+    return AESGCM(MASTER_KEY).decrypt(blob[4:16], blob[16:64], b"finsight-doc-key" + aad)
+
+
+def test_wrapped_per_file_key_is_what_encrypts_the_content(store, store_root):
+    # Arrange
+    digest = _sha256_hex(CONTENT)
+    relative = store.save(CONTENT, digest)
+    blob = (store_root / relative).read_bytes()
+
+    # Act
+    data_key = _unwrap_data_key(blob, digest)
+    plaintext = AESGCM(data_key).decrypt(blob[64:76], blob[76:], b"FSD2" + digest.encode("ascii"))
+
+    # Assert
+    assert plaintext == CONTENT
+
+
+def test_each_save_is_encrypted_under_a_different_data_key(store, store_root):
+    # Arrange
+    digest = _sha256_hex(CONTENT)
+    relative = store.save(CONTENT, digest)
+    first_key = _unwrap_data_key((store_root / relative).read_bytes(), digest)
+
+    # Act
+    store.save(CONTENT, digest)
+    second_key = _unwrap_data_key((store_root / relative).read_bytes(), digest)
+
+    # Assert
+    assert first_key != second_key
+    assert len(first_key) == 32
