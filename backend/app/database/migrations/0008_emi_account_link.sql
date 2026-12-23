@@ -9,7 +9,7 @@ ALTER TABLE accounts ADD COLUMN emi_card_id TEXT REFERENCES accounts(id);
 UPDATE accounts SET emi_card_id = (
     SELECT c.id FROM accounts c
     WHERE c.name = substr(accounts.name, 1, length(accounts.name) - length(' EMI'))
-      AND c.id != accounts.id
+      AND c.account_subtype = 'CREDIT_CARD'
     ORDER BY c.created_at, c.id
     LIMIT 1
 )
