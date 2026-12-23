@@ -78,6 +78,11 @@ export function groupAccounts(accounts: readonly Account[]): AccountGroup[] {
   })).filter((group) => group.accounts.length > 0);
 }
 
+// Accounts a new entry may post to: a closed account takes no postings.
+export function activeAccounts(accounts: readonly Account[]): Account[] {
+  return accounts.filter((account) => account.is_active);
+}
+
 export function assetAccounts(accounts: readonly Account[]): Account[] {
   return accounts.filter((account) => account.account_class === "ASSET");
 }

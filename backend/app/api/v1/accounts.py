@@ -1,6 +1,5 @@
 import hashlib
 import json
-import re
 from typing import Annotated
 
 from fastapi import APIRouter, Header
@@ -15,11 +14,11 @@ from app.api.v1.schemas import (
     AccountIn,
     AccountPatchIn,
 )
+from app.api.versions import parse_if_match_version
 from app.finance import queries
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
-_VERSION_RE = re.compile(r'^(?:W/)?"?(\d{1,9})"?$')
 _NOT_NULLABLE = ("name", "is_liquid", "is_active")
 
 
@@ -63,15 +62,6 @@ async def create_account(body: AccountIn, conn: Conn, key: IdempotencyKey, _: De
     return ok(account)
 
 
-def _parse_version(if_match: str | None) -> int:
-    if if_match is None:
-        raise ApiError(428, "PRECONDITION_REQUIRED", "The If-Match header (account version) is required.")
-    match = _VERSION_RE.match(if_match.strip())
-    if match is None:
-        raise ApiError(400, "INVALID_IF_MATCH", "If-Match must be the account version number.")
-    return int(match.group(1))
-
-
 @router.patch("/{account_id}")
 async def patch_account(
     account_id: str,
@@ -80,12 +70,14 @@ async def patch_account(
     _: DeviceId,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict:
-    version = _parse_version(if_match)
+    version = parse_if_match_version(if_match, "account")
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
         raise ApiError(422, "VALIDATION_ERROR", "Provide at least one account field to change.")
     if any(name in changes and changes[name] is None for name in _NOT_NULLABLE):
         raise ApiError(422, "VALIDATION_ERROR", "name, is_liquid and is_active cannot be null.")
+    if "name" in changes and not changes["name"].strip():
+        raise ApiError(422, "VALIDATION_ERROR", "Account name must not be empty.")
     try:
         record = queries.update_account(conn, account_id, version, changes)
     except queries.VersionConflictError as conflict:

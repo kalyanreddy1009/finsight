@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { uploadStatement, type StatementKind } from "../../api/statements";
 import type { Account } from "../../api/types";
+import { activeAccounts } from "./accountOptions";
 import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
 import { SelectField } from "../../components/SelectField";
@@ -23,7 +24,7 @@ export function UploadStatementDialog({ open, accounts, onClose, onUploaded }: U
   return (
     <Dialog open={open} title="Upload Statement" onClose={onClose} busy={busy}>
       {open ? (
-        <UploadForm accounts={accounts} onCancel={onClose} onUploaded={onUploaded} onBusyChange={setBusy} />
+        <UploadForm accounts={activeAccounts(accounts)} onCancel={onClose} onUploaded={onUploaded} onBusyChange={setBusy} />
       ) : null}
     </Dialog>
   );

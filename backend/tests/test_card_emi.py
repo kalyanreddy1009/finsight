@@ -204,3 +204,45 @@ def test_bank_emi_rows_are_not_card_emi_rows(conn, store):
     result = stage(conn, store, bank, [(day(5), "EMI CONVERSION", 0, 1_000)])
     (row,) = rows_of(conn, result.statement_id)
     assert row["emi_kind"] is None
+
+
+# ------------------------------------------------------- link by id (review fix 1 and 3)
+
+
+def convert_again(conn, store, card):
+    rows = [(day(6), "ZARA PURCHASE", PURCHASE, 0), (day(8), "EMI CONVERSION ZARA", 0, PURCHASE)]
+    result = card_stage(conn, store, card, rows, owed_open=0, owed_close=0)
+    commit(conn, result.statement_id)
+    return result
+
+
+def test_renaming_card_and_emi_account_keeps_the_same_emi_account(conn, store, card):
+    convert(conn, store, card)
+    emi_id = emi_account(conn)["id"]
+    conn.execute("UPDATE accounts SET name = 'Renamed Card' WHERE id = ?", (card,))
+    conn.execute("UPDATE accounts SET name = 'Loan Renamed' WHERE id = ?", (emi_id,))
+    assert card_emi.find_emi_account(conn, card) == emi_id
+    assert card_emi.ensure_emi_account(conn, card) == emi_id
+    assert card_emi.emi_owed_minor(conn, emi_id) == PURCHASE
+    convert_again(conn, store, card)
+    assert balance(conn, emi_id) == -2 * PURCHASE
+    count = conn.execute("SELECT COUNT(*) FROM accounts WHERE emi_card_id = ?", (card,)).fetchone()[0]
+    assert count == 1
+    assert_clean(conn)
+
+
+def test_ensure_reopens_a_closed_emi_account_so_the_next_conversion_commits(conn, store, card):
+    convert(conn, store, card)
+    emi_id = emi_account(conn)["id"]
+    conn.execute("UPDATE accounts SET is_active = 0 WHERE id = ?", (emi_id,))
+    before = conn.execute("SELECT version FROM accounts WHERE id = ?", (emi_id,)).fetchone()[0]
+    assert card_emi.ensure_emi_account(conn, card) == emi_id
+    reopened = conn.execute(
+        "SELECT is_active, version, updated_at FROM accounts WHERE id = ?", (emi_id,)
+    ).fetchone()
+    assert reopened["is_active"] == 1
+    assert reopened["version"] == before + 1
+    assert reopened["updated_at"] is not None
+    convert_again(conn, store, card)
+    assert balance(conn, emi_id) == -2 * PURCHASE
+    assert_clean(conn)

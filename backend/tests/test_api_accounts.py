@@ -1,3 +1,4 @@
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -6,7 +7,7 @@ import pytest
 from httpx import Response
 
 from app.finance import queries
-from tests.api_helpers import API, ApiEnv, build_env
+from tests.api_helpers import API, ApiEnv, build_env, key, make_client
 
 DAY = "2026-11-12"
 CARD = {"name": "Card", "account_subtype": "CREDIT_CARD", "credit_limit_minor": 5_000_000, "due_day": 5}
@@ -251,3 +252,67 @@ def test_list_includes_due_day(env: ApiEnv) -> None:
     create(env, CARD, "k-17")
     listed = next(a for a in env.client.get(f"{API}/accounts").json()["data"] if a["name"] == "Card")
     assert listed["due_day"] == 5
+
+
+# ------------------------------------------------ review fixes 2, 5, 7 and the emi_card_id rule
+
+
+def test_emi_card_link_is_not_exposed_in_the_api(env: ApiEnv) -> None:
+    create(env, CARD, "k-emi")
+    listed = env.client.get(f"{API}/accounts").json()["data"]
+    assert all("emi_card_id" not in account for account in listed)
+
+
+def test_blank_name_is_rejected_on_create_and_on_patch(env: ApiEnv) -> None:
+    created = create(env, {**CARD, "name": "   "}, "k-blank")
+    assert created.status_code == 422
+    assert created.json()["error"]["code"] == "VALIDATION_ERROR"
+    account_id = create(env, CARD, "k-blank-2").json()["data"]["id"]
+    response = patch(env, account_id, {"name": "   "})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert record(env, account_id)["name"] == "Card"
+
+
+def test_reversing_an_entry_on_a_closed_account_is_rejected_until_reopened(env: ApiEnv) -> None:
+    bank = env.account("Bank", "BANK_SAVINGS", opening_balance_minor=10_000, opening_date=DAY)
+    category = env.category("Food")
+    spend = env.expense(bank, category, 10_000, DAY)
+    assert record(env, bank)["current_balance_minor"] == 0
+    assert patch(env, bank, {"is_active": False}, version="1").status_code == 200
+    entries_before = env.sql("SELECT COUNT(*) AS n FROM journal_entries")[0]["n"]
+
+    rejected = env.client.post(
+        f"{API}/transactions/{spend['id']}/reverse", json={"transaction_date": DAY}, headers=key()
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["message"] == "Reopen the account before reversing this entry."
+    assert env.sql("SELECT COUNT(*) AS n FROM journal_entries")[0]["n"] == entries_before
+    assert record(env, bank)["current_balance_minor"] == 0
+
+    assert patch(env, bank, {"is_active": True}, version="2").status_code == 200
+    reversed_ok = env.client.post(
+        f"{API}/transactions/{spend['id']}/reverse", json={"transaction_date": DAY}, headers=key()
+    )
+    assert reversed_ok.status_code == 201
+    assert record(env, bank)["current_balance_minor"] == 10_000
+
+
+def test_two_threads_posting_the_same_key_create_exactly_one_account(env: ApiEnv) -> None:
+    barrier = threading.Barrier(2)
+    responses: list[Response] = []
+
+    def post_once() -> None:
+        client = make_client(env.app)
+        client.headers["Authorization"] = f"Bearer {env.token}"
+        barrier.wait()
+        responses.append(client.post(f"{API}/accounts", json=CARD, headers={"Idempotency-Key": "race"}))
+
+    threads = [threading.Thread(target=post_once) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(r.status_code for r in responses) == [201, 201]
+    assert len({r.json()["data"]["id"] for r in responses}) == 1
+    assert len(rows(env, "Card")) == 1

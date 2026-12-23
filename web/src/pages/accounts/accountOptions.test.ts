@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import type { Account } from "../../api/types";
+import { activeAccounts, assetAccounts } from "./accountOptions";
+
+function account(overrides: Partial<Account>): Account {
+  return {
+    id: "a1",
+    name: "HDFC Savings",
+    account_class: "ASSET",
+    account_subtype: "BANK_SAVINGS",
+    institution: "HDFC",
+    currency: "INR",
+    opening_balance_minor: 0,
+    current_balance_minor: 0,
+    credit_limit_minor: null,
+    billing_day: null,
+    due_day: null,
+    is_liquid: true,
+    is_active: true,
+    version: 1,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  } as Account;
+}
+
+describe("account picker filters", () => {
+  const open = account({ id: "open" });
+  const closedBank = account({ id: "closed-bank", is_active: false });
+  const closedCard = account({
+    id: "closed-card",
+    account_class: "LIABILITY",
+    account_subtype: "CREDIT_CARD",
+    is_active: false,
+  });
+
+  it("activeAccounts drops closed accounts of every class", () => {
+    expect(activeAccounts([open, closedBank, closedCard])).toEqual([open]);
+  });
+
+  it("assetAccounts used for the bank pickers never offers a closed bank account", () => {
+    expect(assetAccounts(activeAccounts([open, closedBank, closedCard]))).toEqual([open]);
+  });
+});

@@ -1,4 +1,3 @@
-import re
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
@@ -19,6 +18,7 @@ from app.api.v1.schemas import (
     TransactionPatchIn,
     TransferIn,
 )
+from app.api.versions import parse_if_match_version
 from app.finance import queries
 from app.finance.ledger_service import LedgerService, SplitShareSpec
 
@@ -26,7 +26,6 @@ router = APIRouter(prefix="/transactions", tags=["transactions"])
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
-_VERSION_RE = re.compile(r'^(?:W/)?"?(\d{1,9})"?$')
 
 
 def _split_specs(splits: list[SplitShareIn]) -> list[SplitShareSpec]:
@@ -57,15 +56,6 @@ def _post(ledger: LedgerService, body: ExpenseIn | IncomeIn | TransferIn | Refun
     return ledger.record_refund(
         dest_account_id=body.account_id, original_transaction_id=body.original_transaction_id, **common
     )
-
-
-def _parse_version(if_match: str | None) -> int:
-    if if_match is None:
-        raise ApiError(428, "PRECONDITION_REQUIRED", "The If-Match header (transaction version) is required.")
-    match = _VERSION_RE.match(if_match.strip())
-    if match is None:
-        raise ApiError(400, "INVALID_IF_MATCH", "If-Match must be the transaction version number.")
-    return int(match.group(1))
 
 
 @router.get("")
@@ -112,7 +102,7 @@ async def patch_transaction(
     _: DeviceId,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict:
-    version = _parse_version(if_match)
+    version = parse_if_match_version(if_match, "transaction")
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
         raise ApiError(422, "VALIDATION_ERROR", "Provide at least one of notes, tax_section, category_id.")

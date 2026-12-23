@@ -13,6 +13,7 @@ export function AccountRow({ account }: { account: Account }) {
       <div className="account-main">
         <span className="row-title">{account.name}</span>
         <span className="caption">{utilisation ? utilisation.text : institutionOrType(account)}</span>
+        {account.is_active ? null : <span className="caption">Closed</span>}
       </div>
       <span className="account-balance">
         <Money minor={owed ? Math.abs(account.current_balance_minor) : account.current_balance_minor} />
