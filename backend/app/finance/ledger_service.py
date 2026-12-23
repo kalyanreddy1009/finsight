@@ -6,6 +6,8 @@ Convention: ``accounts.current_balance_minor`` equals the sum of that account's 
 lines (debit positive), so liabilities and income accounts run negative.
 """
 
+import hashlib
+import json
 import sqlite3
 import uuid
 from collections.abc import Callable
@@ -22,6 +24,7 @@ MAX_AMOUNT_MINOR = 10**15
 _INT64_MAX = 2**63 - 1
 _LINE_PREFIX = "line:"
 _CONFLICT_MESSAGE = "Idempotency key reused with different arguments."
+_SPLIT_HASH_KEY = "split_request_hash"
 
 
 class IdempotencyConflictError(ValueError):
@@ -78,6 +81,7 @@ class PostingPlan:
     default_description: str
     reverses_journal_entry_id: str | None = None
     after: Callable[[str], None] | None = None
+    split_request_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +122,20 @@ def _check_date(value: object, name: str) -> date:
     if not isinstance(value, date):
         raise TypeError(f"{name} must be a date.")
     return value
+
+
+def _split_request_hash(category_id: str, specs: tuple[SplitShareSpec, ...]) -> str | None:
+    """Fingerprint of a split expense request, independent of the order of its splits."""
+    if not specs:
+        return None
+    splits = sorted(
+        ([spec.counterparty_name, spec.counterparty_vpa, spec.owed_amount_minor] for spec in specs),
+        key=lambda split: (split[0], split[1] is not None, split[1] or "", split[2]),
+    )
+    canonical = json.dumps(
+        {"category_id": category_id, "splits": splits}, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _check_splits(splits: list[SplitShareSpec] | None, total_minor: int) -> tuple[SplitShareSpec, ...]:
@@ -215,6 +233,7 @@ class LedgerService:
         _check_date(tx_date, "tx_date")
         specs = _check_splits(splits, amount_minor)
         owed = sum(spec.owed_amount_minor for spec in specs)
+        request_hash = _split_request_hash(category_id, specs)
         meta = EntryMeta(
             statement_id, external_reference, dedup_fingerprint, description, clean_description,
             merchant_id, is_provisional,
@@ -246,6 +265,7 @@ class LedgerService:
                 meta=meta,
                 default_description="Expense",
                 after=lambda tx_id: self._insert_splits(tx_id, specs),
+                split_request_hash=request_hash,
             )
 
         identity = {
@@ -258,6 +278,9 @@ class LedgerService:
         if owed > 0:
             # Splits can be edited later, so match the pending line as first posted instead.
             identity[f"{_LINE_PREFIX}{seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID}"] = owed
+        if request_hash is not None:
+            # Split rows and the category can be edited later, so compare the request as first posted.
+            identity[_SPLIT_HASH_KEY] = request_hash
         return self._run(idempotency_key, build, identity)
 
     def record_income(
@@ -641,7 +664,15 @@ class LedgerService:
 
     def _matches_identity(self, existing: sqlite3.Row, identity: dict[str, object]) -> bool:
         for key, expected in identity.items():
-            if key.startswith(_LINE_PREFIX):
+            if key == _SPLIT_HASH_KEY:
+                # NULL means the entry predates migration 0010, so only a stored hash can conflict.
+                stored = self.conn.execute(
+                    "SELECT split_request_hash FROM journal_entries WHERE id = ?",
+                    (existing["journal_entry_id"],),
+                ).fetchone()[0]
+                if stored is not None and stored != expected:
+                    return False
+            elif key.startswith(_LINE_PREFIX):
                 found = self.conn.execute(
                     "SELECT 1 FROM journal_lines WHERE journal_entry_id = ? AND account_id = ? "
                     "AND signed_amount_minor = ?",
@@ -668,6 +699,12 @@ class LedgerService:
                 plan.idempotency_key,
             ),
         )
+        if plan.split_request_hash is not None:
+            # Set while still a draft. Unsplit entries skip this, so their INSERT is unchanged.
+            self.conn.execute(
+                "UPDATE journal_entries SET split_request_hash = ? WHERE id = ?",
+                (plan.split_request_hash, entry_id),
+            )
         for line in plan.lines:
             self._insert_line(entry_id, line)
         tx_id = self._insert_transaction(entry_id, plan)

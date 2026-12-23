@@ -10,7 +10,7 @@ import pytest
 from app.database import seed
 from app.database.migrate import MIGRATIONS_DIR, apply_migrations
 from app.database.session import connect, transaction
-from app.finance import chart
+from app.finance import chart, ledger_service
 from app.finance.ledger_service import (
     MAX_AMOUNT_MINOR,
     IdempotencyConflictError,
@@ -1197,7 +1197,7 @@ def test_migration_0009_keeps_existing_adjustments_unlinked(tmp_path: Path) -> N
     conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (adjustment,))
     conn.commit()
 
-    assert apply_migrations(conn) == ["0009_adjustment_link"]
+    assert apply_migrations(conn) == ["0009_adjustment_link", "0010_split_request_hash"]
     linked = conn.execute(
         "SELECT adjusts_transaction_id FROM journal_entries WHERE id = ?", (adjustment,)
     ).fetchone()[0]
@@ -1343,7 +1343,7 @@ def test_migration_0009_links_existing_category_edits_only(tmp_path: Path) -> No
         conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (entry,))
     conn.commit()
 
-    assert apply_migrations(conn) == ["0009_adjustment_link"]
+    assert apply_migrations(conn) == ["0009_adjustment_link", "0010_split_request_hash"]
     linked = dict(
         conn.execute(
             "SELECT idempotency_key, adjusts_transaction_id FROM journal_entries "
@@ -1354,3 +1354,105 @@ def test_migration_0009_links_existing_category_edits_only(tmp_path: Path) -> No
     assert linked == {category_edit: tx, unknown_edit: None, "old-adjustment": None}
     assert LedgerService(conn).verify_integrity().is_clean
     conn.close()
+
+
+# ------------------------------------------------------------- split retry identity
+
+
+def _split_retry(
+    w: World, key: str, specs: list[SplitShareSpec], amount: int = 100000, category: str | None = None
+) -> str:
+    return w.svc.record_expense(
+        source_account_id=w.bank_a, category_id=category or w.dining, amount_minor=amount,
+        tx_date=DAY, idempotency_key=key, splits=specs,
+    )  # fmt: skip
+
+
+def _original_splits() -> list[SplitShareSpec]:
+    return [SplitShareSpec("Asha", "asha@upi", 40000), SplitShareSpec("Ravi", None, 40000)]
+
+
+def _assert_split_retry_conflicts(
+    w: World, specs: list[SplitShareSpec], amount: int = 100000, category: str | None = None
+) -> None:
+    before = counts(w.conn)
+    with pytest.raises(IdempotencyConflictError):
+        _split_retry(w, "orig", specs, amount, category)
+    assert counts(w.conn) == before
+
+
+def test_split_retry_with_same_splits_replays_same_id(world: World) -> None:
+    tx = _split_retry(world, "orig", _original_splits())
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", _original_splits()) == tx
+    assert counts(world.conn) == before
+
+
+def test_split_retry_with_splits_in_other_order_replays_same_id(world: World) -> None:
+    tx = _split_retry(world, "orig", _original_splits())
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", list(reversed(_original_splits()))) == tx
+    assert counts(world.conn) == before
+
+
+def test_split_retry_with_same_total_and_different_person_conflicts(world: World) -> None:
+    _split_retry(world, "orig", _original_splits())
+    _assert_split_retry_conflicts(
+        world, [SplitShareSpec("Asha", "asha@upi", 40000), SplitShareSpec("Mira", None, 40000)]
+    )
+
+
+def test_split_retry_with_same_person_and_different_vpa_conflicts(world: World) -> None:
+    _split_retry(world, "orig", _original_splits())
+    _assert_split_retry_conflicts(
+        world, [SplitShareSpec("Asha", "asha@bank", 40000), SplitShareSpec("Ravi", None, 40000)]
+    )
+
+
+def test_split_retry_with_same_total_divided_differently_conflicts(world: World) -> None:
+    _split_retry(world, "orig", _original_splits())
+    _assert_split_retry_conflicts(
+        world, [SplitShareSpec("Asha", "asha@upi", 30000), SplitShareSpec("Ravi", None, 50000)]
+    )
+
+
+def test_split_retry_equal_to_full_amount_with_other_category_conflicts(world: World) -> None:
+    travel, _ = other_category(world)
+    _split_retry(world, "orig", one_split("Asha", 100000))
+    _assert_split_retry_conflicts(world, one_split("Asha", 100000), category=travel)
+
+
+def test_split_retry_after_replace_splits_replays_same_id(world: World) -> None:
+    tx = _split_retry(world, "orig", _original_splits())
+    world.svc.replace_splits(tx, one_split("Asha", 30000), "edit")
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", _original_splits()) == tx
+    assert counts(world.conn) == before
+
+
+def test_split_retry_after_recategorize_replays_same_id(world: World) -> None:
+    travel, _ = other_category(world)
+    tx = _split_retry(world, "orig", one_split("Asha", 100000))
+    world.svc.recategorize(tx, travel, "rc")
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", one_split("Asha", 100000)) == tx
+    assert counts(world.conn) == before
+
+
+def test_split_retry_replays_entry_without_stored_hash(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_hash = ledger_service._split_request_hash
+    calls: list[str] = []
+
+    def hash_missing_on_first_call(category_id: str, specs: tuple[SplitShareSpec, ...]) -> str | None:
+        calls.append(category_id)
+        return None if len(calls) == 1 else real_hash(category_id, specs)
+
+    monkeypatch.setattr(ledger_service, "_split_request_hash", hash_missing_on_first_call)
+    tx = _split_retry(world, "orig", _original_splits())
+    stored = world.conn.execute(
+        "SELECT split_request_hash FROM journal_entries WHERE id = ?", (entry_id(world.conn, tx),)
+    ).fetchone()[0]
+    assert stored is None
+    before = counts(world.conn)
+    assert _split_retry(world, "orig", one_split("Mira", 80000)) == tx
+    assert counts(world.conn) == before
