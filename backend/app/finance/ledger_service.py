@@ -482,24 +482,23 @@ class LedgerService:
             identity,
         )
 
-    def recategorize(
-        self, transaction_id: str, new_category_id: str, entry_date: date, idempotency_key: str
-    ) -> str:
+    def recategorize(self, transaction_id: str, new_category_id: str, idempotency_key: str) -> str:
         """Move the user's share of an EXPENSE/INCOME transaction to another category.
 
-        Posts a balanced STANDARD adjustment entry (no new ``transactions`` row) and repoints the
-        transaction. Returns ``transaction_id``; the same category or a replayed key is a no-op.
+        Posts a balanced STANDARD adjustment entry (no new ``transactions`` row), dated by
+        ``_adjustment_date``, and repoints the transaction. Returns ``transaction_id``; the same
+        category or a replayed key is a no-op.
         """
-        _check_date(entry_date, "entry_date")
         if not isinstance(idempotency_key, str) or not idempotency_key:
             raise ValueError("idempotency_key must be a non-empty string.")
         with transaction(self.conn):
             adjustment = self.conn.execute(
-                "SELECT id, entry_type, entry_date FROM journal_entries WHERE idempotency_key = ?",
+                "SELECT id, entry_type, adjusts_transaction_id FROM journal_entries "
+                "WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
             if adjustment is not None:
-                self._check_adjustment_replay(adjustment, transaction_id, new_category_id, entry_date)
+                self._check_adjustment_replay(adjustment, transaction_id, new_category_id)
                 return transaction_id
             original = self._recategorizable(transaction_id)
             if original["category_id"] == new_category_id:
@@ -512,7 +511,12 @@ class LedgerService:
                     LineSpec(old_ledger, -moved, "Recategorized from"),
                     LineSpec(new_ledger, moved, "Recategorized to"),
                 )
-                self._post_adjustment(entry_date, idempotency_key, transaction_id, lines)
+                self._post_adjustment(
+                    self._adjustment_date(transaction_id, original["transaction_date"]),
+                    idempotency_key,
+                    transaction_id,
+                    lines,
+                )
             self.conn.execute(
                 "UPDATE transactions SET category_id = ?, counterparty_account_id = ?, "
                 "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -523,7 +527,7 @@ class LedgerService:
     def replace_splits(self, transaction_id: str, splits: list[SplitShareSpec], idempotency_key: str) -> str:
         """Replace the reimbursable splits of an EXPENSE, moving the user's share to match.
 
-        The adjustment is dated with the expense, so an edit restates that expense's month. Posts a
+        The adjustment is dated by ``_adjustment_date``, so an edit counts in the expense's month. Posts a
         balanced STANDARD adjustment entry only when the user's share changes, then rewrites the
         ``reimbursable_splits`` rows. Returns ``transaction_id``. Version checks belong to the caller.
         """
@@ -540,7 +544,10 @@ class LedgerService:
                     LineSpec(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID, -moved, "Split changed"),
                 )
                 self._post_adjustment(
-                    date.fromisoformat(current["transaction_date"]), idempotency_key, transaction_id, lines
+                    self._adjustment_date(transaction_id, current["transaction_date"]),
+                    idempotency_key,
+                    transaction_id,
+                    lines,
                 )
             self.conn.execute("DELETE FROM reimbursable_splits WHERE transaction_id = ?", (transaction_id,))
             self._insert_splits(transaction_id, specs)
@@ -551,9 +558,7 @@ class LedgerService:
             )
         return transaction_id
 
-    def _check_adjustment_replay(
-        self, entry: sqlite3.Row, transaction_id: str, new_category_id: str, entry_date: date
-    ) -> None:
+    def _check_adjustment_replay(self, entry: sqlite3.Row, transaction_id: str, new_category_id: str) -> None:
         tx = self.conn.execute(
             "SELECT transaction_type, user_share_minor FROM transactions WHERE id = ?", (transaction_id,)
         ).fetchone()
@@ -565,7 +570,9 @@ class LedgerService:
             "AND ABS(signed_amount_minor) = ?",
             (entry["id"], new_ledger, tx["user_share_minor"]),
         ).fetchone()
-        if entry["entry_type"] != "STANDARD" or entry["entry_date"] != entry_date.isoformat() or not moved:
+        linked = entry["adjusts_transaction_id"]
+        other_transaction = linked is not None and linked != transaction_id
+        if entry["entry_type"] != "STANDARD" or other_transaction or not moved:
             raise IdempotencyConflictError(_CONFLICT_MESSAGE)
 
     # ------------------------------------------------------------------- reads
@@ -669,6 +676,19 @@ class LedgerService:
             plan.after(tx_id)
         return tx_id
 
+    def _adjustment_date(self, transaction_id: str, transaction_date: str) -> date:
+        """Date for a correction to this transaction: its own date, or a later one if an older edit was.
+
+        A category edit posted in a later month moved the user's share into the new category from that
+        date, so the next correction must not be dated earlier, or that category would go negative in
+        between.
+        """
+        own = date.fromisoformat(transaction_date)
+        latest = self.conn.execute(
+            "SELECT MAX(entry_date) FROM journal_entries WHERE adjusts_transaction_id = ?", (transaction_id,)
+        ).fetchone()[0]
+        return max(own, date.fromisoformat(latest)) if latest is not None else own
+
     def _post_adjustment(
         self, entry_date: date, idempotency_key: str, transaction_id: str, lines: tuple[LineSpec, ...]
     ) -> None:
@@ -686,7 +706,7 @@ class LedgerService:
     def _recategorizable(self, transaction_id: str) -> sqlite3.Row:
         row = self.conn.execute(
             "SELECT t.id, t.category_id, t.counterparty_account_id, t.user_share_minor, t.transaction_type, "
-            "t.review_status, e.entry_type FROM transactions t "
+            "t.transaction_date, t.review_status, e.entry_type FROM transactions t "
             "JOIN journal_entries e ON e.id = t.journal_entry_id WHERE t.id = ?",
             (transaction_id,),
         ).fetchone()

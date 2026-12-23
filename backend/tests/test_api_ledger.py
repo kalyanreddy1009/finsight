@@ -654,3 +654,45 @@ def test_patch_splits_with_stale_version_is_409(env: ApiEnv, world: dict[str, st
     stale = patch(env, tx["id"], {"splits": ASHA_30K})
     assert stale.status_code == 409
     assert env.client.get(f"{API}/splits").json()["data"] == []
+
+
+# ------------------------------------------- corrections count in their month
+
+
+def category_totals_by_month(env: ApiEnv) -> dict[tuple[str, str], int]:
+    rows = env.sql(
+        "SELECT substr(e.entry_date, 1, 7) AS month, a.name AS name, SUM(l.signed_amount_minor) AS total "
+        "FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "JOIN accounts a ON a.id = l.account_id WHERE e.status = 'POSTED' "
+        "AND a.account_subtype = 'SYSTEM_CATEGORY' GROUP BY substr(e.entry_date, 1, 7), a.name "
+        "HAVING SUM(l.signed_amount_minor) != 0"
+    )
+    return {(r["month"], r["name"]): r["total"] for r in rows}
+
+
+def january_expense_with_the_clock_in_march(env: ApiEnv) -> dict[str, str]:
+    env.clock.now = env.clock.now.replace(year=2026, month=3, day=10)
+    account = env.account("Bank", opening_balance_minor=1_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 100_000, "2026-01-15")
+    return {"id": tx["id"], "travel": env.category("Travel")}
+
+
+SPLIT_ASHA = {"splits": [{"counterparty_name": "Asha", "owed_amount_minor": 30_000}]}
+
+
+def test_category_and_splits_together_on_a_january_expense_post_into_january(env: ApiEnv) -> None:
+    ids = january_expense_with_the_clock_in_march(env)
+    response = patch(env, ids["id"], {"category_id": ids["travel"], **SPLIT_ASHA})
+    assert response.status_code == 200, response.text
+    assert category_totals_by_month(env) == {("2026-01", "Travel"): 70_000}
+
+
+@pytest.mark.parametrize("order", ["category_first", "splits_first"])
+def test_two_edits_on_a_january_expense_post_into_january_in_either_order(env: ApiEnv, order: str) -> None:
+    ids = january_expense_with_the_clock_in_march(env)
+    category = {"category_id": ids["travel"]}
+    first, second = (category, SPLIT_ASHA) if order == "category_first" else (SPLIT_ASHA, category)
+    assert patch(env, ids["id"], first, version="1").status_code == 200
+    response = patch(env, ids["id"], second, version="2")
+    assert response.status_code == 200, response.text
+    assert category_totals_by_month(env) == {("2026-01", "Travel"): 70_000}

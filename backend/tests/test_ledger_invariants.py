@@ -129,7 +129,7 @@ class Sandbox:
         if kind == "recategorize" and self.expense_txs:
             target = self.expense_txs[i % len(self.expense_txs)]
             category = self.expense_cats[amount % len(self.expense_cats)]
-            return lambda: svc.recategorize(target, category, day, key)
+            return lambda: svc.recategorize(target, category, key)
         return None
 
     def apply(self, idx: int, op: tuple[str, int, int, int, int]) -> None:

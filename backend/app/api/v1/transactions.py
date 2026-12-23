@@ -98,7 +98,6 @@ async def patch_transaction(
     transaction_id: str,
     body: TransactionPatchIn,
     conn: Conn,
-    clock: ClockDep,
     _: DeviceId,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict:
@@ -115,7 +114,7 @@ async def patch_transaction(
     if queries.get_transaction(conn, transaction_id) is None:
         raise not_found("Transaction")
     try:
-        record = queries.apply_transaction_patch(conn, transaction_id, version, changes, clock().date())
+        record = queries.apply_transaction_patch(conn, transaction_id, version, changes)
     except queries.VersionConflictError as conflict:
         raise ApiError(
             409,

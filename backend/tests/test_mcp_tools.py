@@ -724,3 +724,24 @@ def test_reversing_a_split_expense_removes_its_merchant(env: ApiEnv, reader) -> 
     )
     assert reversed_response.status_code == 201, reversed_response.text
     assert merchant_spend(reader) == []
+
+
+def test_reversing_a_refund_gives_the_spend_back_to_the_expense_merchant(env: ApiEnv, reader) -> None:
+    account = env.account("Bank", opening_balance_minor=10_000_000, opening_date="2026-01-01")
+    tx = env.expense(account, env.category("Dining"), 10_000, "2026-11-05")
+    set_merchant(env, tx["id"], "Cafe")
+    refund = env.transaction(
+        {
+            "kind": "refund",
+            "account_id": account,
+            "original_transaction_id": tx["id"],
+            "amount_minor": 2_000,
+            "transaction_date": "2026-11-06",
+        }
+    )
+    assert merchant_spend(reader) == [("Cafe", 8_000)]
+    response = env.client.post(
+        f"{API}/transactions/{refund['id']}/reverse", json={"transaction_date": "2026-11-20"}, headers=key()
+    )
+    assert response.status_code == 201, response.text
+    assert merchant_spend(reader) == [("Cafe", 10_000)]
