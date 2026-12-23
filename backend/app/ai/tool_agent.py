@@ -11,13 +11,19 @@ import inspect
 import json
 import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from app.ai.figure_guard import correction_request
-from app.ai.ollama_provider import INVALID_RESPONSE, OllamaError, OllamaProvider
+from app.ai.figure_guard import (
+    Evidence,
+    collect_evidence,
+    correction_request,
+    false_comparisons,
+    without_unsupported,
+)
+from app.ai.ollama_provider import INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
 from app.ai.question_hints import with_date_hints
 from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
@@ -228,22 +234,118 @@ def _message_text(message: Record) -> str:
     return content if isinstance(content, str) else ""
 
 
-def _final_answer(message: Record, uses: list[ToolUse], tool_names: frozenset[str]) -> ToolAnswer:
-    content = _message_text(message).strip()
-    if not content or looks_like_bad_call(content, tool_names):
+@dataclass(frozen=True)
+class ModelRequest:
+    """One request the dialogue wants sent. ``correcting`` marks the retry of a wrong answer, which may
+    fail: the driver then sends None back instead of the model's message."""
+
+    messages: list[Record]
+    tools: list[Record] | None
+    correcting: bool = False
+
+
+@dataclass(frozen=True)
+class DialogueResult:
+    """``answer`` is empty when the model gave nothing usable. ``bad_call`` means tool-call JSON was left in
+    the text. ``withheld`` means the figures could not be confirmed and UNCONFIRMED_ANSWER is given."""
+
+    answer: str
+    outcomes: tuple[CallOutcome, ...]
+    bad_call: bool = False
+    withheld: bool = False
+
+
+Dialogue = Generator[ModelRequest, Record | None, DialogueResult]
+
+
+def _evidence(question: str, history: Sequence[Record], outcomes: Sequence[CallOutcome]) -> Evidence:
+    seen = [fit_tool_result(outcome.result) for outcome in outcomes if outcome.valid]
+    return collect_evidence(question, [str(turn["content"]) for turn in history], seen)
+
+
+def _run_calls(
+    calls: Sequence[Any], tool_names: frozenset[str], conn: sqlite3.Connection, today: date
+) -> list[CallOutcome]:
+    if len(calls) > MAX_CALLS_PER_ROUND:
         raise OllamaError(INVALID_RESPONSE)
-    return ToolAnswer(content, tuple(uses))
+    return [check_call(call, tool_names, conn, today) for call in calls]
 
 
-def answer_correction(
-    answer: str, question: str, history: Sequence[Record], outcomes: Sequence[CallOutcome]
-) -> str | None:
-    """The correction to send back when the answer states figures the lookups do not support, else None.
+def tool_dialogue(
+    conn: sqlite3.Connection,
+    today: date,
+    question: str,
+    specs: list[Record],
+    history: Sequence[Record] = (),
+    system_prompt: str = TOOL_PROMPT,
+) -> Dialogue:
+    """The whole conversation for one question, as a generator that yields each request for the model.
 
-    Figures from earlier turns of the chat count as known, since a follow-up may repeat them.
+    The app and the eval script both drive this, so what is scored is what ships. Up to MAX_TOOL_ROUNDS
+    rounds of tool calls are followed by one request with no tools offered. An answer whose figures the
+    lookups do not support is trimmed when it can stand without them, else retried once, else withheld.
     """
-    known = "\n".join([question, *(str(turn["content"]) for turn in history)])
-    return correction_request(answer, known, [outcome.result for outcome in outcomes if outcome.valid])
+    tool_names = frozenset(spec["function"]["name"] for spec in specs)
+    messages: list[Record] = [
+        {"role": "system", "content": system_prompt.format(today=today.isoformat())},
+        *history,
+        {"role": "user", "content": with_date_hints(question, today)},
+    ]
+    outcomes: list[CallOutcome] = []
+    for _ in range(MAX_TOOL_ROUNDS):
+        message = yield ModelRequest(messages, specs)
+        calls = message.get("tool_calls") or []
+        if not calls:
+            break
+        round_outcomes = _run_calls(calls, tool_names, conn, today)
+        outcomes.extend(round_outcomes)
+        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
+    else:
+        message = yield ModelRequest(messages, None)
+    answer = _message_text(message).strip()
+    if looks_like_bad_call(answer, tool_names):
+        return DialogueResult("", tuple(outcomes), bad_call=True)
+    evidence = _evidence(question, history, outcomes)
+    correction = correction_request(answer, evidence)
+    if correction is None:
+        return DialogueResult(answer, tuple(outcomes))
+    trimmed = _trimmed(answer, evidence)
+    if trimmed is not None:
+        return DialogueResult(trimmed, tuple(outcomes))
+
+    # The retry offers the tools again: the model was trained with them and often returns nothing without.
+    messages = [*messages, message, {"role": "user", "content": correction}]
+    message = yield ModelRequest(messages, specs, correcting=True)
+    calls = (message or {}).get("tool_calls") or []
+    if message is not None and calls and len(calls) <= MAX_CALLS_PER_ROUND:
+        round_outcomes = _run_calls(calls, tool_names, conn, today)
+        outcomes.extend(round_outcomes)
+        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
+        message = yield ModelRequest(messages, specs, correcting=True)
+    revised = _message_text(message or {}).strip()
+    evidence = _evidence(question, history, outcomes)
+    if revised and not looks_like_bad_call(revised, tool_names):
+        if correction_request(revised, evidence) is None:
+            return DialogueResult(revised, tuple(outcomes))
+        trimmed = _trimmed(revised, evidence)
+        if trimmed is not None:
+            return DialogueResult(trimmed, tuple(outcomes))
+    return DialogueResult(UNCONFIRMED_ANSWER, tuple(outcomes), withheld=True)
+
+
+def _trimmed(answer: str, evidence: Evidence) -> str | None:
+    return None if false_comparisons(answer) else without_unsupported(answer, evidence)
+
+
+async def _send(provider: OllamaProvider, request: ModelRequest, deadline: float | None) -> Record | None:
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await provider.chat_message(request.messages, tools=request.tools)
+    except (OllamaError, TimeoutError) as error:
+        if request.correcting:
+            logger.warning("assistant retry failed; the answer is withheld")
+            return None
+        raise OllamaError(TIMEOUT) if isinstance(error, TimeoutError) else error from None
 
 
 async def answer_with_tools(
@@ -253,41 +355,22 @@ async def answer_with_tools(
     question: str,
     history: Sequence[Record] = (),
     system_prompt: str = TOOL_PROMPT,
+    time_limit: float | None = None,
 ) -> ToolAnswer:
-    """Up to MAX_TOOL_ROUNDS rounds of tool calls, then one final answer with no tools offered.
-    An answer with unsupported figures is sent back once; if they remain, UNCONFIRMED_ANSWER is returned.
+    """Drives ``tool_dialogue`` with the local model. ``time_limit`` is in seconds and covers every request.
 
-    Earlier chat turns in ``history`` go between the system prompt and the question. Tool results,
-    arguments and the answer are never logged.
+    Tool results, arguments and the answer are never logged.
     """
+    deadline = None if time_limit is None else asyncio.get_running_loop().time() + time_limit
     specs = await tool_specs_async()
+    dialogue = tool_dialogue(conn, today, question, specs, history, system_prompt)
+    try:
+        request = next(dialogue)
+        while True:
+            request = dialogue.send(await _send(provider, request, deadline))
+    except StopIteration as finished:
+        result: DialogueResult = finished.value
+    if not result.answer:
+        raise OllamaError(INVALID_RESPONSE)
     tool_names = frozenset(spec["function"]["name"] for spec in specs)
-    messages: list[Record] = [
-        {"role": "system", "content": system_prompt.format(today=today.isoformat())},
-        *history,
-        {"role": "user", "content": with_date_hints(question, today)},
-    ]
-    outcomes: list[CallOutcome] = []
-    for _ in range(MAX_TOOL_ROUNDS):
-        message = await provider.chat_message(messages, tools=specs)
-        calls = message.get("tool_calls") or []
-        if not calls:
-            break
-        if len(calls) > MAX_CALLS_PER_ROUND:
-            raise OllamaError(INVALID_RESPONSE)
-        round_outcomes = [check_call(call, tool_names, conn, today) for call in calls]
-        logger.debug("assistant tool round: %d call(s)", len(round_outcomes))
-        outcomes.extend(round_outcomes)
-        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
-    else:
-        message = await provider.chat_message(messages)
-    uses = [_tool_use(outcome, tool_names) for outcome in outcomes]
-    draft = _final_answer(message, uses, tool_names)
-    correction = answer_correction(draft.answer, question, history, outcomes)
-    if correction is None:
-        return draft
-    message = await provider.chat_message([*messages, message, {"role": "user", "content": correction}])
-    revised = _final_answer(message, uses, tool_names)
-    if answer_correction(revised.answer, question, history, outcomes) is None:
-        return revised
-    return ToolAnswer(UNCONFIRMED_ANSWER, tuple(uses))
+    return ToolAnswer(result.answer, tuple(_tool_use(outcome, tool_names) for outcome in result.outcomes))

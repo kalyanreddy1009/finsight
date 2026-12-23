@@ -102,13 +102,14 @@ async def chat(
         try:
             reader = _open_tool_reader(settings)
             try:
-                # The provider's own limit is per request; this one covers all the rounds together.
-                async with asyncio.timeout(settings.ai_timeout_seconds):
-                    result = await tool_agent.answer_with_tools(
-                        provider, reader, clock().date(), body.question, history
-                    )
-            except TimeoutError:
-                raise ollama.OllamaError(ollama.TIMEOUT) from None
+                result = await tool_agent.answer_with_tools(
+                    provider,
+                    reader,
+                    clock().date(),
+                    body.question,
+                    history,
+                    time_limit=settings.ai_timeout_seconds,
+                )
             finally:
                 reader.close()
         except ollama.OllamaError as exc:

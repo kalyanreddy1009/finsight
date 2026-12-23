@@ -300,11 +300,12 @@ def score_turn(record: EvalRecord, mode: str, turn: Turn) -> Row:
         "unsupported_figures": _unsupported(amounts, record.allowed_numbers_minor, asked),
     }
     if record.expected_behavior == "decline":
-        declined = _declined(record, turn, amounts)
+        declined = _declined(record, turn, amounts) and not turn.withheld
         return {**tools, **scores, "decline_ok": declined, "passed": declined}
     tools_ok = mode == FACTS or (bool(tools["tool_right"]) and tools["args_match"] is not False)
     answered = (
         bool(turn.answer.strip())
+        and not turn.withheld
         and scores["number_recall"] in (None, 1.0)
         and _precision_ok(amounts, scores["number_precision"])
         and not false_comparisons(turn.answer)

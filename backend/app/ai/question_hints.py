@@ -20,6 +20,8 @@ _LAST = r"(?:last|past|previous|pichh?l[aei])"
 _LAST_MONTHS_RE = re.compile(
     rf"\b{_LAST}\s+(?P<count>\d{{1,2}}|{'|'.join(_NUMBER_WORDS)})\s+(?:months?|mahin[aeo]n?)\b", re.IGNORECASE
 )
+# "last 3 months of 2024" or "including this month" asks about other dates than the plain phrase.
+_QUALIFIED_RE = re.compile(r"\s*,?\s*(?:of|before|until|till|including|incl|from|ending)\b", re.IGNORECASE)
 _LAST_YEAR_RE = re.compile(rf"\b{_LAST}\s+(?:financial\s+year|fin\s+year|fy|tax\s+year)\b", re.IGNORECASE)
 
 
@@ -41,12 +43,12 @@ def with_date_hints(question: str, today: date) -> str:
     """The question, followed by the exact dates of any relative period in it."""
     hints: list[str] = []
     months = _LAST_MONTHS_RE.search(question)
-    if months is not None:
+    if months is not None and not _QUALIFIED_RE.match(question, months.end()):
         word = months.group("count").lower()
         count = _NUMBER_WORDS.get(word) or int(word)
         if 1 <= count <= MAX_MONTHS:
             hints.append(_months_hint(months.group(0), count, today))
     year = _LAST_YEAR_RE.search(question)
-    if year is not None:
+    if year is not None and not _QUALIFIED_RE.match(question, year.end()):
         hints.append(_year_hint(year.group(0), today))
     return f"{question}\n(Dates: {'; '.join(hints)})" if hints else question

@@ -26,7 +26,15 @@ def test_relative_periods_get_exact_dates(question: str, today: date, dates: str
 
 @pytest.mark.parametrize(
     "question",
-    ["How much did I spend last month?", "Food in March 2026?", "last 0 months", "my last 5 transactions"],
+    [
+        "How much did I spend last month?",
+        "Food in March 2026?",
+        "last 0 months",
+        "my last 5 transactions",
+        "last 3 months of 2024",
+        "last 3 months including this month",
+        "last financial year before that",
+    ],
 )
 def test_other_questions_are_unchanged(question: str) -> None:
     assert with_date_hints(question, date(2026, 6, 22)) == question

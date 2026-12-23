@@ -601,6 +601,7 @@ def test_right_tool_with_matching_arguments_and_figures_passes(tmp_path: Path, l
 
 def test_wrong_tool_fails_even_when_the_figures_are_right(tmp_path: Path, ledger_template: Path) -> None:
     rec = record(
+        question="Did I spend Rs 123.45?",
         expected_tool="spending_by_category",
         acceptable_tools=["spending_by_category"],
         required_numbers_minor=[12345],
@@ -1315,7 +1316,7 @@ def test_a_bad_prompt_file_is_refused_before_any_model_call(tmp_path: Path, ledg
     assert requests == []
 
 
-def test_a_correction_round_is_kept_in_the_trajectory_and_the_revised_answer_is_scored(
+def test_a_corrected_run_is_scored_on_the_revised_answer_but_not_kept_for_training(
     tmp_path: Path, ledger_template: Path
 ) -> None:
     (tmp_path / "manifest.json").write_text(json.dumps({"generator_version": "gen-1"}), encoding="utf-8")
@@ -1329,9 +1330,14 @@ def test_a_correction_round_is_kept_in_the_trajectory_and_the_revised_answer_is_
     trajectories = tmp_path / "traj.jsonl"
     row = run_eval(tmp_path, data, handler, "--mode", "tools", "--save-trajectories", str(trajectories))[0]
     assert row["passed"] is True
-    messages = json.loads(trajectories.read_text(encoding="utf-8").splitlines()[0])["messages"]
-    assert [message["role"] for message in messages][-3:] == ["assistant", "user", "assistant"]
-    assert messages[-1]["content"] == "No bills are due."
+    assert trajectories.read_text(encoding="utf-8") == ""
+
+
+def test_a_withheld_answer_never_counts_as_a_pass() -> None:
+    turn = sc.Turn("I could not confirm the figures.", (), (), withheld=True)
+    assert sc.score_turn(loaded(expected_tool=None, acceptable_tools=[]), sc.FACTS, turn)["passed"] is False
+    declining = loaded(expected_behavior="decline", expected_tool=None, acceptable_tools=[])
+    assert sc.score_turn(declining, sc.FACTS, turn)["passed"] is False
 
 
 def test_an_untrue_comparison_fails_even_when_its_figures_are_right() -> None:

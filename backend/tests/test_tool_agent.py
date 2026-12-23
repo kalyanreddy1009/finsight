@@ -210,22 +210,78 @@ def test_an_invented_tool_name_is_not_passed_on(ro: Any) -> None:
     assert [use.name for use in run(provider_for(handler), ro).tools_used] == ["unknown"]
 
 
-def test_an_answer_with_an_invented_figure_is_sent_back_once(ro: Any) -> None:
-    handler, bodies = scripted(tool_call("goals"), text("You saved ₹1,687.34."), text("You have no goals."))
+INVENTED = "You saved ₹1,687.34."
+
+
+def test_an_answer_with_an_invented_figure_is_sent_back_once_with_the_tools(ro: Any) -> None:
+    handler, bodies = scripted(tool_call("goals"), text(INVENTED), text("You have no goals."))
     answer = run(provider_for(handler), ro)
     assert answer.answer == "You have no goals."
     correction = bodies[2]["messages"][-1]
     assert correction["role"] == "user"
     assert "₹1,687.34 is not in the tool results" in correction["content"]
-    assert "tools" not in bodies[2]
+    assert bodies[2]["tools"] == bodies[0]["tools"]
 
 
-def test_a_figure_that_stays_unsupported_is_never_shown(ro: Any) -> None:
-    handler, bodies = scripted(tool_call("goals"), text("You saved ₹1,687.34."), text("It is ₹1,687.35."))
+def test_the_retry_may_look_figures_up_again(ro: Any) -> None:
+    handler, bodies = scripted(text(INVENTED), tool_call("goals"), text("You have no goals."))
     answer = run(provider_for(handler), ro)
-    assert answer.answer == tool_agent.UNCONFIRMED_ANSWER
+    assert answer.answer == "You have no goals."
     assert [use.name for use in answer.tools_used] == ["goals"]
     assert len(bodies) == 3
+
+
+@pytest.mark.parametrize(
+    "retry",
+    [[text("It is ₹1,687.35.")], [text("")], [text('{"name": "goals"')], [tool_call("goals"), text("")]],
+)
+def test_a_retry_that_does_not_help_ends_in_the_fixed_answer(ro: Any, retry: list[dict[str, Any]]) -> None:
+    handler, _ = scripted(tool_call("goals"), text(INVENTED), *retry)
+    assert run(provider_for(handler), ro).answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+def test_a_failed_retry_request_ends_in_the_fixed_answer_not_an_error(ro: Any) -> None:
+    working, _ = scripted(text(INVENTED))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        first = len(json.loads(request.content)["messages"]) == 2
+        return working(request) if first else httpx.Response(500)
+
+    assert run(provider_for(handler), ro).answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+def test_running_out_of_time_during_the_retry_ends_in_the_fixed_answer(ro: Any) -> None:
+    class SlowRetry(OllamaProvider):
+        async def chat_message(self, messages: list[Any], tools: Any = None) -> dict[str, Any]:
+            if len(messages) > 2:
+                await asyncio.sleep(5)
+            return text(INVENTED)
+
+    answer = run(SlowRetry(URL, MODEL, 30), ro, time_limit=0.3)
+    assert answer.answer == tool_agent.UNCONFIRMED_ANSWER
+
+
+def test_a_wrong_extra_line_is_removed_without_asking_again(env: ApiEnv, ro: Any) -> None:
+    env.account("Bank", opening_balance_minor=50_000, opening_date="2026-01-01")
+    handler, bodies = scripted(tool_call("accounts_and_balances"), text("Bank: ₹500.00\nTotal: ₹900.00"))
+    assert run(provider_for(handler), ro).answer == "Bank: ₹500.00"
+    assert len(bodies) == 2
+
+
+def test_app_and_eval_send_the_same_requests_including_date_hints(ro: Any) -> None:
+    question = "last 3 months ka total?"
+    history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello."}]
+    replies = (tool_call("goals"), text(INVENTED), text("You have no goals."))
+    app_handler, app_bodies = scripted(*replies)
+    run(provider_for(app_handler), ro, question=question, history=history)
+    eval_handler, eval_bodies = scripted(*replies)
+    client = httpx.Client(base_url=URL, transport=httpx.MockTransport(eval_handler))
+    ctx = me.build_context(client, ro, TODAY, runs=1)
+    dialogue = me.run_dialogue(ctx, MODEL, me.Question("q", question, False, ""), history=history)
+    assert [body["messages"] for body in app_bodies] == [body["messages"] for body in eval_bodies]
+    assert [body.get("tools") for body in app_bodies] == [body.get("tools") for body in eval_bodies]
+    assert app_bodies[0]["messages"][-1]["content"].endswith("= 2026-08-01 to 2026-10-31)")
+    assert dialogue.corrected
 
 
 def test_a_figure_from_an_earlier_turn_may_be_repeated(ro: Any) -> None:

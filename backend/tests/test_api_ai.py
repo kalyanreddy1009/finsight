@@ -499,11 +499,11 @@ def test_tool_reader_refuses_writes_on_a_plain_sqlite_ledger(env: ApiEnv) -> Non
 def test_the_time_limit_covers_all_tool_rounds_together(
     env: ApiEnv, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def slow_rounds(*_: Any) -> None:
-        for _round in range(4):
-            await asyncio.sleep(0.4)
+    async def slow_round(*_: Any, **__: Any) -> dict[str, Any]:
+        await asyncio.sleep(0.4)
+        return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "goals"}}]}
 
-    monkeypatch.setattr(ai_routes.tool_agent, "answer_with_tools", slow_rounds)
+    monkeypatch.setattr(ollama.OllamaProvider, "chat_message", slow_round)
     monkeypatch.setattr(env.settings, "ai_timeout_seconds", 1)
     response = chat(env)
     assert response.status_code == 504

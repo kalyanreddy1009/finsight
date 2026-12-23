@@ -19,7 +19,7 @@ import statistics
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -31,8 +31,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.ai import assistant  # noqa: E402
-from app.ai.ollama_provider import NUM_CTX, is_local_url  # noqa: E402
-from app.ai.question_hints import with_date_hints  # noqa: E402
+from app.ai.ollama_provider import NUM_CTX, OllamaError, is_local_url  # noqa: E402
 from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-exported for scripts and tests
     MAX_TOOL_ROUNDS,
     TOOL_PROMPT,
@@ -40,15 +39,16 @@ from app.ai.tool_agent import (  # noqa: E402,F401 - the names below are re-expo
     TOOLS_WITH_TODAY,
     UNCONFIRMED_ANSWER,
     CallOutcome,
+    DialogueResult,
     _error,
     _parse_arguments,
     _tool_message,
-    answer_correction,
     check_call,
     fit_tool_result,
     looks_like_bad_call,
     run_tool,
     server_defaults,
+    tool_dialogue,
     tool_specs,
 )
 from app.api.deps import default_clock  # noqa: E402
@@ -288,6 +288,9 @@ class Dialogue:
     # The full exchange as sent and received, and the tools offered. Kept only for synthetic trajectories.
     messages: tuple[Record, ...] = ()
     tools: tuple[Record, ...] = ()
+    withheld: bool = False
+    # The first answer was trimmed, retried or withheld, so the exchange is no example to train on.
+    corrected: bool = False
 
 
 def reasoning_text(message: Record) -> str:
@@ -319,14 +322,20 @@ def transcript_entry(message: Record, sampling: Sampling) -> Record:
     return entry
 
 
-def _finish(
-    message: Record, outcomes: list[CallOutcome], rates: list[float], tool_names: frozenset[str]
-) -> Dialogue:
-    content = message_text(message)
-    if looks_like_bad_call(content, tool_names):
-        bad = CallOutcome(None, False, True, False, "")
-        return Dialogue("", (*outcomes, bad), tuple(rates))
-    return Dialogue(content, tuple(outcomes), tuple(rates))
+def _named_transcript(
+    messages: Sequence[Record], last: Record, result: DialogueResult, sampling: Sampling
+) -> tuple[Record, ...]:
+    """The conversation as kept in a trajectory: tool names added, and the answer the user would see last."""
+    names = iter(outcome.name for outcome in result.outcomes)
+    kept: list[Record] = []
+    for message in messages:
+        if message["role"] == "tool":
+            kept.append({**message, "name": next(names)})
+        elif message["role"] == "assistant" and "tool_calls" in message:
+            kept.append(transcript_entry(message, sampling))
+        else:
+            kept.append(message)
+    return (*kept, {**transcript_entry(last, sampling), "content": result.answer})
 
 
 def load_prompt_template(path: Path) -> str:
@@ -356,43 +365,43 @@ def run_dialogue(
     is a template with ``{today}``; None uses TOOL_PROMPT."""
     chosen = sampling or Sampling()
     template = TOOL_PROMPT if system_prompt is None else system_prompt
-    messages: list[Record] = [
-        {"role": "system", "content": template.format(today=ctx.today.isoformat())},
-        *history,
-        {"role": "user", "content": with_date_hints(question.text, ctx.today)},
-    ]
-    transcript: list[Record] = list(messages)
-    outcomes: list[CallOutcome] = []
+    steps = tool_dialogue(ctx.conn, ctx.today, question.text, ctx.specs, history, template)
+    transcript: list[Record] = []
     rates: list[float] = []
-    for _ in range(MAX_TOOL_ROUNDS):
-        data = chat(ctx.client, model, messages, ctx.specs, chosen)
-        rates.extend(_present(tokens_per_second(data)))
-        message = data["message"]
-        transcript.append(transcript_entry(message, chosen))
-        calls = message.get("tool_calls") or []
-        if not calls:
-            break
-        round_outcomes = [check_call(call, ctx.tool_names, ctx.conn, ctx.today) for call in calls]
-        outcomes.extend(round_outcomes)
-        messages = [*messages, message, *(_tool_message(outcome) for outcome in round_outcomes)]
-        transcript.extend({**_tool_message(outcome), "name": outcome.name} for outcome in round_outcomes)
-    else:
-        data = chat(ctx.client, model, messages, None, chosen)
-        message = data["message"]
-        rates.extend(_present(tokens_per_second(data)))
-        transcript.append(transcript_entry(message, chosen))
-    final = _finish(message, outcomes, rates, ctx.tool_names)
-    correction = answer_correction(final.answer, question.text, history, outcomes)
-    if correction is not None:
-        request = {"role": "user", "content": correction}
-        data = chat(ctx.client, model, [*messages, message, request], None, chosen)
-        rates.extend(_present(tokens_per_second(data)))
-        transcript.extend([request, transcript_entry(data["message"], chosen)])
-        final = _finish(data["message"], outcomes, rates, ctx.tool_names)
-        if answer_correction(final.answer, question.text, history, outcomes) is not None:
-            final = replace(final, answer=UNCONFIRMED_ANSWER)
-            transcript.append({"role": "assistant", "content": UNCONFIRMED_ANSWER})
-    return replace(final, messages=tuple(transcript), tools=tuple(ctx.specs))
+    corrected = False
+    message: Record = {}
+    try:
+        request = next(steps)
+        while True:
+            # Keep this script's own copies: each request repeats the ones before it.
+            transcript.extend(request.messages[len(transcript) :])
+            corrected = corrected or request.correcting
+            try:
+                data = chat(ctx.client, model, request.messages, request.tools, chosen)
+            except EvalError:
+                if not request.correcting:
+                    raise
+                request = steps.send(None)
+                continue
+            rates.extend(_present(tokens_per_second(data)))
+            message = data["message"]
+            request = steps.send(message)
+    except StopIteration as finished:
+        result: DialogueResult = finished.value
+    except OllamaError as error:
+        raise EvalError(error.kind) from None
+    outcomes = result.outcomes
+    if result.bad_call:
+        outcomes = (*outcomes, CallOutcome(None, False, True, False, ""))
+    return Dialogue(
+        result.answer,
+        outcomes,
+        tuple(rates),
+        _named_transcript(transcript, message, result, chosen),
+        tuple(ctx.specs),
+        withheld=result.withheld,
+        corrected=corrected or (not result.bad_call and result.answer != message_text(message).strip()),
+    )
 
 
 def ask_tools(ctx: EvalContext, model: str, question: Question) -> Attempt:
