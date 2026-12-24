@@ -336,6 +336,26 @@ describe("net worth section", () => {
     expect(screen.getByRole("heading", { name: "Cards" })).toBeTruthy();
   });
 
+  it("updates when an account is added without leaving the page", async () => {
+    const user = userEvent.setup();
+    const added = account({ id: "acc-new", name: "Goa Trip Cash", current_balance_minor: 5_000_000 });
+    const updated = netWorthHistory.points.map((point) => ({ ...point, net_worth_minor: 98_765_400 }));
+    renderPage();
+    expect(await screen.findByText("Up ₹12,000 since the end of October")).toBeTruthy();
+
+    vi.mocked(createAccount).mockResolvedValue(added);
+    vi.mocked(listAccounts).mockResolvedValue([bankAccount, cardAccount, loanAccount, added]);
+    vi.mocked(getNetWorthHistory).mockResolvedValue({ ...netWorthHistory, points: updated });
+    await user.click(screen.getByRole("button", { name: "Add account" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Account name"), "Goa Trip Cash");
+    await user.selectOptions(within(dialog).getByLabelText("Account type"), "CASH");
+    await user.click(within(dialog).getByRole("button", { name: "Add Account" }));
+
+    expect(await screen.findByText("₹9,87,654")).toBeTruthy();
+    expect(getNetWorthHistory).toHaveBeenCalledTimes(2);
+  });
+
   it("is not shown, and not requested, without accounts", async () => {
     vi.mocked(listAccounts).mockResolvedValue([]);
     renderPage();
