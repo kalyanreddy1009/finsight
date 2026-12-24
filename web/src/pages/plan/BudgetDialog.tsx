@@ -180,7 +180,7 @@ function CategoryLimitRow({ category, limit, error, level, saving, onLimitChange
         <SelectField
           id={`budget-alert-${category.id}`}
           label="Alert at"
-          aria-label={`${category.name} alert level`}
+          aria-label={`${category.name}: alert at`}
           options={alertOptionsFor(level)}
           value={String(level)}
           disabled={saving}

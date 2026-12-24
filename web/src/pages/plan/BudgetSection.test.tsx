@@ -213,7 +213,7 @@ describe("BudgetSection", () => {
     const dialog = screen.getByRole("dialog", { name: "Set Budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "5000");
     await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1000");
-    await user.selectOptions(within(dialog).getByLabelText("Food alert level"), "60");
+    await user.selectOptions(within(dialog).getByLabelText("Food: alert at"), "60");
     await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
 
     await waitFor(() =>
@@ -239,7 +239,7 @@ describe("BudgetSection", () => {
     await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
 
     const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
-    const level = within(dialog).getByLabelText("Food alert level") as HTMLSelectElement;
+    const level = within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement;
     expect(level.value).toBe("85");
     expect(within(level).getByRole("option", { name: "85%" })).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
@@ -260,13 +260,13 @@ describe("BudgetSection", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Set Budget" });
     const limit = within(dialog).getByLabelText("Food limit (₹)");
-    expect(within(dialog).queryByLabelText("Food alert level")).toBeNull();
+    expect(within(dialog).queryByLabelText("Food: alert at")).toBeNull();
     await user.type(limit, "1000");
-    await user.selectOptions(within(dialog).getByLabelText("Food alert level"), "60");
+    await user.selectOptions(within(dialog).getByLabelText("Food: alert at"), "60");
     await user.clear(limit);
-    expect(within(dialog).queryByLabelText("Food alert level")).toBeNull();
+    expect(within(dialog).queryByLabelText("Food: alert at")).toBeNull();
     await user.type(limit, "2000");
-    expect((within(dialog).getByLabelText("Food alert level") as HTMLSelectElement).value).toBe("60");
+    expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).value).toBe("60");
   });
 
   it("explains the alert level under the category limits", async () => {
@@ -292,7 +292,7 @@ describe("BudgetSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
 
     await waitFor(() =>
-      expect((within(dialog).getByLabelText("Food alert level") as HTMLSelectElement).disabled).toBe(true),
+      expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).disabled).toBe(true),
     );
   });
 });
