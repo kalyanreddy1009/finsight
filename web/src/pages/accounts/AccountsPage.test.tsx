@@ -5,8 +5,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAccount, listAccounts } from "../../api/accounts";
 import { ApiError } from "../../api/client";
 import { listSplits, settleSplit, type Split } from "../../api/splits";
+import { getNetWorthHistory } from "../../api/netWorth";
 import { listStatements, uploadStatement } from "../../api/statements";
-import type { Account } from "../../api/types";
+import type { Account, NetWorthHistory } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { moneyText } from "../plan/testMoney";
 import { AccountsPage } from "./AccountsPage";
 
@@ -20,6 +22,8 @@ vi.mock("../../api/statements", () => ({
   patchStatementRow: vi.fn(),
   commitStatement: vi.fn(),
 }));
+
+vi.mock("../../api/netWorth", () => ({ getNetWorthHistory: vi.fn() }));
 
 // jsdom may not implement the native dialog methods; these stand-ins toggle the open attribute.
 beforeAll(() => {
@@ -106,11 +110,21 @@ function renderPage() {
   );
 }
 
+const netWorthHistory: NetWorthHistory = {
+  as_of: "2026-11-12",
+  points: [
+    { month: "2026-10", date: "2026-10-31", assets_minor: 1000000, liabilities_minor: -200000, net_worth_minor: 800000 },
+    { month: "2026-11", date: "2026-11-12", assets_minor: 2500000, liabilities_minor: -500000, net_worth_minor: 2000000 },
+  ],
+};
+
 beforeEach(() => {
   vi.resetAllMocks();
+  clearLoaderCache();
   vi.mocked(listAccounts).mockResolvedValue([bankAccount, cardAccount, loanAccount]);
   vi.mocked(listSplits).mockResolvedValue([]);
   vi.mocked(listStatements).mockResolvedValue([]);
+  vi.mocked(getNetWorthHistory).mockResolvedValue(netWorthHistory);
 });
 
 // Matches an account balance cell by its full text, e.g. "₹12,000.00 owed" (Money splits the paise into a child span).
@@ -300,5 +314,34 @@ describe("statement upload", () => {
     const pdf = within(kind).getByRole("option", { name: "Bank statement (PDF)" }) as HTMLOptionElement;
     expect(pdf.disabled).toBe(true);
     expect(within(dialog).getByText("PDF statements are not supported yet.")).toBeTruthy();
+  });
+});
+
+describe("net worth section", () => {
+  it("shows net worth above the account list", async () => {
+    renderPage();
+
+    const heading = await screen.findByRole("heading", { name: "Net worth" });
+    const bank = await screen.findByRole("heading", { name: "Bank & cash" });
+    expect(heading.compareDocumentPosition(bank) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText("Up ₹12,000 since the end of October")).toBeTruthy();
+  });
+
+  it("keeps the account list working when the history request fails", async () => {
+    vi.mocked(getNetWorthHistory).mockRejectedValue(new ApiError(500, "INTERNAL", "boom"));
+    renderPage();
+
+    expect(await screen.findByText("Could not load your net worth history.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Bank & cash" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Cards" })).toBeTruthy();
+  });
+
+  it("is not shown, and not requested, without accounts", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([]);
+    renderPage();
+
+    expect(await screen.findByText("No accounts yet")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Net worth" })).toBeNull();
+    expect(getNetWorthHistory).not.toHaveBeenCalled();
   });
 });

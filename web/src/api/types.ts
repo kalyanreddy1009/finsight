@@ -225,3 +225,20 @@ export interface AiInsightReply {
   model: string;
   latency_ms: number;
 }
+
+// GET /net-worth/history (month-end balances, oldest first, no gaps, at least one point; the last is today)
+export interface NetWorthPoint {
+  // "YYYY-MM"
+  month: string;
+  // Month-end ISO date
+  date: string;
+  assets_minor: number;
+  // Zero or negative: amounts owed are negative.
+  liabilities_minor: number;
+  net_worth_minor: number;
+}
+
+export interface NetWorthHistory {
+  as_of: string;
+  points: NetWorthPoint[];
+}

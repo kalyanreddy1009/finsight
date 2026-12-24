@@ -207,3 +207,167 @@
     background: Highlight;
   }
 }
+
+/* Net worth (SPEC-5.10.1), the Accounts page history. The SVG stretches, so the end marker and the active dot are
+   HTML circles and the value labels sit in a left gutter. Lines and grid are 1px or 2px non-scaling strokes. */
+.worth-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.worth-skeleton {
+  height: 9rem;
+}
+
+.worth-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.worth-plot {
+  position: relative;
+  height: 8.75rem;
+  margin-top: var(--s-2);
+  margin-left: 4.5rem;
+}
+
+.worth-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.worth-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.worth-area {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+  stroke: none;
+}
+
+.worth-grid,
+.worth-zero {
+  stroke: var(--line);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.worth-zero.is-strong {
+  stroke: var(--text-2);
+}
+
+.worth-cursor {
+  stroke: var(--text-3);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.worth-marker,
+.worth-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface-solid);
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.worth-axis {
+  position: absolute;
+  right: 100%;
+  margin-right: var(--s-2);
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.worth-axis-top {
+  top: 0;
+}
+
+.worth-axis-bottom {
+  top: 100%;
+}
+
+/* One transparent button per month over the full column. */
+.worth-targets {
+  position: absolute;
+  inset: 0;
+  display: grid;
+}
+
+.worth-target {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  cursor: default;
+}
+
+.worth-target.is-active {
+  background: var(--accent-wash);
+}
+
+.worth-target:focus-visible {
+  outline-offset: -2px;
+}
+
+.worth-months {
+  display: grid;
+  margin-top: var(--s-1);
+  margin-left: 4.5rem;
+  text-align: center;
+}
+
+.worth-months li {
+  white-space: nowrap;
+}
+
+@media (max-width: 30rem) {
+  .worth-month-minor {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .worth-line {
+    stroke-width: 3px;
+  }
+
+  .worth-grid,
+  .worth-zero {
+    stroke: var(--text-2);
+  }
+}
+
+@media (forced-colors: active) {
+  .worth-line,
+  .worth-zero,
+  .worth-grid {
+    stroke: CanvasText;
+  }
+
+  .worth-area {
+    fill: none;
+  }
+
+  .worth-marker,
+  .worth-dot {
+    background: CanvasText;
+    border-color: Canvas;
+  }
+}

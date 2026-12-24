@@ -9,6 +9,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { SplitsSection } from "./SplitsSection";
 import { StatementsSection } from "./StatementsSection";
 import { useLoader } from "../../hooks/useLoader";
+import { NetWorthSection } from "./NetWorthSection";
 
 export function AccountsOverview() {
   useDocumentTitle("Accounts");
@@ -31,6 +32,7 @@ export function AccountsOverview() {
       ) : null}
       {state.status === "ready" ? (
         <>
+          {state.data.length > 0 ? <NetWorthSection /> : null}
           <AccountsSection accounts={state.data} onAdd={() => setAddOpen(true)} />
           <SplitsSection accounts={state.data} />
           <StatementsSection accounts={state.data} />
