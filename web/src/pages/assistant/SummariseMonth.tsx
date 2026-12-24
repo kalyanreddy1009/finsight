@@ -25,6 +25,8 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
   const [state, setState] = useState<SummaryState>({ phase: "idle" });
   const mounted = useRef(true);
   const busy = useRef(false);
+  // One key per summary until one succeeds, so a retry after a lost reply returns the stored answer.
+  const idempotencyKey = useRef(crypto.randomUUID());
 
   useEffect(() => {
     mounted.current = true;
@@ -49,7 +51,8 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
     busy.current = true;
     setState({ phase: "pending" });
     try {
-      const reply = await requestInsight();
+      const reply = await requestInsight(idempotencyKey.current);
+      idempotencyKey.current = crypto.randomUUID();
       if (mounted.current) {
         setState({ phase: "done", insight: reply.insight });
       }

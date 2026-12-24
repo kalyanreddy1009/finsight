@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 96 | 33 | 40 | 13 |
+| SPEC (architecture spec §1-§13) | 98 | 31 | 40 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -80,7 +80,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
 | SPEC-4.1.1 | `/api/v1` gateway with JWT auth, idempotency keys and device checks | Done | backend/app/api/v1/router.py:21; backend/app/api/deps.py:77; backend/tests/test_api_auth.py::test_missing_or_malformed_bearer_is_401 | |
-| SPEC-4.1.2 | Rate limiting on endpoints | Partial | backend/app/core/security.py:92; backend/tests/test_api_auth.py::test_login_is_throttled_after_five_failures_for_the_window | Only login and setup are throttled. |
+| SPEC-4.1.2 | Rate limiting on endpoints | Done | backend/app/api/deps.py (`enforce_rate_limit`); backend/app/api/v1/router.py; backend/tests/test_rate_limit.py | Per client address, on every `/api/v1` route except health: 600 reads, 120 writes and 20 AI requests a minute by default. Failed logins and setup attempts have their own throttle. |
 | SPEC-4.1.3 | Air-gapped PDF worker process | Not done | no worker code or container config in the repo | |
 | SPEC-4.2.1 | Only the API port binds to the private Tailscale IP | Not done | README.md:55-58 binds to 127.0.0.1; no deployment config | |
 | SPEC-4.2.2 | Ollama address restricted to loopback | Done | backend/app/ai/ollama_provider.py:41; backend/tests/test_api_ai.py::test_non_loopback_url_is_refused_with_zero_requests | |
@@ -112,7 +112,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Done | backend/app/finance/recurring_detector.py:75; backend/app/finance/recurring_detector.py:87; backend/app/api/v1/recurring.py:79; web/src/pages/plan/BillSuggestions.tsx; backend/tests/test_recurring_detector.py::test_detects_monthly_charges | Weekly, monthly, quarterly and yearly charges are suggested on the Plan tab and added only through the bill form. Two-monthly and half-yearly bills, and several subscriptions at one merchant, are not detected. |
 | SPEC-5.10.1 | Net-worth history | Done | backend/app/api/v1/net_worth.py:21; web/src/api/netWorth.ts:7; web/src/pages/accounts/AccountsOverview.tsx:35; web/src/pages/accounts/NetWorthSection.tsx:20; web/src/pages/accounts/NetWorthChart.tsx:40; web/src/pages/accounts/AccountsPage.test.tsx:320 | |
 | SPEC-5.11.1 | Fiscal-year tax report by section | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`, `tax_summary_export`); backend/app/finance/tax_export.py | Itemised by section, as JSON and CSV. |
-| SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
+| SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py (`chat`, `insight`) | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
 | SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py:119; backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
 | SPEC-5.12.3 | Consent verification before cloud calls | Not done | `grep -rn -i "consent" backend/app --include=*.py` finds nothing | No cloud path. |
 | SPEC-5.13.1 | CQRS sync engine | Out of scope | CLAUDE.md:16-19 | Sync endpoints deferred. |
@@ -227,7 +227,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
 | SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
 | SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
-| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Split into `/ai/chat` and `/ai/insight`. No Idempotency-Key, no cloud route. |
+| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device and are lost on a restart. The cloud route is tracked in SPEC-1.3.1 and SPEC-1.3.2. |
 | SPEC-11.15 | `POST /sync/push` and `GET /sync/pull` | Out of scope | CLAUDE.md:16-19 | Sync deferred. |
 
 ## §12 Security
@@ -316,9 +316,7 @@ Backend
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
-- SPEC-11.14: idempotency on AI routes.
 - SPEC-5.1.2: device public-key registration.
-- SPEC-4.1.2: rate limiting beyond login.
 
 AI
 - SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.

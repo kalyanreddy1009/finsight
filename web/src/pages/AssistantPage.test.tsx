@@ -185,7 +185,7 @@ describe("AssistantPage chat", () => {
     expect(within(log).getByText("You")).toBeTruthy();
     expect(within(log).getByText("FinSight")).toBeTruthy();
     expect(within(log).getByText("How much can I safely spend this week?")).toBeTruthy();
-    expect(chatMock).toHaveBeenCalledWith("How much can I safely spend this week?", []);
+    expect(chatMock).toHaveBeenCalledWith("How much can I safely spend this week?", [], expect.any(String));
   });
 
   it("sends on Enter, keeps Shift+Enter for a new line, and sends the earlier messages as history", async () => {
@@ -203,11 +203,16 @@ describe("AssistantPage chat", () => {
     await user.type(input, "And now?{Enter}");
 
     expect(await screen.findByText("Second answer")).toBeTruthy();
-    expect(chatMock).toHaveBeenNthCalledWith(1, "Line one\nLine two", []);
-    expect(chatMock).toHaveBeenNthCalledWith(2, "And now?", [
-      { role: "user", content: "Line one\nLine two" },
-      { role: "assistant", content: "First answer" },
-    ]);
+    expect(chatMock).toHaveBeenNthCalledWith(1, "Line one\nLine two", [], expect.any(String));
+    expect(chatMock).toHaveBeenNthCalledWith(
+      2,
+      "And now?",
+      [
+        { role: "user", content: "Line one\nLine two" },
+        { role: "assistant", content: "First answer" },
+      ],
+      expect.any(String),
+    );
     expect(input.maxLength).toBe(500);
   });
 
@@ -228,7 +233,7 @@ describe("AssistantPage chat", () => {
     expect(within(log).queryByRole("alert")).toBeNull();
     expect(within(log).getAllByText("Which bills are due soon?")).toHaveLength(1);
     expect(chatMock).toHaveBeenCalledTimes(2);
-    expect(chatMock).toHaveBeenLastCalledWith("Which bills are due soon?", []);
+    expect(chatMock).toHaveBeenLastCalledWith("Which bills are due soon?", [], expect.any(String));
   });
 
   it("disables Send and shows Thinking… while a request is pending, then clears the conversation", async () => {

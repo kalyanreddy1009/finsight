@@ -11,13 +11,17 @@ export async function getAiStatus(): Promise<AiStatus> {
   return data;
 }
 
-export async function sendChat(question: string, history: readonly ChatMessage[] = []): Promise<ChatReply> {
+export async function sendChat(
+  question: string,
+  history: readonly ChatMessage[],
+  idempotencyKey: string,
+): Promise<ChatReply> {
   const body = { question, history: history.slice(-MAX_HISTORY_MESSAGES) };
-  const { data } = await request<ChatReply>("POST", "/ai/chat", { body });
+  const { data } = await request<ChatReply>("POST", "/ai/chat", { body, idempotencyKey });
   return data;
 }
 
-export async function requestInsight(): Promise<AiInsightReply> {
-  const { data } = await request<AiInsightReply>("POST", "/ai/insight");
+export async function requestInsight(idempotencyKey: string): Promise<AiInsightReply> {
+  const { data } = await request<AiInsightReply>("POST", "/ai/insight", { idempotencyKey });
   return data;
 }

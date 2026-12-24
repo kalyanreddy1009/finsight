@@ -8,6 +8,7 @@ from app.api.errors import install_error_handlers
 from app.api.v1.router import api_router
 from app.core import security
 from app.core.config import Settings, get_settings
+from app.core.replay_cache import ReplayCache
 from app.database.migrate import apply_migrations
 from app.database.seed import seed_merchant_library, seed_system_accounts
 from app.database.session import connect
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.clock = clock or default_clock
     app.state.login_throttle = security.LoginThrottle(clock=lambda: app.state.clock().timestamp())
     app.state.rate_limiter = security.RateLimiter()
+    app.state.ai_replays = ReplayCache()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

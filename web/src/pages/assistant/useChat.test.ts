@@ -43,14 +43,18 @@ describe("useChat history", () => {
     chatMock.mockResolvedValueOnce(reply("a4"));
     await ask(result, "q4");
 
-    expect(chatMock).toHaveBeenLastCalledWith("q4", [
-      { role: "user", content: "q1" },
-      { role: "assistant", content: "a1" },
-      { role: "user", content: "q2" },
-      { role: "assistant", content: "a2" },
-      { role: "user", content: "q3" },
-      { role: "assistant", content: "a".repeat(2000) },
-    ]);
+    expect(chatMock).toHaveBeenLastCalledWith(
+      "q4",
+      [
+        { role: "user", content: "q1" },
+        { role: "assistant", content: "a1" },
+        { role: "user", content: "q2" },
+        { role: "assistant", content: "a2" },
+        { role: "user", content: "q3" },
+        { role: "assistant", content: "a".repeat(2000) },
+      ],
+      expect.any(String),
+    );
   });
 });
 
@@ -70,7 +74,50 @@ describe("useChat replies", () => {
     await waitFor(() => expect(result.current.pending).toBe(false));
 
     expect(result.current.entries.map((entry) => entry.text)).toEqual(["Am I on track?", "Mostly."]);
-    expect(chatMock).toHaveBeenLastCalledWith("Am I on track?", []);
+    expect(chatMock).toHaveBeenLastCalledWith("Am I on track?", [], expect.any(String));
+  });
+
+  it("retries a thrown error with the same idempotency key as the first call", async () => {
+    const { result } = renderHook(() => useChat(vi.fn()));
+    chatMock.mockRejectedValueOnce(new ApiError(504, "AI_TIMEOUT", "The local AI took too long to answer."));
+    await ask(result, "Summarise");
+    const firstKey = chatMock.mock.calls[0]?.[2];
+
+    chatMock.mockResolvedValueOnce(reply("Done."));
+    act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+
+    expect(chatMock).toHaveBeenCalledTimes(2);
+    expect(firstKey).toEqual(expect.any(String));
+    expect(chatMock.mock.calls[1]?.[2]).toBe(firstKey);
+  });
+
+  it("retries an empty reply with a new idempotency key, because the server stored the empty reply", async () => {
+    const { result } = renderHook(() => useChat(vi.fn()));
+    chatMock.mockResolvedValueOnce(reply(" "));
+    await ask(result, "Summarise");
+    const firstKey = chatMock.mock.calls[0]?.[2];
+
+    chatMock.mockResolvedValueOnce(reply("Done."));
+    act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+
+    expect(chatMock.mock.calls[1]?.[2]).toEqual(expect.any(String));
+    expect(chatMock.mock.calls[1]?.[2]).not.toBe(firstKey);
+  });
+
+  it("sends a different idempotency key for each separate question", async () => {
+    const { result } = renderHook(() => useChat(vi.fn()));
+    chatMock.mockResolvedValueOnce(reply("First."));
+    await ask(result, "q0");
+    chatMock.mockResolvedValueOnce(reply("Second."));
+    await ask(result, "q1");
+
+    expect(chatMock.mock.calls[0]?.[2]).not.toBe(chatMock.mock.calls[1]?.[2]);
   });
 
   it("calls onAiProblem for a status-related error code and not for other errors", async () => {

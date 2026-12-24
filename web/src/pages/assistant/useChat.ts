@@ -16,6 +16,7 @@ export interface ChatFailure {
   question: string;
   history: ChatMessage[];
   message: string;
+  idempotencyKey: string;
 }
 
 const FALLBACK_MESSAGE = "The assistant could not answer. Try again.";
@@ -64,22 +65,28 @@ export function useChat(onAiProblem: () => void): ChatApi {
   }, []);
 
   const run = useCallback(
-    async (question: string, history: ChatMessage[]) => {
+    async (question: string, history: ChatMessage[], idempotencyKey: string) => {
       busy.current = true;
       setPending(true);
       setFailure(null);
       try {
-        const reply = await sendChat(question, history);
+        const reply = await sendChat(question, history, idempotencyKey);
         if (mounted.current) {
           if (reply.answer.trim() === "") {
-            setFailure({ question, history, message: EMPTY_REPLY_MESSAGE });
+            // The server has stored this empty reply under the key, so a retry needs a new key to get a fresh answer.
+            setFailure({ question, history, message: EMPTY_REPLY_MESSAGE, idempotencyKey: crypto.randomUUID() });
           } else {
             addEntry({ role: "assistant", text: reply.answer, toolsUsed: reply.tools_used });
           }
         }
       } catch (error) {
         if (mounted.current) {
-          setFailure({ question, history, message: error instanceof ApiError ? error.message : FALLBACK_MESSAGE });
+          setFailure({
+            question,
+            history,
+            message: error instanceof ApiError ? error.message : FALLBACK_MESSAGE,
+            idempotencyKey,
+          });
           if (isAiStatusProblem(error)) {
             onAiProblem();
           }
@@ -101,13 +108,13 @@ export function useChat(onAiProblem: () => void): ChatApi {
     }
     const history = historyOf(entries);
     addEntry({ role: "user", text: trimmed });
-    void run(trimmed, history);
+    void run(trimmed, history, crypto.randomUUID());
     return true;
   };
 
   const retry = () => {
     if (failure !== null && !busy.current) {
-      void run(failure.question, failure.history);
+      void run(failure.question, failure.history, failure.idempotencyKey);
     }
   };
 

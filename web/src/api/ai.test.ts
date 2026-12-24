@@ -20,12 +20,15 @@ describe("AI API", () => {
     expect(requestMock).toHaveBeenCalledWith("GET", "/ai/status");
   });
 
-  it("posts the question with an empty history by default", async () => {
+  it("posts the question with an empty history and the idempotency key", async () => {
     requestMock.mockResolvedValue({ data: { answer: "Hi" }, meta: null });
 
-    const reply = await sendChat("How am I doing?");
+    const reply = await sendChat("How am I doing?", [], "chat-key");
 
-    expect(requestMock).toHaveBeenCalledWith("POST", "/ai/chat", { body: { question: "How am I doing?", history: [] } });
+    expect(requestMock).toHaveBeenCalledWith("POST", "/ai/chat", {
+      body: { question: "How am I doing?", history: [] },
+      idempotencyKey: "chat-key",
+    });
     expect(reply).toEqual({ answer: "Hi" });
   });
 
@@ -36,7 +39,7 @@ describe("AI API", () => {
       content: `message ${index}`,
     }));
 
-    await sendChat("Next?", history);
+    await sendChat("Next?", history, "chat-key");
 
     const body = requestMock.mock.calls[0]?.[2]?.body as { history: ChatMessage[] };
     expect(body.history.map((message) => message.content)).toEqual([
@@ -49,11 +52,11 @@ describe("AI API", () => {
     ]);
   });
 
-  it("requests an insight with a POST and no body", async () => {
+  it("requests an insight with a POST, no body and the idempotency key", async () => {
     const reply = { insight: { summary_headline: "ok" } };
     requestMock.mockResolvedValue({ data: reply, meta: null });
 
-    expect(await requestInsight()).toBe(reply);
-    expect(requestMock).toHaveBeenCalledWith("POST", "/ai/insight");
+    expect(await requestInsight("insight-key")).toBe(reply);
+    expect(requestMock).toHaveBeenCalledWith("POST", "/ai/insight", { idempotencyKey: "insight-key" });
   });
 });

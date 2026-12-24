@@ -16,6 +16,7 @@ from app.api import auth_service
 from app.api.errors import ApiError, unauthorized
 from app.core import security
 from app.core.config import Settings
+from app.core.replay_cache import ReplayCache
 from app.database.session import connect
 
 Clock = Callable[[], datetime]
@@ -117,6 +118,13 @@ def get_rate_limiter(request: Request) -> security.RateLimiter:
 
 
 LimiterDep = Annotated[security.RateLimiter, Depends(get_rate_limiter)]
+
+
+def get_ai_replays(request: Request) -> ReplayCache:
+    return request.app.state.ai_replays
+
+
+AiReplaysDep = Annotated[ReplayCache, Depends(get_ai_replays)]
 
 _RATE_LIMIT_EXEMPT_PATHS = frozenset({"/api/v1/health"})
 _AI_PATH_PREFIX = "/api/v1/ai"

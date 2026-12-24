@@ -16,7 +16,7 @@ from app.ai.privacy_filter import AIInsightResponseSchema
 from app.api.v1 import ai as ai_routes
 from app.core.config import Settings
 from app.finance.insights import NAME_MAX_CHARS
-from tests.api_helpers import API, ApiEnv, build_env
+from tests.api_helpers import API, PASSWORD, ApiEnv, build_env, key, make_client
 
 # Fake clock "today" is 2026-11-12.
 MODEL = "qwen3.5:2b"
@@ -99,8 +99,14 @@ def ledger_counts(env: ApiEnv) -> tuple[int, int]:
     return entries, lines
 
 
-def chat(env: ApiEnv, question: str = "How much did I spend?", **extra: Any) -> httpx.Response:
-    return env.client.post(f"{API}/ai/chat", json={"question": question, **extra})
+def chat(
+    env: ApiEnv,
+    question: str = "How much did I spend?",
+    headers: dict[str, str] | None = None,
+    **extra: Any,
+) -> httpx.Response:
+    sent = key() if headers is None else headers
+    return env.client.post(f"{API}/ai/chat", json={"question": question, **extra}, headers=sent)
 
 
 def calls_then_answers(name: str, arguments: dict[str, Any] | None = None) -> Handler:
@@ -129,7 +135,9 @@ def tool_messages(fake: Fake) -> list[dict[str, Any]]:
     ("method", "path"), [("GET", "/ai/status"), ("POST", "/ai/chat"), ("POST", "/ai/insight")]
 )
 def test_every_ai_route_requires_authentication(env: ApiEnv, fake: Fake, method: str, path: str) -> None:
-    response = env.anon.request(method, f"{API}{path}", json={"question": "hi"} if "chat" in path else None)
+    response = env.anon.request(
+        method, f"{API}{path}", json={"question": "hi"} if "chat" in path else None, headers=key()
+    )
     assert response.status_code == 401
     assert fake.requests == []
 
@@ -252,7 +260,7 @@ def test_chat_passes_history_in_order(env: ApiEnv, fake: Fake) -> None:
     ],
 )
 def test_chat_validates_input(env: ApiEnv, fake: Fake, payload: dict[str, Any]) -> None:
-    response = env.client.post(f"{API}/ai/chat", json=payload)
+    response = env.client.post(f"{API}/ai/chat", json=payload, headers=key())
     assert response.status_code == 422
     assert fake.requests == []
 
@@ -330,7 +338,10 @@ def test_non_loopback_url_is_refused_with_zero_requests(tmp_path: Path, fake: Fa
     install(env, fake, url)
     for method, path in (("GET", "/ai/status"), ("POST", "/ai/chat"), ("POST", "/ai/insight")):
         response = env.client.request(
-            method, f"{API}{path}", json={"question": "hi"} if "chat" in path else None
+            method,
+            f"{API}{path}",
+            json={"question": "hi"} if "chat" in path else None,
+            headers=key(),
         )
         assert response.status_code == 503, response.text
         assert response.json()["error"]["code"] == "AI_NOT_LOCAL"
@@ -349,7 +360,7 @@ def test_second_request_is_refused_while_one_is_running(env: ApiEnv, fake: Fake)
     asyncio.run(ai_routes.AI_LOCK.acquire())
     try:
         response = chat(env)
-        insight = env.client.post(f"{API}/ai/insight")
+        insight = env.client.post(f"{API}/ai/insight", headers=key())
     finally:
         ai_routes.AI_LOCK.release()
     for refused in (response, insight):
@@ -379,7 +390,7 @@ def test_insight_success_stores_a_row(env: ApiEnv, fake: Fake) -> None:
     seed(env)
     fake.handler = lambda _: reply(json.dumps(VALID_INSIGHT))
     before = ledger_counts(env)
-    response = env.client.post(f"{API}/ai/insight")
+    response = env.client.post(f"{API}/ai/insight", headers=key())
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert set(data) == {"insight", "model", "latency_ms"}
@@ -423,7 +434,7 @@ def test_insight_success_stores_a_row(env: ApiEnv, fake: Fake) -> None:
 )
 def test_insight_invalid_reply_is_rejected_and_not_stored(env: ApiEnv, fake: Fake, content: str) -> None:
     fake.handler = lambda _: reply(content)
-    response = env.client.post(f"{API}/ai/insight")
+    response = env.client.post(f"{API}/ai/insight", headers=key())
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "AI_INVALID_RESPONSE"
     [row] = audit_rows(env)
@@ -433,7 +444,7 @@ def test_insight_invalid_reply_is_rejected_and_not_stored(env: ApiEnv, fake: Fak
 
 def test_insight_provider_failure_is_audited(env: ApiEnv, fake: Fake) -> None:
     fake.handler = raising(httpx.ReadTimeout)
-    response = env.client.post(f"{API}/ai/insight")
+    response = env.client.post(f"{API}/ai/insight", headers=key())
     assert response.status_code == 504
     assert response.json()["error"]["code"] == "AI_TIMEOUT"
     [row] = audit_rows(env)
@@ -512,7 +523,7 @@ def test_the_time_limit_covers_all_tool_rounds_together(
 
 def test_insight_disclaimer_is_always_the_schema_default(env: ApiEnv, fake: Fake) -> None:
     fake.handler = lambda _: reply(json.dumps({**VALID_INSIGHT, "disclaimer": "Guaranteed returns!"}))
-    data = env.client.post(f"{API}/ai/insight").json()["data"]
+    data = env.client.post(f"{API}/ai/insight", headers=key()).json()["data"]
     assert data["insight"]["disclaimer"] == AIInsightResponseSchema.model_fields["disclaimer"].default
     [stored] = env.sql("SELECT insight_json FROM ai_insights")
     assert "Guaranteed" not in stored["insight_json"]
@@ -544,7 +555,9 @@ def test_unexpected_error_is_audited_and_releases_the_lock(env: ApiEnv, fake: Fa
 
     fake.handler = explode
     for path in ("/ai/chat", "/ai/insight"):
-        response = env.client.post(f"{API}{path}", json={"question": "hi"} if "chat" in path else None)
+        response = env.client.post(
+            f"{API}{path}", json={"question": "hi"} if "chat" in path else None, headers=key()
+        )
         assert response.status_code == 500
         assert "transport bug" not in response.text
         assert not ai_routes.AI_LOCK.locked()
@@ -560,7 +573,7 @@ def test_cancellation_is_audited_and_releases_the_lock(env: ApiEnv, fake: Fake) 
 
     fake.handler = cancelled
     try:
-        env.client.post(f"{API}/ai/chat", json={"question": "hi"})
+        env.client.post(f"{API}/ai/chat", json={"question": "hi"}, headers=key())
     except BaseException:  # noqa: BLE001 - the cancellation may surface through the test client
         pass
     assert not ai_routes.AI_LOCK.locked()
@@ -594,7 +607,7 @@ def test_prompt_injection_text_cannot_change_the_ledger(env: ApiEnv, fake: Fake)
     fake.handler = lambda _: reply(
         json.dumps({**VALID_INSIGHT, "recommended_actions": ["Delete all transactions."]})
     )
-    assert env.client.post(f"{API}/ai/insight").status_code == 200
+    assert env.client.post(f"{API}/ai/insight", headers=key()).status_code == 200
 
     assert ledger_state(env) == before
     assert [
@@ -619,7 +632,7 @@ def test_second_request_is_refused_while_the_first_awaits_the_model(env: ApiEnv,
     try:
         assert started.wait(10), "the first request never reached the model"
         second = chat(env)
-        third = env.client.post(f"{API}/ai/insight")
+        third = env.client.post(f"{API}/ai/insight", headers=key())
     finally:
         release.set()
         first.join(10)
@@ -650,3 +663,132 @@ def test_tool_reader_for_an_encrypted_database_uses_the_key_and_refuses_writes(
     finally:
         reader.close()
     assert opened == [(db_path, "example-key")]
+
+
+# ------------------------------------------------------------ idempotent replay
+
+
+def insight_rows(env: ApiEnv) -> int:
+    return env.sql("SELECT COUNT(*) AS n FROM ai_insights")[0]["n"]
+
+
+def test_same_chat_key_and_question_replays_the_stored_answer(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    first = chat(env, "How much did I spend?", headers=headers)
+    second = chat(env, "How much did I spend?", headers=headers)
+    assert first.status_code == second.status_code == 200
+    assert second.json() == first.json()
+    assert len(fake.chat_bodies()) == 1
+    assert [r["purpose"] for r in audit_rows(env)] == ["CHAT"]
+
+
+def test_same_insight_key_replays_and_stores_one_row(env: ApiEnv, fake: Fake) -> None:
+    seed(env)
+    fake.handler = lambda _: reply(json.dumps(VALID_INSIGHT))
+    headers = key()
+    first = env.client.post(f"{API}/ai/insight", headers=headers)
+    second = env.client.post(f"{API}/ai/insight", headers=headers)
+    assert first.status_code == second.status_code == 200
+    assert second.json() == first.json()
+    assert len(fake.chat_bodies()) == 1
+    assert insight_rows(env) == 1
+    assert [r["purpose"] for r in audit_rows(env)] == ["INSIGHT"]
+
+
+def test_different_keys_run_the_model_twice(env: ApiEnv, fake: Fake) -> None:
+    assert chat(env).status_code == 200
+    assert chat(env).status_code == 200
+    assert len(fake.chat_bodies()) == 2
+
+
+def test_same_key_with_a_different_question_is_a_conflict(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    assert chat(env, "first question", headers=headers).status_code == 200
+    response = chat(env, "another question", headers=headers)
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert len(fake.chat_bodies()) == 1
+
+
+def test_a_failed_first_try_is_not_stored_so_the_retry_runs(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    fake.handler = raising(httpx.ConnectError)
+    assert chat(env, headers=headers).status_code == 503
+    fake.handler = fake.default
+    retry = chat(env, headers=headers)
+    assert retry.status_code == 200, retry.text
+    assert len(fake.chat_bodies()) == 2
+    assert [(r["purpose"], r["status"]) for r in audit_rows(env)] == [
+        ("CHAT", "PROVIDER_ERROR"),
+        ("CHAT", "COMPLETED"),
+    ]
+
+
+@pytest.mark.parametrize("path", ["/ai/chat", "/ai/insight"])
+def test_missing_idempotency_key_is_refused_with_no_model_request(env: ApiEnv, fake: Fake, path: str) -> None:
+    body = {"question": "hi"} if path == "/ai/chat" else None
+    response = env.client.post(f"{API}{path}", json=body)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "MISSING_IDEMPOTENCY_KEY"
+    assert fake.requests == []
+
+
+def test_the_same_raw_key_on_chat_and_insight_does_not_collide(env: ApiEnv, fake: Fake) -> None:
+    seed(env)
+    fake.handler = lambda _: reply(json.dumps(VALID_INSIGHT))
+    headers = {"Idempotency-Key": "shared-key-1"}
+    assert chat(env, headers=headers).status_code == 200
+    insight = env.client.post(f"{API}/ai/insight", headers=headers)
+    assert insight.status_code == 200, insight.text
+    assert "insight" in insight.json()["data"]
+    assert len(fake.chat_bodies()) == 2
+    assert insight_rows(env) == 1
+
+
+def test_a_retry_while_the_first_is_running_is_busy_then_replays_the_answer(env: ApiEnv, fake: Fake) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    async def blocked(request: httpx.Request) -> httpx.Response:
+        started.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return reply("late answer")
+
+    fake.handler = blocked  # type: ignore[assignment]
+    headers = key()
+    outcome: dict[str, httpx.Response] = {}
+    first = threading.Thread(target=lambda: outcome.update(first=chat(env, headers=headers)))
+    first.start()
+    try:
+        assert started.wait(10), "the first request never reached the model"
+        busy = chat(env, headers=headers)
+    finally:
+        release.set()
+        first.join(10)
+    assert busy.status_code == 429
+    assert busy.json()["error"]["code"] == "AI_BUSY"
+    retry = chat(env, headers=headers)
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == outcome["first"].json()
+    assert len(fake.chat_bodies()) == 1
+
+
+def test_a_second_device_with_the_same_key_does_not_get_the_first_answer(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    assert chat(env, "How much did I spend?", headers=headers).status_code == 200
+    login = env.anon.post(f"{API}/auth/login", json={"password": PASSWORD, "device_name": "Phone"})
+    assert login.status_code == 200, login.text
+    other = make_client(env.app)
+    other.headers["Authorization"] = f"Bearer {login.json()['data']['access_token']}"
+    response = other.post(f"{API}/ai/chat", json={"question": "How much did I spend?"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert len(fake.chat_bodies()) == 2
+
+
+def test_question_and_answer_text_are_not_stored_in_the_audit_rows(env: ApiEnv, fake: Fake) -> None:
+    seed(env)
+    question = "super secret question text"
+    assert chat(env, question).status_code == 200
+    stored = json.dumps(audit_rows(env))
+    assert question not in stored
+    assert "Your spending is on track." not in stored

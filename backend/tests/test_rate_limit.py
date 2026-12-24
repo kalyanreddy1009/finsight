@@ -10,7 +10,7 @@ from app.api.deps import client_address, enforce_rate_limit
 from app.api.errors import ApiError
 from app.core import security
 from app.core.config import Settings
-from tests.api_helpers import API, ApiEnv, build_env, make_client
+from tests.api_helpers import API, ApiEnv, build_env, key, make_client
 
 
 @dataclass
@@ -210,8 +210,8 @@ def test_ai_requests_count_only_against_the_ai_bucket(limited_env) -> None:
     env, _ = limited_env(rate_limit_ai_per_minute=1, rate_limit_writes_per_minute=1)
 
     # An empty body fails validation inside the handler, so Ollama is never reached.
-    first = env.client.post(f"{API}/ai/chat", json={})
-    second = env.client.post(f"{API}/ai/chat", json={})
+    first = env.client.post(f"{API}/ai/chat", json={}, headers=key())
+    second = env.client.post(f"{API}/ai/chat", json={}, headers=key())
 
     assert first.status_code == 422
     assert second.status_code == 429

@@ -6,7 +6,8 @@ import json
 import logging
 import sqlite3
 import time
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import ValidationError
@@ -14,12 +15,14 @@ from pydantic import ValidationError
 from app.ai import assistant, tool_agent
 from app.ai import ollama_provider as ollama
 from app.ai.privacy_filter import DEFAULT_DISCLAIMER, AIInsightResponseSchema
-from app.api.deps import ClockDep, Conn, DeviceId, SettingsDep
+from app.api.deps import AiReplaysDep, ClockDep, Conn, DeviceId, IdempotencyKey, SettingsDep
 from app.api.envelope import ok
 from app.api.errors import ApiError
 from app.api.v1.schemas import ChatIn
 from app.core.config import Settings
+from app.core.replay_cache import ReplayCache, ReplayMismatchError
 from app.database.session import connect
+from app.finance.ledger_service import IdempotencyConflictError
 from app.mcp import server as mcp_server
 
 logger = logging.getLogger("finsight.api")
@@ -92,26 +95,26 @@ async def status(provider: Provider, _: DeviceId) -> dict:
 
 @router.post("/chat")
 async def chat(
-    body: ChatIn, conn: Conn, clock: ClockDep, provider: Provider, settings: SettingsDep, _: DeviceId
+    body: ChatIn,
+    conn: Conn,
+    clock: ClockDep,
+    provider: Provider,
+    settings: SettingsDep,
+    device_id: DeviceId,
+    key: IdempotencyKey,
+    replays: AiReplaysDep,
 ) -> dict:
     _guard(provider)
+    replay_key = f"{device_id}:{key}"
+    fingerprint = _digest(json.dumps(body.model_dump(), sort_keys=True))
+    stored = _replay_lookup(replays, replay_key, fingerprint)
+    if stored is not None:
+        return ok(stored)
     async with _exclusive():
         digest = _chat_digest(len(body.question), [])
-        history = [m.model_dump() for m in body.history]
         started = time.monotonic()
         try:
-            reader = _open_tool_reader(settings)
-            try:
-                result = await tool_agent.answer_with_tools(
-                    provider,
-                    reader,
-                    clock().date(),
-                    body.question,
-                    history,
-                    time_limit=settings.ai_timeout_seconds,
-                )
-            finally:
-                reader.close()
+            result = await _answer_with_tools(provider, settings, clock().date(), body)
         except ollama.OllamaError as exc:
             _audit_failure(conn, "CHAT", digest, exc, started)
             raise _api_error(exc.kind) from None
@@ -121,9 +124,28 @@ async def chat(
         latency = _elapsed_ms(started)
         names = [use.name for use in result.tools_used]
         assistant.record_request(conn, "CHAT", _chat_digest(len(body.question), names), "COMPLETED", latency)
-    tools_used = [{"name": use.name, "ok": use.ok} for use in result.tools_used]
-    data = {"answer": result.answer, "model": provider.model, "latency_ms": latency, "tools_used": tools_used}
+        tools_used = [{"name": use.name, "ok": use.ok} for use in result.tools_used]
+        data = {
+            "answer": result.answer,
+            "model": provider.model,
+            "latency_ms": latency,
+            "tools_used": tools_used,
+        }
+        replays.put(replay_key, fingerprint, data)
     return ok(data)
+
+
+async def _answer_with_tools(
+    provider: ollama.OllamaProvider, settings: Settings, today: date, body: ChatIn
+) -> tool_agent.ToolAnswer:
+    history = [m.model_dump() for m in body.history]
+    reader = _open_tool_reader(settings)
+    try:
+        return await tool_agent.answer_with_tools(
+            provider, reader, today, body.question, history, time_limit=settings.ai_timeout_seconds
+        )
+    finally:
+        reader.close()
 
 
 def _chat_digest(question_length: int, tool_names: list[str]) -> str:
@@ -146,8 +168,20 @@ def _open_tool_reader(settings: Settings) -> sqlite3.Connection:
 
 
 @router.post("/insight")
-async def insight(conn: Conn, clock: ClockDep, provider: Provider, _: DeviceId) -> dict:
+async def insight(
+    conn: Conn,
+    clock: ClockDep,
+    provider: Provider,
+    device_id: DeviceId,
+    key: IdempotencyKey,
+    replays: AiReplaysDep,
+) -> dict:
     _guard(provider)
+    replay_key = f"{device_id}:{key}"
+    fingerprint = _digest("insight")
+    stored = _replay_lookup(replays, replay_key, fingerprint)
+    if stored is not None:
+        return ok(stored)
     today = clock().date()
     async with _exclusive():
         facts = assistant.build_facts(conn, today)
@@ -169,7 +203,21 @@ async def insight(conn: Conn, clock: ClockDep, provider: Provider, _: DeviceId) 
         latency = _elapsed_ms(started)
         result = parsed.model_copy(update={"disclaimer": DEFAULT_DISCLAIMER}).model_dump()
         assistant.record_insight(conn, digest, latency, today, result)
-    return ok({"insight": result, "model": provider.model, "latency_ms": latency})
+        data = {"insight": result, "model": provider.model, "latency_ms": latency}
+        replays.put(replay_key, fingerprint, data)
+    return ok(data)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _replay_lookup(replays: ReplayCache, replay_key: str, fingerprint: str) -> dict[str, Any] | None:
+    """A stored answer for this key, or None. A key reused for another request is a 409."""
+    try:
+        return replays.get(replay_key, fingerprint)
+    except ReplayMismatchError:
+        raise IdempotencyConflictError("Idempotency key reused with different arguments.") from None
 
 
 def _guard(provider: ollama.OllamaProvider) -> None:
