@@ -14,6 +14,7 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import chart
+from app.finance.category_learning import learn_from_correction
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.finance.safe_to_spend import calculate_safe_to_spend_minor
 
@@ -310,6 +311,8 @@ def apply_transaction_patch(
                 changes["category_id"],
                 f"recategorize:{transaction_id}:{expected_version}",
             )
+            if changes["category_id"] != current["category_id"]:
+                learn_from_correction(conn, transaction_id)
         if "splits" in changes:
             LedgerService(conn).replace_splits(
                 transaction_id, changes["splits"], f"splits:{transaction_id}:{expected_version}"
