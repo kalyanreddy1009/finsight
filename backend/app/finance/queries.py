@@ -342,6 +342,7 @@ def journal_entry_id_of(conn: sqlite3.Connection, transaction_id: str) -> str | 
 def list_splits(
     conn: sqlite3.Connection, status: str | None, transaction_id: str | None = None
 ) -> list[Record]:
+    # Within one expense, people stay in the order they were entered (rowid); split ids are random.
     clauses, params = [], []
     if status:
         clauses.append("s.status = ?")
@@ -351,7 +352,7 @@ def list_splits(
         params.append(transaction_id)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
-        f"{_SPLIT_SELECT} {where} ORDER BY t.transaction_date DESC, s.id",  # noqa: S608
+        f"{_SPLIT_SELECT} {where} ORDER BY t.transaction_date DESC, t.id, s.rowid",  # noqa: S608
         tuple(params),
     ).fetchall()
     return [dict(r) for r in rows]

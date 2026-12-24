@@ -19,8 +19,14 @@ export function rowsFromSplits(splits: readonly Split[]): SplitRowDraft[] {
     name: split.counterparty_name,
     owed: minorToRupeesText(split.owed_amount_minor),
     ...(split.counterparty_vpa === null ? {} : { vpa: split.counterparty_vpa }),
+    savedName: split.counterparty_name,
     settledMinor: split.settled_amount_minor,
   }));
+}
+
+// A UPI ID belongs to the saved person. It is kept only while the name is still that person's saved name.
+export function keepsUpiId(row: SplitRowDraft): row is SplitRowDraft & { vpa: string } {
+  return row.vpa !== undefined && row.name.trim() === row.savedName;
 }
 
 // The full new list for PATCH. Saved people carry their id; new people do not.
@@ -28,7 +34,7 @@ export function editBodies(rows: SplitRowDraft[]): SplitEditBody[] {
   return activeSplits(rows).map((row) => ({
     ...(row.splitId === undefined ? {} : { id: row.splitId }),
     counterparty_name: row.name.trim(),
-    ...(row.vpa === undefined ? {} : { counterparty_vpa: row.vpa }),
+    ...(keepsUpiId(row) ? { counterparty_vpa: row.vpa } : {}),
     owed_amount_minor: parsePositive(row.owed) ?? 0,
   }));
 }

@@ -10,7 +10,18 @@ export interface SplitRowDraft {
   // Set on people already saved on the expense (the split id). Absent on rows added in this form.
   splitId?: string;
   vpa?: string;
+  // The name as saved. A UPI ID belongs to this name only (see keepsUpiId).
+  savedName?: string;
   settledMinor?: number;
+}
+
+export type SplitField = "name" | "owed";
+
+// A split problem. rowId and field point at the input to fix; total and count problems have no row.
+export interface SplitProblem {
+  message: string;
+  rowId?: string;
+  field?: SplitField;
 }
 
 export const MAX_SPLIT_PEOPLE = 20;
@@ -87,25 +98,37 @@ export function yourShareMinor(totalMinor: number, rows: SplitRowDraft[]): numbe
   return totalMinor - owedTotalMinor(rows);
 }
 
-// The first problem with the people in a split, or null. Also used on create, where no row has settledMinor.
-export function splitProblem(rows: SplitRowDraft[], totalMinor: number): string | null {
+// The first problem with the people in a split, or null, and where it is. Also used on create.
+export function findSplitProblem(rows: SplitRowDraft[], totalMinor: number): SplitProblem | null {
   const inUse = activeSplits(rows);
   if (inUse.length > MAX_SPLIT_PEOPLE) {
-    return `You can split with up to ${MAX_SPLIT_PEOPLE} people.`;
+    return { message: `You can split with up to ${MAX_SPLIT_PEOPLE} people.` };
   }
-  if (inUse.some((row) => row.name.trim() === "")) {
-    return "Enter a name for each person you split with.";
+  const blankName = inUse.find((row) => row.name.trim() === "");
+  if (blankName !== undefined) {
+    return { message: "Enter a name for each person you split with.", rowId: blankName.id, field: "name" };
   }
-  if (inUse.some((row) => parsePositive(row.owed) === null)) {
-    return "Enter what each person owes, in rupees.";
+  const badAmount = inUse.find((row) => parsePositive(row.owed) === null);
+  if (badAmount !== undefined) {
+    return { message: "Enter what each person owes, in rupees.", rowId: badAmount.id, field: "owed" };
   }
   const underPaid = inUse.find((row) => row.settledMinor !== undefined && (parsePositive(row.owed) ?? 0) < row.settledMinor);
   if (underPaid !== undefined) {
     const settled = formatMinor(underPaid.settledMinor ?? 0);
-    return `${underPaid.name.trim()} has already paid back ${settled}. Enter that amount or more.`;
+    return {
+      message: `${underPaid.name.trim()} has already paid back ${settled}. Enter that amount or more.`,
+      rowId: underPaid.id,
+      field: "owed",
+    };
   }
   const over = owedTotalMinor(inUse) - totalMinor;
-  return over > 0 ? `Friends' shares add up to more than the total. Reduce them by ${formatMinor(over)}.` : null;
+  return over > 0
+    ? { message: `Friends' shares add up to more than the total. Reduce them by ${formatMinor(over)}.` }
+    : null;
+}
+
+export function splitProblem(rows: SplitRowDraft[], totalMinor: number): string | null {
+  return findSplitProblem(rows, totalMinor)?.message ?? null;
 }
 
 function checkTransferAccounts(draft: EntryDraft, errors: EntryErrors): void {

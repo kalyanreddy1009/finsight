@@ -1565,3 +1565,30 @@ def test_unchanged_rows_keep_their_ids_when_a_person_is_added(world: World) -> N
     assert (ids["Asha"], ids["Ravi"]) == (asha, ravi)
     assert len(ids) == 3
     assert world.svc.verify_integrity().is_clean
+
+
+def test_repaid_expense_still_cannot_be_reversed_after_a_split_edit(world: World) -> None:
+    tx, (asha, _ravi) = split_expense(world)
+    settle(world, asha, 15000, "repay")
+    world.svc.replace_splits(tx, [SplitShareSpec("Asha", "asha@upi", 15000, asha)], "edit")
+    before = balances(world.conn)
+    with pytest.raises(ValueError, match="cannot be reversed"):
+        world.svc.reverse_entry(
+            journal_entry_id=entry_id(world.conn, tx), entry_date=DAY, idempotency_key="r"
+        )
+    assert balances(world.conn) == before
+
+
+def test_refund_after_a_repayment_and_a_split_edit_keeps_the_books_balanced(world: World) -> None:
+    tx, (asha, _ravi) = split_expense(world)
+    settle(world, asha, 15000, "repay")
+    world.svc.replace_splits(tx, [SplitShareSpec("Asha", "asha@upi", 20000, asha)], "edit")
+    world.svc.record_refund(
+        dest_account_id=world.bank_a, original_transaction_id=tx, amount_minor=10000, tx_date=DAY,
+        idempotency_key="ref",
+    )  # fmt: skip
+    assert world.svc.account_balance(world.dining_ledger) == 90000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 5000
+    with pytest.raises(ValueError, match="Reverse the refunds"):
+        world.svc.replace_splits(tx, [SplitShareSpec("Asha", "asha@upi", 30000, asha)], "edit2")
+    assert world.svc.verify_integrity().is_clean

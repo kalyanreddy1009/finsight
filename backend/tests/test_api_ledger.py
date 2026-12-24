@@ -772,3 +772,35 @@ def test_list_splits_filters_by_transaction_alone_and_with_status(
         f"{API}/splits", params={"transaction_id": first["id"], "status": "OPEN"}
     ).json()["data"]
     assert open_here == []
+
+
+def test_people_stay_in_the_order_they_were_entered_after_an_edit(env: ApiEnv, world: dict[str, str]) -> None:
+    names = ["Zoya", "Asha", "Ravi", "Meera", "Bala", "Kabir"]
+    people = [{"counterparty_name": name, "owed_amount_minor": 1_000} for name in names]
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY, splits=people)
+
+    def listed() -> list[dict]:
+        return env.client.get(f"{API}/splits", params={"transaction_id": tx["id"]}).json()["data"]
+
+    before = listed()
+    assert [s["counterparty_name"] for s in before] == names
+    kept = [
+        {"id": s["id"], "counterparty_name": s["counterparty_name"], "owed_amount_minor": 2_000}
+        for s in before
+    ]
+    edited = [*kept, {"counterparty_name": "Aarav", "owed_amount_minor": 500}]
+    assert patch(env, tx["id"], {"splits": edited}).status_code == 200
+    assert [s["counterparty_name"] for s in listed()] == [*names, "Aarav"]
+
+
+def test_split_below_the_repaid_amount_rolls_the_category_back(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY, splits=ASHA_30K)
+    split_id = env.client.get(f"{API}/splits").json()["data"][0]["id"]
+    settle_split_over_api(env, world["bank"], split_id, 10_000)
+    low = [{"id": split_id, "counterparty_name": "Asha", "owed_amount_minor": 9_999}]
+    response = patch(env, tx["id"], {"category_id": world["travel"], "splits": low})
+    assert response.status_code == 422
+    current = env.client.get(f"{API}/transactions/{tx['id']}").json()["data"]
+    assert (current["category_id"], current["version"], current["user_share_minor"]) == (
+        world["dining"], 1, 70_000,
+    )  # fmt: skip

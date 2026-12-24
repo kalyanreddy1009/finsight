@@ -13,11 +13,13 @@ import { SplitSection } from "./SplitSection";
 import { describeError, hasErrorCode } from "./transactionErrors";
 import { canEditSplits, editBodies, rowsFromSplits, splitsChanged } from "./splitEdit";
 import { TAX_SECTIONS, isSplitExpense, parseTaxSection, taxSectionLabel } from "./transactionLabels";
-import { splitProblem, type SplitRowDraft } from "./transactionForm";
+import { findSplitProblem, type SplitProblem, type SplitRowDraft } from "./transactionForm";
 
 export const CONFLICT_MESSAGE = "This transaction changed elsewhere. Reload to see the latest.";
 const PEOPLE_ERROR_MESSAGE = "Could not load who you split with. Check your connection and try again.";
 const NO_PEOPLE: Split[] = [];
+const LOADING_PEOPLE: LoadState<Split[]> = { status: "loading" };
+const READY_NO_PEOPLE: LoadState<Split[]> = { status: "ready", data: NO_PEOPLE };
 
 interface EditDraft {
   categoryId: string;
@@ -62,7 +64,9 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
   });
   // null means the people were not edited, so the loaded people are shown and nothing is sent for them.
   const [splitRows, setSplitRows] = useState<SplitRowDraft[] | null>(null);
-  const [splitError, setSplitError] = useState<string | null>(null);
+  const [splitIssue, setSplitIssue] = useState<SplitProblem | null>(null);
+  // The people state the server has since contradicted (a stale rejection). Shown as loading until it reloads.
+  const [stalePeople, setStalePeople] = useState<LoadState<Split[]> | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -70,7 +74,8 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
   const people = useLoader(() => loadPeople(transaction));
   useReportBusy(saving, onBusyChange);
 
-  const peopleState: LoadState<Split[]> = isSplitExpense(transaction) ? people.state : { status: "ready", data: NO_PEOPLE };
+  const loadedPeople = isSplitExpense(transaction) ? people.state : READY_NO_PEOPLE;
+  const peopleState = loadedPeople === stalePeople ? LOADING_PEOPLE : loadedPeople;
   const savedPeople = peopleState.status === "ready" ? peopleState.data : null;
   const shownRows = splitRows ?? rowsFromSplits(savedPeople ?? NO_PEOPLE);
   const peopleBody: SplitEditBody[] | null =
@@ -84,7 +89,7 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
 
   function handleSplitRowsChange(rows: SplitRowDraft[]) {
     setSplitRows(rows);
-    setSplitError(null);
+    setSplitIssue(null);
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -93,9 +98,9 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
       return;
     }
     if (patch.splits !== undefined) {
-      const problem = splitProblem(shownRows, transaction.amount_minor);
-      if (problem !== null) {
-        setSplitError(problem);
+      const issue = findSplitProblem(shownRows, transaction.amount_minor);
+      if (issue !== null) {
+        setSplitIssue(issue);
         return;
       }
     }
@@ -107,6 +112,18 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
       setSaving(false);
       if (hasErrorCode(failure, "VERSION_CONFLICT")) {
         setConflict(true);
+      } else if (
+        patch.splits !== undefined &&
+        isSplitExpense(transaction) &&
+        hasErrorCode(failure, "VALIDATION_ERROR")
+      ) {
+        // A repayment recorded elsewhere does not bump the version, so the people here are out of date.
+        // Drop the edited people and show the server's people once they reload. Other edits stay.
+        setSplitRows(null);
+        setSplitIssue(null);
+        setStalePeople(people.state);
+        people.reload();
+        setError(describeError(failure));
       } else {
         setError(describeError(failure));
       }
@@ -162,7 +179,7 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
           onRetry={people.reload}
           rows={shownRows}
           totalMinor={transaction.amount_minor}
-          error={splitError ?? undefined}
+          issue={splitIssue}
           onChange={handleSplitRowsChange}
         />
       ) : null}
@@ -192,13 +209,13 @@ interface EditSplitAreaProps {
   onRetry: () => void;
   rows: SplitRowDraft[];
   totalMinor: number;
-  error?: string;
+  issue: SplitProblem | null;
   onChange: (rows: SplitRowDraft[]) => void;
 }
 
 // The people section waits for the saved people. Other fields stay editable meanwhile, and nothing is sent
 // for people until they have loaded.
-function EditSplitArea({ people, onRetry, rows, totalMinor, error, onChange }: EditSplitAreaProps) {
+function EditSplitArea({ people, onRetry, rows, totalMinor, issue, onChange }: EditSplitAreaProps) {
   if (people.status === "loading") {
     return (
       <p role="status" className="caption">
@@ -209,5 +226,5 @@ function EditSplitArea({ people, onRetry, rows, totalMinor, error, onChange }: E
   if (people.status === "error") {
     return <LoadError message={PEOPLE_ERROR_MESSAGE} onRetry={onRetry} />;
   }
-  return <SplitSection rows={rows} totalMinor={totalMinor} error={error} onChange={onChange} />;
+  return <SplitSection rows={rows} totalMinor={totalMinor} problem={issue} onChange={onChange} />;
 }

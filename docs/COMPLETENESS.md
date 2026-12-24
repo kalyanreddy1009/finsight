@@ -137,7 +137,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-6.2.9 | Statements table with hashes and reconciliation fields | Done | backend/app/database/migrations/0001_initial.sql:96; backend/app/ingestion/pipeline.py:368 | |
 | SPEC-6.2.10 | Import errors recorded per row | Done | backend/app/ingestion/pipeline.py:424; backend/tests/test_pipeline.py::test_balance_mismatch_creates_import_error_and_forces_review | |
 | SPEC-6.2.11 | Transactions with dedup and external-reference indexes | Done | backend/app/database/migrations/0001_initial.sql:195; backend/app/database/migrations/0001_initial.sql:198 | Indexes on account-date, external reference and dedup fingerprint. |
-| SPEC-6.2.12 | Reimbursable splits table | Done | backend/app/database/migrations/0001_initial.sql:200; backend/app/finance/ledger_service.py:795 | |
+| SPEC-6.2.12 | Reimbursable splits table | Done | backend/app/database/migrations/0001_initial.sql:200; backend/app/finance/ledger_service.py (`_insert_splits`, `_write_splits`) | |
 | SPEC-6.2.13 | Budgets and budget categories | Done | backend/app/database/migrations/0001_initial.sql:215; backend/app/finance/plan_queries.py:204 | |
 | SPEC-6.2.14 | Recurring rules | Done | backend/app/database/migrations/0001_initial.sql:232; backend/app/finance/plan_queries.py:314 | |
 | SPEC-6.2.15 | Investment holdings table | Not done | backend/app/database/migrations/0001_initial.sql:249; `grep -rn "investment_holdings" backend/app` finds nothing | Table exists, unused. |
@@ -172,7 +172,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
-| SPEC-8.1.1 | Reject a split whose reimbursable sum is at or above the total | Partial | backend/app/finance/ledger_service.py:129 | The check uses `>`, so an equal split is accepted (test_ledger_service.py::test_split_equal_to_total_has_no_expense_line). Spec §8.1 says `>=`. |
+| SPEC-8.1.1 | Reject a split whose reimbursable sum is at or above the total | Partial | backend/app/finance/ledger_service.py (`_check_splits`) | The check uses `>`, so an equal split is accepted (test_ledger_service.py::test_split_equal_to_total_has_no_expense_line). Spec §8.1 says `>=`. Owner decision: equal splits stay allowed, so nothing is left to do. |
 | SPEC-8.2.1 | Safe-to-spend formula: cash minus card, obligations and goal locks, floored at zero | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/safe_to_spend.py:50 | |
 | SPEC-8.2.2 | Daily safe burn over the remaining days of the month | Done | backend/app/finance/safe_to_spend.py:56; backend/tests/test_safe_to_spend.py::test_days_remaining_below_one_is_clamped_to_one | |
 | SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Partial | backend/app/finance/xirr_engine.py:81 | Engine exists, not served (see SPEC-2.1.8). Returns None on invalid input, not 0.0 as the spec's sketch does. |

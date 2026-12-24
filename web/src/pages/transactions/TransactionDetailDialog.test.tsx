@@ -314,6 +314,132 @@ describe("TransactionDetailDialog", () => {
       expect((screen.getByRole("button", { name: "Add Person" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it("reloads the people when the server rejects a split save, and shows the refreshed people", async () => {
+      const user = userEvent.setup();
+      const repaidAsha = makeSplit({ id: "s-1", counterparty_name: "Asha", owed_amount_minor: 30000, settled_amount_minor: 15000 });
+      listTransactionSplits.mockResolvedValueOnce([asha, ravi]).mockResolvedValueOnce([repaidAsha]);
+      patchTransaction.mockRejectedValue(
+        new ApiError(422, "VALIDATION_ERROR", "Someone who has already paid you back cannot be removed."),
+      );
+      renderDetail(splitExpense);
+
+      await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
+      await user.type(screen.getByLabelText("Notes"), "Dinner");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(await screen.findByText("Paid back ₹150.00")).toBeTruthy();
+      expect(screen.getByText("Someone who has already paid you back cannot be removed.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Remove person 1" })).toBeNull();
+      expect(screen.queryByDisplayValue("Ravi")).toBeNull();
+      expect((screen.getByLabelText("Notes") as HTMLTextAreaElement).value).toBe("Dinner");
+      expect(listTransactionSplits).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the typed people when the server refuses to split an expense that was not split", async () => {
+      const user = userEvent.setup();
+      patchTransaction.mockRejectedValue(
+        new ApiError(422, "VALIDATION_ERROR", "Reverse the refunds of this transaction first."),
+      );
+      renderDetail();
+
+      await user.click(screen.getByRole("button", { name: "Add Person" }));
+      await user.type(screen.getByLabelText("Person 1 name"), "Ravi");
+      await user.type(screen.getByLabelText("Person 1 owes (₹)"), "50");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(await screen.findByText("Reverse the refunds of this transaction first.")).toBeTruthy();
+      expect(screen.getByDisplayValue("Ravi")).toBeTruthy();
+      expect(listTransactionSplits).not.toHaveBeenCalled();
+    });
+
+    it("shows any other server rejection of a split save and keeps the other edits", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      patchTransaction.mockRejectedValue(new ApiError(400, "BAD_REQUEST", "This split cannot be saved as entered."));
+      renderDetail(splitExpense);
+
+      const owed = await screen.findByLabelText("Person 1 owes (₹)");
+      await user.clear(owed);
+      await user.type(owed, "250");
+      await user.type(screen.getByLabelText("Notes"), "Dinner");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(await screen.findByText("This split cannot be saved as entered.")).toBeTruthy();
+      expect((screen.getByLabelText("Person 1 owes (₹)") as HTMLInputElement).value).toBe("250");
+      expect((screen.getByLabelText("Notes") as HTMLTextAreaElement).value).toBe("Dinner");
+      expect(listTransactionSplits).toHaveBeenCalledTimes(1);
+    });
+
+    it("moves focus to Add Person after a removal from a list of 20", async () => {
+      const user = userEvent.setup();
+      const twenty = Array.from({ length: 20 }, (_, index) =>
+        makeSplit({ id: `s-${index}`, counterparty_name: `P${index}`, owed_amount_minor: 100 }),
+      );
+      listTransactionSplits.mockResolvedValue(twenty);
+      renderDetail(splitExpense);
+
+      await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
+
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Person" }));
+    });
+
+    it("focuses the offending name, marks it invalid and shows the message once, again on each Save", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha]);
+      renderDetail(splitExpense);
+
+      const name = await screen.findByLabelText("Person 1 name");
+      await user.clear(name);
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(document.activeElement).toBe(name);
+      expect(name.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getAllByText("Enter a name for each person you split with.")).toHaveLength(1);
+
+      await user.click(screen.getByLabelText("Notes"));
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(document.activeElement).toBe(name);
+      expect(patchTransaction).not.toHaveBeenCalled();
+    });
+
+    it("scrolls a total problem into view and shows it once", async () => {
+      const user = userEvent.setup();
+      const scroll = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+      try {
+        listTransactionSplits.mockResolvedValue([asha, ravi]);
+        renderDetail(splitExpense);
+
+        const owed = await screen.findByLabelText("Person 1 owes (₹)");
+        await user.clear(owed);
+        await user.type(owed, "1200");
+        await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+        const message = "Friends' shares add up to more than the total. Reduce them by ₹400.00.";
+        expect(await screen.findAllByText(message)).toHaveLength(1);
+        expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+        expect(patchTransaction).not.toHaveBeenCalled();
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    });
+
+    it("hides the UPI ID once the name changes and shows it again when the old name is typed back", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([makeSplit({ id: "s-1", counterparty_name: "Asha", counterparty_vpa: "asha@upi" })]);
+      renderDetail(splitExpense);
+
+      const name = await screen.findByLabelText("Person 1 name");
+      expect(screen.getByText("UPI ID: asha@upi")).toBeTruthy();
+
+      await user.type(name, " K");
+      expect(screen.queryByText("UPI ID: asha@upi")).toBeNull();
+
+      await user.type(name, "{backspace}{backspace}");
+      expect(screen.getByText("UPI ID: asha@upi")).toBeTruthy();
+    });
+
     it("has no split section for income or transfers", () => {
       renderDetail(makeTransaction({ transaction_type: "INCOME", direction: "CREDIT" }));
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { groupByDate, formatDateHeading, formatDayHeading } from "./groupByDate";
 import {
   emptyDraft,
+  findSplitProblem,
   splitProblem,
   validateDraft,
   yourShareMinor,
@@ -79,6 +80,36 @@ describe("validateDraft", () => {
     expect(result.body).toMatchObject({ kind: "expense", splits: [{ counterparty_name: "Asha", owed_amount_minor: 30000 }] });
     expect(result.body).not.toHaveProperty("splits.0.id");
     expect(result.body).not.toHaveProperty("splits.0.counterparty_vpa");
+  });
+
+  it("points at the row and field of a name, amount or repaid problem", () => {
+    const blank: SplitRowDraft[] = [
+      { id: "a", name: "Asha", owed: "10" },
+      { id: "b", name: " ", owed: "5" },
+    ];
+    const badAmount: SplitRowDraft[] = [{ id: "a", name: "Asha", owed: "x" }];
+    const repaid: SplitRowDraft[] = [{ id: "a", name: "Asha", owed: "1", splitId: "s1", settledMinor: 500 }];
+
+    expect(findSplitProblem(blank, 100000)).toEqual({
+      message: "Enter a name for each person you split with.",
+      rowId: "b",
+      field: "name",
+    });
+    expect(findSplitProblem(badAmount, 100000)).toEqual({
+      message: "Enter what each person owes, in rupees.",
+      rowId: "a",
+      field: "owed",
+    });
+    expect(findSplitProblem(repaid, 100000)).toMatchObject({ rowId: "a", field: "owed" });
+  });
+
+  it("has no row for the total and count problems", () => {
+    const rows = Array.from({ length: 21 }, (_, index) => ({ id: `r${index}`, name: `P${index}`, owed: "1" }));
+
+    expect(findSplitProblem(rows, 100000)).toEqual({ message: "You can split with up to 20 people." });
+    expect(findSplitProblem([{ id: "a", name: "A", owed: "600" }, { id: "b", name: "B", owed: "500" }], 100000)).toEqual({
+      message: "Friends' shares add up to more than the total. Reduce them by ₹100.00.",
+    });
   });
 
   it("blocks more than 20 people", () => {

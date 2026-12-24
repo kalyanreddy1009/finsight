@@ -43,8 +43,8 @@ describe("rowsFromSplits", () => {
     ]);
 
     expect(rows).toEqual([
-      { id: "s-1", splitId: "s-1", name: "Asha", owed: "300.00", vpa: "asha@upi", settledMinor: 0 },
-      { id: "s-2", splitId: "s-2", name: "Ravi", owed: "12.50", settledMinor: 500 },
+      { id: "s-1", splitId: "s-1", name: "Asha", owed: "300.00", vpa: "asha@upi", savedName: "Asha", settledMinor: 0 },
+      { id: "s-2", splitId: "s-2", name: "Ravi", owed: "12.50", savedName: "Ravi", settledMinor: 500 },
     ]);
     expect(rows[1]).not.toHaveProperty("vpa");
   });
@@ -53,13 +53,31 @@ describe("rowsFromSplits", () => {
 describe("editBodies", () => {
   it("sends the id for saved people and no id for new people, keeping the UPI ID", () => {
     const rows: SplitRowDraft[] = [
-      { id: "s-1", splitId: "s-1", name: " Asha ", owed: "300", vpa: "asha@upi", settledMinor: 0 },
+      { id: "s-1", splitId: "s-1", name: " Asha ", owed: "300", vpa: "asha@upi", savedName: "Asha", settledMinor: 0 },
       { id: "new", name: "Ravi", owed: "50" },
     ];
 
     expect(editBodies(rows)).toEqual([
       { id: "s-1", counterparty_name: "Asha", counterparty_vpa: "asha@upi", owed_amount_minor: 30000 },
       { counterparty_name: "Ravi", owed_amount_minor: 5000 },
+    ]);
+  });
+
+  it("does not carry the UPI ID to a renamed person", () => {
+    const renamed: SplitRowDraft[] = [
+      { id: "s-1", splitId: "s-1", name: "Ravi", owed: "300", vpa: "asha@upi", savedName: "Asha", settledMinor: 0 },
+    ];
+
+    expect(editBodies(renamed)).toEqual([{ id: "s-1", counterparty_name: "Ravi", owed_amount_minor: 30000 }]);
+  });
+
+  it("sends the UPI ID again when the old name is typed back", () => {
+    const restored: SplitRowDraft[] = [
+      { id: "s-1", splitId: "s-1", name: " Asha", owed: "300", vpa: "asha@upi", savedName: "Asha", settledMinor: 0 },
+    ];
+
+    expect(editBodies(restored)).toEqual([
+      { id: "s-1", counterparty_name: "Asha", counterparty_vpa: "asha@upi", owed_amount_minor: 30000 },
     ]);
   });
 
