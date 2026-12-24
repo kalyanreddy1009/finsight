@@ -217,8 +217,9 @@ describe("BillCalendar month from the server", () => {
     render(<BillCalendar />);
     await screen.findByText("November 2026");
 
+    const next = screen.getByRole("button", { name: "Next month" });
     for (let step = 0; step < 13; step += 1) {
-      await user.click(screen.getByRole("button", { name: "Next month" }));
+      await user.click(next);
     }
     expect(await screen.findByText("No bills due in November 2027.")).toBeTruthy();
     expect(getBillCalendar).not.toHaveBeenCalledWith("2027-12");
