@@ -620,7 +620,10 @@ def test_tax_summary_matches_tax_endpoint_for_financial_year(env: ApiEnv, reader
     assert result["start_date"] == endpoint["start_date"]
     assert result["end_date"] == endpoint["end_date"]
     assert result["sections"] == endpoint["sections"]
-    assert result["total_minor"] == endpoint["total_minor"] == 2_000_000
+    # The seed tags the November rent 80C by hand; October's keeps the HRA tag its "Rent" category gives it.
+    totals = {section["tax_section"]: section["total_minor"] for section in result["sections"]}
+    assert totals == {"80C": 2_000_000, "HRA": 2_000_000}
+    assert result["total_minor"] == endpoint["total_minor"] == 4_000_000
     assert result["sections"][0]["limit_minor"] == 15_000_000  # 80C limit, informational
 
 
