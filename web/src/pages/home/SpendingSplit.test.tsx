@@ -33,10 +33,14 @@ describe("splitParts", () => {
     ]);
   });
 
-  it("rounds shares down to whole basis points", () => {
+  it("rounds shares to tenths of a percent that add up to exactly 100%", () => {
     const parts = splitParts(split({ essential_minor: 1, optional_minor: 2 }));
 
-    expect(parts.map((part) => part.shareBp)).toEqual([3333, 6666]);
+    expect(parts.map((part) => part.shareBp)).toEqual([3330, 6670]);
+    const thirds = splitParts(split({ essential_minor: 1, optional_minor: 1, uncategorized_minor: 1 }));
+    expect(thirds.reduce((sum, part) => sum + (part.shareBp ?? 0), 0)).toBe(10000);
+    const real = splitParts(split({ essential_minor: 13920000, optional_minor: 452800 }));
+    expect(real.map((part) => part.shareBp)).toEqual([9680, 320]);
   });
 });
 

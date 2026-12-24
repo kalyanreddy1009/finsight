@@ -10,12 +10,30 @@ export interface SplitPart {
   shareBp: number | null;
 }
 
-const BASIS_POINTS = 10000;
+// Shares are shown to one decimal, so they are rounded in tenths of a percent.
+const TENTHS_TOTAL = 1000;
+const BP_PER_TENTH = 10;
 const LABELS: Record<SplitKey, string> = {
   essential: "Essential",
   optional: "Optional",
   uncategorized: "Uncategorized",
 };
+
+// Shares in basis points that always add up to 100%: round down, then give the leftover tenths to the parts that lost
+// the most. Integer maths only.
+function sharesBp(amounts: readonly number[]): number[] {
+  const total = amounts.reduce((sum, minor) => sum + minor, 0);
+  const tenths = amounts.map((minor) => Math.floor((minor * TENTHS_TOTAL) / total));
+  const leftover = TENTHS_TOTAL - tenths.reduce((sum, share) => sum + share, 0);
+  const raised = new Set(
+    amounts
+      .map((minor, index) => ({ index, lost: (minor * TENTHS_TOTAL) % total }))
+      .sort((a, b) => b.lost - a.lost)
+      .slice(0, leftover)
+      .map(({ index }) => index),
+  );
+  return tenths.map((share, index) => (share + (raised.has(index) ? 1 : 0)) * BP_PER_TENTH);
+}
 
 // Non-zero parts in fixed order, with each positive part's share of the positive total.
 export function splitParts(split: SpendingSplitTotals): SplitPart[] {
@@ -25,12 +43,14 @@ export function splitParts(split: SpendingSplitTotals): SplitPart[] {
     ["uncategorized", split.uncategorized_minor],
   ];
   const visible = amounts.filter(([, minor]) => minor !== 0);
-  const positiveTotal = visible.reduce((sum, [, minor]) => (minor > 0 ? sum + minor : sum), 0);
+  const positive = visible.filter(([, minor]) => minor > 0);
+  const shares = sharesBp(positive.map(([, minor]) => minor));
+  const shareOf = new Map(positive.map(([key], index) => [key, shares[index] ?? null]));
   return visible.map(([key, minor]) => ({
     key,
     label: LABELS[key],
     minor,
-    shareBp: minor > 0 ? Math.floor((minor * BASIS_POINTS) / positiveTotal) : null,
+    shareBp: shareOf.get(key) ?? null,
   }));
 }
 
