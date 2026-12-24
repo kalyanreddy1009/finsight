@@ -76,15 +76,24 @@ _TAX_WHERE_SQL = (
     "AND t.review_status != 'SUPERSEDED' AND e.status = 'POSTED' "
     "AND t.transaction_date BETWEEN ? AND ?"
 )
+# Net user share of a row: its share minus live refunds of it, counted against the original's row and date.
+_TAX_REFUNDED_SQL = (
+    "COALESCE((SELECT SUM(r.amount_minor) FROM transactions r "
+    "JOIN journal_entries re ON re.id = r.journal_entry_id "
+    "WHERE r.linked_transaction_id = t.id AND re.entry_type = 'REFUND' AND re.status = 'POSTED' "
+    "AND r.review_status != 'SUPERSEDED'), 0)"
+)
+_TAX_NET_SQL = f"(t.user_share_minor - {_TAX_REFUNDED_SQL})"
 _TAX_TOTALS_SQL = (
-    "SELECT t.tax_section, COALESCE(SUM(t.user_share_minor), 0) AS total_minor, "
-    f"COUNT(*) AS transaction_count {_TAX_FROM_SQL}{_TAX_WHERE_SQL} "  # noqa: S608
-    "GROUP BY t.tax_section ORDER BY t.tax_section"
+    "SELECT tax_section, COALESCE(SUM(net_minor), 0) AS total_minor, COUNT(*) AS transaction_count "
+    f"FROM (SELECT t.tax_section, {_TAX_NET_SQL} AS net_minor {_TAX_FROM_SQL}{_TAX_WHERE_SQL}) "  # noqa: S608
+    "WHERE net_minor > 0 GROUP BY tax_section ORDER BY tax_section"
 )
 _TAX_ITEMS_SQL = (
     "SELECT t.tax_section, t.id AS transaction_id, t.transaction_date AS date, m.canonical_name AS merchant, "
-    "t.description, t.user_share_minor AS amount_minor "
+    f"t.description, {_TAX_NET_SQL} AS amount_minor "
     f"{_TAX_FROM_SQL}LEFT JOIN merchants m ON m.id = t.merchant_id {_TAX_WHERE_SQL} "  # noqa: S608
+    f"AND {_TAX_NET_SQL} > 0 "
     "ORDER BY t.tax_section, t.transaction_date, t.id"
 )
 
@@ -384,7 +393,10 @@ def delete_recurring(conn: sqlite3.Connection, rule_id: str) -> bool:
 
 
 def tax_section_totals(conn: sqlite3.Connection, start: date, end: date) -> list[Record]:
-    """Per tax section: summed user share and count, for POSTED, non-superseded (not reversed) rows."""
+    """Per tax section: summed net user share and count, for POSTED, non-superseded (not reversed) rows.
+
+    The net share is the user share minus live refunds of the row. Rows netting to zero or less are left out.
+    """
     rows = conn.execute(_TAX_TOTALS_SQL, (start.isoformat(), end.isoformat())).fetchall()
     return [dict(r) for r in rows]
 
