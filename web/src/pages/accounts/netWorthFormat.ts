@@ -3,6 +3,7 @@ import { formatMinor, formatWholeRupees } from "../../lib/money";
 
 const PAISE_PER_RUPEE = 100;
 const THOUSAND = 1_000;
+const TEN_THOUSAND = 10_000;
 const LAKH = 100_000;
 const CRORE = 10_000_000;
 // The K tier holds while the rounded value is under 100K; the L tier while it is under 100L.
@@ -56,11 +57,14 @@ function withTenths(tenths: number): string {
   return decimal === 0 ? `${Math.floor(tenths / 10)}` : `${Math.floor(tenths / 10)}.${decimal}`;
 }
 
-// Whole rupees, then K, L or Cr with one decimal where it helps. Rounding moves a value up a unit before it would
-// read as "100K" or "100L" (99,950 rupees is ₹1L).
+// Whole rupees, then K, L or Cr. Below 10,000 rupees the K value keeps one decimal (₹1.5K); a trailing .0 is dropped.
+// Rounding moves a value up a unit before it would read as "100K" or "100L" (99,950 rupees is ₹1L).
 function shortRupees(rupees: number): string {
   if (rupees < THOUSAND) {
     return `${RUPEE_SIGN}${rupees}`;
+  }
+  if (rupees < TEN_THOUSAND) {
+    return `${RUPEE_SIGN}${withTenths(roundedTenths(rupees, THOUSAND))}K`;
   }
   const thousands = Math.floor((rupees + THOUSAND / 2) / THOUSAND);
   if (thousands < MAX_THOUSANDS) {
@@ -93,8 +97,8 @@ export function axisDomain(values: readonly number[]): AxisDomain {
   return min === max ? { min, max: min + 1 } : { min, max };
 }
 
-// Maps values into a width by height box, first point at the left edge, last at the right. The domain must come
-// from axisDomain, so its span is never zero.
+// Maps values into a width by height box. Each point sits at the centre of its month column, so it lines up with the
+// month label and button under it. The domain must come from axisDomain, so its span is never zero.
 export function plotCoordinates(
   values: readonly number[],
   domain: AxisDomain,
@@ -103,9 +107,9 @@ export function plotCoordinates(
 ): PlotGeometry {
   const span = domain.max - domain.min;
   const toY = (value: number) => (height * (domain.max - value)) / span;
-  const step = values.length > 1 ? width / (values.length - 1) : 0;
+  const column = width / values.length;
   return {
-    points: values.map((value, index) => ({ x: index * step, y: toY(value) })),
+    points: values.map((value, index) => ({ x: (index + 0.5) * column, y: toY(value) })),
     zeroY: toY(0),
   };
 }

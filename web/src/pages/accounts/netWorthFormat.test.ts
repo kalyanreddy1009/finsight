@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { NetWorthPoint } from "../../api/types";
 import {
+  areaPath,
   axisDomain,
   describeNetWorth,
   formatAxisLabel,
+  linePath,
   monthLongLabel,
   netWorthCaption,
   plotCoordinates,
@@ -25,6 +27,9 @@ describe("formatAxisLabel", () => {
     ["a negative amount under one rupee reads as zero", -50, "₹0"],
     ["whole rupees below 1,000", 95000, "₹950"],
     ["thousands", 4500000, "₹45K"],
+    ["1,499 rupees gets one decimal below 10,000", 149900, "₹1.5K"],
+    ["2,000 rupees has no trailing .0", 200000, "₹2K"],
+    ["9,960 rupees rounds to ₹10K", 996000, "₹10K"],
     ["99,499 rupees stays in thousands", 9949900, "₹99K"],
     ["99,500 rupees rounds up to a lakh", 9950000, "₹1L"],
     ["99,950 rupees rounds to ₹1L, not ₹100K", 9995000, "₹1L"],
@@ -88,12 +93,11 @@ describe("plotCoordinates", () => {
     expect(points[1]?.y).toBeLessThan(zeroY);
   });
 
-  it("spans the full width from the first point to the last", () => {
+  it("centres each point in its month column", () => {
     const values = [1, 2, 3];
     const { points } = plotCoordinates(values, axisDomain(values), 600, 140);
 
-    expect(points[0]?.x).toBe(0);
-    expect(points[2]?.x).toBe(600);
+    expect(points.map((point) => point.x)).toEqual([100, 300, 500]);
   });
 });
 
@@ -118,6 +122,30 @@ describe("netWorthCaption", () => {
 
   it("says history starts this month with one point", () => {
     expect(netWorthCaption([point("2026-11", 800000)])).toBe("History starts this month");
+  });
+});
+
+describe("linePath and areaPath", () => {
+  it("draws the line through each point", () => {
+    expect(linePath([{ x: 0, y: 10 }, { x: 5, y: 20 }])).toBe("M0,10 L5,20");
+  });
+
+  it("closes the wash down to the zero line", () => {
+    expect(areaPath({ points: [{ x: 0, y: 10 }, { x: 5, y: 20 }], zeroY: 30 })).toBe("M0,30 L0,10 L5,20 L5,30 Z");
+  });
+});
+
+describe("netWorthCaption across years and signs", () => {
+  it("names December when the latest month is January", () => {
+    const points = [point("2026-12", 800000), point("2027-01", 1000000)];
+
+    expect(netWorthCaption(points)).toBe("Up ₹2,000 since the end of December");
+  });
+
+  it("reads a move from negative to positive as up", () => {
+    const points = [point("2026-10", -200000), point("2026-11", 800000)];
+
+    expect(netWorthCaption(points)).toBe("Up ₹10,000 since the end of October");
   });
 });
 

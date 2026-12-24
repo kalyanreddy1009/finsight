@@ -32,7 +32,7 @@ export function AccountsOverview() {
       ) : null}
       {state.status === "ready" ? (
         <>
-          {state.data.length > 0 ? <NetWorthSection /> : null}
+          {state.data.length > 0 ? <NetWorthSection accounts={state.data} /> : null}
           <AccountsSection accounts={state.data} onAdd={() => setAddOpen(true)} />
           <SplitsSection accounts={state.data} />
           <StatementsSection accounts={state.data} />

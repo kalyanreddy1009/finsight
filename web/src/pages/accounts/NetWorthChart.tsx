@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { NetWorthPoint } from "../../api/types";
 import { formatMinor } from "../../lib/money";
 import { ChartTooltip } from "../../components/ChartTooltip";
@@ -24,8 +24,9 @@ function percent(value: number, total: number): string {
   return `${(value / total) * 100}%`;
 }
 
+// Counted from the last month, so the last label is always shown and shown labels are LABEL_STEP apart.
 function isMinorLabel(index: number, lastIndex: number): boolean {
-  return index % LABEL_STEP !== 0 && index !== lastIndex;
+  return (lastIndex - index) % LABEL_STEP !== 0;
 }
 
 // "October 2026: net worth ₹8,000.00"; each target's accessible name.
@@ -56,12 +57,18 @@ export function NetWorthChart({ points }: { points: readonly NetWorthPoint[] }) 
     setFocused(index);
     setTabStop(index);
   };
-  const onKeyDown = (event: KeyboardEvent, index: number) => {
-    if (event.key === "Escape") {
+  // Escape closes the tooltip wherever focus is, including a month opened by hover alone.
+  useEffect(() => {
+    if (active === null) return;
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
       setHovered(null);
       setFocused(null);
-      return;
-    }
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [active]);
+  const onKeyDown = (event: KeyboardEvent, index: number) => {
     const next = nextIndex(event.key, index, points.length);
     if (next === null) return;
     event.preventDefault();
@@ -116,7 +123,11 @@ export function NetWorthChart({ points }: { points: readonly NetWorthPoint[] }) 
               aria-label={monthSummary(point)}
               aria-describedby={active === month ? TOOLTIP_ID : undefined}
               onFocus={() => activate(month)}
-              onClick={() => activate(month)}
+              onClick={(event) => {
+                // iOS Safari does not focus a button on tap; focusing it keeps the tooltip tied to the focus state.
+                event.currentTarget.focus();
+                activate(month);
+              }}
               onBlur={() => setFocused(null)}
               onKeyDown={(event) => onKeyDown(event, month)}
               onPointerEnter={(event) => {
@@ -157,7 +168,7 @@ export function NetWorthChart({ points }: { points: readonly NetWorthPoint[] }) 
         <tbody>
           {points.map((point) => (
             <tr key={point.month}>
-              <th scope="row">{shortMonth(point.month)}</th>
+              <th scope="row">{monthLongLabel(point.month)}</th>
               <td>{formatMinor(point.assets_minor)}</td>
               <td>{formatMinor(Math.abs(point.liabilities_minor))}</td>
               <td>{formatMinor(point.net_worth_minor)}</td>

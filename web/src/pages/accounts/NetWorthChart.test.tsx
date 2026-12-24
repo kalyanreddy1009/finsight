@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { NetWorthPoint } from "../../api/types";
@@ -9,6 +9,14 @@ const points: NetWorthPoint[] = [
   { month: "2026-10", date: "2026-10-31", assets_minor: 1100000, liabilities_minor: -300000, net_worth_minor: 800000 },
   { month: "2026-11", date: "2026-11-30", assets_minor: 1050000, liabilities_minor: -400000, net_worth_minor: 650000 },
 ];
+
+// Consecutive months from January 2026, with a rising net worth.
+function monthsOf(count: number): NetWorthPoint[] {
+  return Array.from({ length: count }, (_, index) => {
+    const month = `2026-${String(index + 1).padStart(2, "0")}`;
+    return { month, date: `${month}-28`, assets_minor: 100000, liabilities_minor: 0, net_worth_minor: 100000 + index * 1000 };
+  });
+}
 
 const SEPT = "September 2026: net worth ₹7,000.00";
 const OCT = "October 2026: net worth ₹8,000.00";
@@ -71,6 +79,39 @@ describe("NetWorthChart targets", () => {
     expect(readout()).toBe("");
   });
 
+  it("moves with ArrowLeft", async () => {
+    const user = userEvent.setup();
+    render(<NetWorthChart points={points} />);
+
+    target(NOV).focus();
+    await user.keyboard("{ArrowLeft}");
+
+    expect(readout()).toContain("October 2026");
+  });
+
+  it("focuses a month when it is clicked, so the tooltip cannot stick on iOS", () => {
+    render(<NetWorthChart points={points} />);
+
+    fireEvent.click(target(OCT));
+    expect(document.activeElement).toBe(target(OCT));
+    expect(readout()).toContain("October 2026");
+
+    act(() => target(OCT).blur());
+
+    expect(readout()).toBe("");
+  });
+
+  it("closes a tooltip opened by hover when Escape is pressed", async () => {
+    const user = userEvent.setup();
+    render(<NetWorthChart points={points} />);
+
+    await user.hover(target(OCT));
+    expect(readout()).toContain("October 2026");
+    await user.keyboard("{Escape}");
+
+    expect(readout()).toBe("");
+  });
+
   it("keeps one month in the tab order, the latest by default", () => {
     render(<NetWorthChart points={points} />);
 
@@ -124,6 +165,23 @@ describe("NetWorthChart drawing", () => {
     const labels = container.querySelectorAll(".worth-months li");
     expect(labels).toHaveLength(3);
     expect(labels[2]?.classList.contains("worth-month-minor")).toBe(false);
+  });
+
+  it.each([8, 11, 12])("shows the last label and no two shown labels side by side with %i months", (count) => {
+    const { container } = render(<NetWorthChart points={monthsOf(count)} />);
+
+    const shown = Array.from(container.querySelectorAll(".worth-months li"))
+      .map((label, index) => (label.classList.contains("worth-month-minor") ? null : index))
+      .filter((index): index is number => index !== null);
+    expect(shown).toContain(count - 1);
+    expect(shown.every((index, position) => position === 0 || index - (shown[position - 1] ?? 0) > 1)).toBe(true);
+  });
+
+  it("reads the month with its year in the hidden table", () => {
+    const { container } = render(<NetWorthChart points={points} />);
+
+    const rows = within(container.querySelector("table") as HTMLElement).getAllByRole("row").slice(1);
+    expect(rows[1]?.querySelector("th")?.textContent).toBe("October 2026");
   });
 
   it("lists every month in a hidden table", () => {

@@ -1,5 +1,6 @@
+import { useEffect, useRef } from "react";
 import { getNetWorthHistory } from "../../api/netWorth";
-import type { NetWorthHistory } from "../../api/types";
+import type { Account, NetWorthHistory } from "../../api/types";
 import { Button } from "../../components/Button";
 import { useLoader } from "../../hooks/useLoader";
 import { formatWholeRupees } from "../../lib/money";
@@ -9,11 +10,28 @@ import { netWorthCaption } from "./netWorthFormat";
 const CACHE_KEY = "net-worth";
 const LOAD_ERROR = "Could not load your net worth history.";
 
+// Changes whenever an account is added or removed, or its balance or active flag changes.
+function accountSignal(accounts: readonly Account[]): string {
+  return accounts.map((account) => `${account.id}:${account.current_balance_minor}:${account.is_active}`).join("|");
+}
+
 // Net worth over the last 12 month-ends, above the account list. It has its own request, so a failure here leaves
-// the rest of the Accounts page working.
-export function NetWorthSection() {
+// the rest of the Accounts page working. It asks again when the account list changes, but not on the first render.
+export function NetWorthSection({ accounts }: { accounts: readonly Account[] }) {
   const history = useLoader(getNetWorthHistory, CACHE_KEY);
+  const { reload } = history;
   const state = history.state;
+  const signal = accountSignal(accounts);
+  const seenSignal = useRef<string | null>(null);
+  useEffect(() => {
+    if (seenSignal.current === null) {
+      seenSignal.current = signal;
+      return;
+    }
+    if (seenSignal.current === signal) return;
+    seenSignal.current = signal;
+    reload();
+  }, [signal, reload]);
   return (
     <section className="panel worth-card" aria-labelledby="net-worth-heading">
       <h2 id="net-worth-heading" className="section-title">

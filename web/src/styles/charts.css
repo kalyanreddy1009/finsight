@@ -230,7 +230,7 @@
 .worth-plot {
   position: relative;
   height: 8.75rem;
-  margin-top: var(--s-2);
+  margin-top: var(--s-4);
   margin-left: 4.5rem;
 }
 
@@ -357,7 +357,8 @@
 @media (forced-colors: active) {
   .worth-line,
   .worth-zero,
-  .worth-grid {
+  .worth-grid,
+  .worth-cursor {
     stroke: CanvasText;
   }
 

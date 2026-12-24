@@ -18,7 +18,7 @@ The full specification is in [finsight_v2_0_technical_architecture_and_engineeri
 | Transactions | Built | Expense, income, transfer, refund; expense splits; settle split; reverse; edit notes, tax section and category |
 | Statement import | Built, CSV only | Upload, row review, commit once reconciled |
 | Dashboard | Built | Safe-to-spend summary |
-| Net-worth history | Built | `GET /api/v1/net-worth/history?months=12` month-end net worth. The Accounts tab shows the current figure, the change since last month and a chart |
+| Net-worth history | Built | `GET /api/v1/net-worth/history?months=12` month-end net worth. The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home. |
 | Spending insights | Built | `GET /api/v1/insights/summary`, computed without AI. Home cards for spending by category, the six-month trend and highlights. The Assistant tab shows the same highlights |
 | Web client | Built | Home, Transactions, Accounts, Plan and Assistant tabs. Plan holds budgets, recurring bills, goals, tax summary and categories |
 | Bank and card PDF parsers | Not built | PDF uploads are rejected (`NO_PARSER`); needs sample statements |
