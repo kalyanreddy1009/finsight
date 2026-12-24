@@ -155,27 +155,30 @@ export function NetWorthChart({ points }: { points: readonly NetWorthPoint[] }) 
           <span className="chart-tooltip-row">You owe {formatMinor(Math.abs(activePoint.liabilities_minor))}</span>
         </ChartTooltip>
       )}
-      <table className="visually-hidden">
-        <caption>Net worth by month-end</caption>
-        <thead>
-          <tr>
-            <th scope="col">Month</th>
-            <th scope="col">You own</th>
-            <th scope="col">You owe</th>
-            <th scope="col">Net worth</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((point) => (
-            <tr key={point.month}>
-              <th scope="row">{monthLongLabel(point.month)}</th>
-              <td>{formatMinor(point.assets_minor)}</td>
-              <td>{formatMinor(Math.abs(point.liabilities_minor))}</td>
-              <td>{formatMinor(point.net_worth_minor)}</td>
+      {/* The wrapper hides the table: a table ignores a 1px width and would widen a narrow page. */}
+      <div className="visually-hidden">
+        <table>
+          <caption>Net worth by month-end</caption>
+          <thead>
+            <tr>
+              <th scope="col">Month</th>
+              <th scope="col">You own</th>
+              <th scope="col">You owe</th>
+              <th scope="col">Net worth</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map((point) => (
+              <tr key={point.month}>
+                <th scope="row">{monthLongLabel(point.month)}</th>
+                <td>{formatMinor(point.assets_minor)}</td>
+                <td>{formatMinor(Math.abs(point.liabilities_minor))}</td>
+                <td>{formatMinor(point.net_worth_minor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

@@ -48,7 +48,12 @@ export function Dialog({ open, title, onClose, busy = false, children }: DialogP
           event.preventDefault();
         }
       }}
-      onClose={onClose}
+      onClose={() => {
+        // The close event can arrive late. If the dialog is open again by then, it belongs to the last closing.
+        if (dialogRef.current?.open !== true) {
+          onClose();
+        }
+      }}
     >
       <div className="dialog-header">
         <h2 id={titleId} className="dialog-title title">

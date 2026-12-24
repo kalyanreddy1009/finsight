@@ -56,4 +56,18 @@ describe("Dialog", () => {
     expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("ignores a late close event from the previous closing once it is open again", () => {
+    installDialogStub();
+    const onClose = vi.fn();
+    render(
+      <Dialog open title="Reopened" onClose={onClose}>
+        <p>Form body</p>
+      </Dialog>,
+    );
+
+    fireEvent(screen.getByRole("dialog", { name: "Reopened" }), new Event("close"));
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

@@ -210,25 +210,28 @@ export function TrendChart({ summary }: { summary: InsightsSummary }) {
               <span className="chart-tooltip-row">Spending {formatMinor(activePoint.expense_minor)}</span>
             </ChartTooltip>
           ) : null}
-          <table className="visually-hidden">
-            <caption>Income and spending by month</caption>
-            <thead>
-              <tr>
-                <th scope="col">Month</th>
-                <th scope="col">Income</th>
-                <th scope="col">Spending</th>
-              </tr>
-            </thead>
-            <tbody>
-              {trend.map((point) => (
-                <tr key={point.year_month}>
-                  <th scope="row">{shortMonth(point.year_month)}</th>
-                  <td>{formatMinor(point.income_minor)}</td>
-                  <td>{formatMinor(point.expense_minor)}</td>
+          {/* The wrapper hides the table: a table ignores a 1px width and would widen a narrow page. */}
+          <div className="visually-hidden">
+            <table>
+              <caption>Income and spending by month</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col">Income</th>
+                  <th scope="col">Spending</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {trend.map((point) => (
+                  <tr key={point.year_month}>
+                    <th scope="row">{shortMonth(point.year_month)}</th>
+                    <td>{formatMinor(point.income_minor)}</td>
+                    <td>{formatMinor(point.expense_minor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : null}
     </section>

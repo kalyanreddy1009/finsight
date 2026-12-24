@@ -129,6 +129,26 @@
   background: var(--surface-3);
 }
 
+/* Phones: the balance moves under the name, so the menu does not squeeze the name. */
+@media (max-width: 29.99rem) {
+  .account-row {
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+  }
+
+  .account-row > .account-menu {
+    grid-area: 1 / 3;
+  }
+
+  .account-row > .account-balance {
+    grid-area: 2 / 2;
+    text-align: start;
+  }
+
+  .account-row > .util-track {
+    grid-column: 2 / -1;
+  }
+}
+
 .util-track.is-warning {
   --util-fill: var(--warning);
 }

@@ -188,7 +188,7 @@ describe("NetWorthChart drawing", () => {
     const { container } = render(<NetWorthChart points={points} />);
 
     const table = container.querySelector("table") as HTMLElement;
-    expect(table.classList.contains("visually-hidden")).toBe(true);
+    expect(table.parentElement?.classList.contains("visually-hidden")).toBe(true);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(3);
     expect(rows[1]?.textContent).toContain("₹11,000.00");
