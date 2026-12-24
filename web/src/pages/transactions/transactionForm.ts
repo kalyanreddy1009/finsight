@@ -18,6 +18,7 @@ export interface EntryDraft {
   categoryId: string;
   description: string;
   splits: SplitRowDraft[];
+  provisional: boolean;
 }
 
 export type EntryField = "amount" | "date" | "accountId" | "toAccountId" | "categoryId" | "splits";
@@ -53,6 +54,7 @@ export function emptyDraft(today: string): EntryDraft {
     categoryId: "",
     description: "",
     splits: [],
+    provisional: false,
   };
 }
 
@@ -132,6 +134,7 @@ function buildBody(draft: EntryDraft, amountMinor: number): NewTransactionBody {
     account_id: draft.accountId,
     category_id: draft.categoryId,
     splits: splitBodies(draft.splits),
+    is_provisional: draft.provisional,
   };
 }
 

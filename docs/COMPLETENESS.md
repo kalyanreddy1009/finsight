@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 95 | 34 | 40 | 13 |
+| SPEC (architecture spec §1-§13) | 96 | 33 | 40 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -48,7 +48,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.10 | Transfers and card bill payments paired across a ±3-day window | Done | backend/app/ingestion/transfer_scoring.py:13; backend/app/ingestion/transfer_scoring.py:182; backend/tests/test_transfer_matching.py::test_card_credit_four_days_after_the_bank_debit_is_review_only | Gaps of 4 to 7 days are review-only. |
 | SPEC-2.1.11 | Real-time notification capture of provisional spends (Android/iOS) | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … the Android notification listener and iOS payment shortcut". |
 | SPEC-2.1.12 | Provisional entries merge into the statement row on import | Done | backend/app/ingestion/statement_commit.py:252; backend/app/ingestion/pipeline.py:213; backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
-| SPEC-2.1.13 | Provisional spend can be entered manually in the web app | Partial | backend/app/api/v1/transactions.py:48 | The API accepts `is_provisional`, but the web client never sends it (`grep -rn provisional web/src` finds nothing outside tests). |
+| SPEC-2.1.13 | Provisional spend can be entered manually in the web app | Done | backend/app/api/v1/transactions.py:48; web/src/pages/transactions/AddTransactionForm.tsx; web/src/pages/transactions/QuickAddDialog.test.tsx | A switch on the New Transaction form, for expenses only. |
 | SPEC-2.1.14 | Subscription price-creep detection above a threshold (default 5%) | Done | backend/app/finance/price_creep.py:47; backend/tests/test_price_creep.py::test_assess_flags_increases_only_above_the_default_five_percent_threshold | |
 | SPEC-2.1.15 | Alerts 7 days before a renewal | Done | backend/app/finance/due_dates.py:82 (settling) and :189 (effective date); backend/app/finance/bill_reminders.py:13; backend/app/finance/queries.py:426; web/src/pages/home/UpcomingBills.tsx:105; web/src/pages/HomePage.tsx:39; web/src/pages/plan/BillList.tsx:94; backend/tests/test_bill_reminders.py:156; backend/tests/test_due_dates.py:284; web/src/pages/home/UpcomingBills.test.tsx | In-app reminders on Home; no phone or desktop notifications. |
 | SPEC-2.2.1 | Statement-first onboarding: a statement creates the institution, account and opening balance | Not done | backend/app/api/v1/statements.py:137 requires an existing account_id | No account is created from a statement. |
@@ -93,7 +93,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.1.1 | Argon2id password hashing | Done | backend/app/core/security.py:14; backend/app/core/security.py:28; backend/tests/test_api_auth.py::test_password_is_stored_as_argon2id_only | |
 | SPEC-5.1.2 | Ed25519 or ECDSA device key registration | Not done | backend/app/api/auth_service.py:66 stores a placeholder key; `grep -rn -i "ed25519\|ecdsa" backend/app` finds nothing | |
 | SPEC-5.1.3 | Short-lived access tokens | Done | backend/app/core/security.py:17; backend/app/core/security.py:56 | 15 minutes. |
-| SPEC-5.1.4 | Refresh-token rotation with reuse detection | Done | backend/app/core/security.py:18; backend/tests/test_api_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_device | |
+| SPEC-5.1.4 | Refresh-token rotation with reuse detection | Done | backend/app/core/security.py:18; backend/tests/test_api_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_device | The token replaced last still works for 10 seconds and returns the same replacement, so a quick second reload stays signed in. |
 | SPEC-5.1.5 | Instant remote revocation of a device | Done | backend/app/api/v1/auth.py:178; backend/app/api/auth_service.py:89; backend/tests/test_api_auth.py::test_device_list_and_revoke_other_device | |
 | SPEC-5.2.1 | Account CRUD for bank, card, cash, loan, investment and clearing accounts | Done | backend/app/api/v1/accounts.py (`create_account` and the PATCH route); backend/tests/test_api_accounts.py::test_closing_at_zero_balance_then_reopening | Accounts are closed at zero balance, not deleted, because the ledger is append-only. No web screen for editing or closing yet. |
 | SPEC-5.2.2 | Billing day, due day and credit limit per card | Done | backend/app/api/v1/schemas.py:75; backend/app/api/v1/accounts.py:58; backend/tests/test_api_accounts.py::test_list_includes_due_day | |
@@ -332,7 +332,6 @@ Web
 - SPEC-10.1.4: statement upload accepts CSV only.
 - SPEC-10.1.7 / SPEC-10.1.9 / SPEC-10.1.11: receipt viewer, grace countdown, portfolio screen.
 - SPEC-10.1.10: renewal calendar view.
-- SPEC-2.1.13: web client does not send provisional entries.
 - UIV3-9.3: screen checks at four widths.
 
 Security

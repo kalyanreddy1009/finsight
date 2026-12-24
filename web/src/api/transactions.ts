@@ -32,6 +32,8 @@ export interface ExpenseBody extends TransactionBodyBase {
   account_id: string;
   category_id: string;
   splits: SplitShareBody[];
+  // Waits for its bank statement row: the matching row then updates this entry instead of adding another.
+  is_provisional: boolean;
 }
 
 export interface IncomeBody extends TransactionBodyBase {

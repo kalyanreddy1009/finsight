@@ -164,6 +164,25 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
           onChange={(splits) => update({ splits })}
         />
       ) : null}
+      {draft.kind === "expense" ? (
+        <div className="field">
+          <label className="switch-row">
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              aria-describedby="tx-add-provisional-hint"
+              checked={draft.provisional}
+              onChange={(event) => update({ provisional: event.target.checked })}
+            />
+            Provisional until my statement arrives
+          </label>
+          <p id="tx-add-provisional-hint" className="field-hint">
+            It counts as spending now. A statement row for the same account and amount, dated within 3 days, will
+            update it instead of adding it twice.
+          </p>
+        </div>
+      ) : null}
       {submitError ? (
         <p className="field-error" role="alert">
           {submitError}

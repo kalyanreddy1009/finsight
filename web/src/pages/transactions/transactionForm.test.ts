@@ -33,6 +33,7 @@ describe("validateDraft", () => {
       account_id: "acc-1",
       category_id: "cat-food",
       splits: [],
+      is_provisional: false,
     });
   });
 

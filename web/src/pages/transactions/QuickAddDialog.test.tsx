@@ -93,8 +93,40 @@ describe("QuickAddDialog", () => {
       account_id: "acc-1",
       category_id: "cat-food",
       splits: [{ counterparty_name: "Asha", owed_amount_minor: 30000 }],
+      is_provisional: false,
     }, expect.any(String));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("sends an expense as provisional when the switch is on", async () => {
+    const user = userEvent.setup();
+    const { onAdded } = renderDialog();
+    await fillAmountAndDate(user, "450");
+    await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
+    await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
+    const provisional = screen.getByRole("switch", { name: "Provisional until my statement arrives" });
+    expect((provisional as HTMLInputElement).checked).toBe(false);
+    expect(document.getElementById(provisional.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
+      "instead of adding it twice",
+    );
+
+    await user.click(provisional);
+    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+
+    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
+    expect(createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "expense", is_provisional: true }),
+      expect.any(String),
+    );
+  });
+
+  it("offers the provisional switch for expenses only", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    for (const kind of ["Income", "Transfer"]) {
+      await user.click(screen.getByRole("button", { name: kind }));
+      expect(screen.queryByRole("switch")).toBeNull();
+    }
   });
 
   it("filters categories by kind and submits an income body", async () => {
