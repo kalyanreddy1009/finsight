@@ -24,6 +24,8 @@ export function BillsSection({ categories }: BillsSectionProps) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [view, setView] = useState<BillView>("list");
+  // Counts saved bill changes. The calendar loads again when it goes up.
+  const [revision, setRevision] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const suggestions = useBillSuggestions({ dialogOpen: dialog !== null, headingRef, scopeRef: panelRef, onError: setActionError });
@@ -34,8 +36,13 @@ export function BillsSection({ categories }: BillsSectionProps) {
   // Suggestions show only under a loaded bills list, empty or not, and only in the list view.
   const suggestionList = state.status === "ready" && suggestions.state.status === "ready" && !showCalendar ? suggestions.state.data : [];
 
+  function updateBills(next: (rules: RecurringRule[]) => RecurringRule[]) {
+    loader.update(next);
+    setRevision((current) => current + 1);
+  }
+
   function replaceBill(updated: RecurringRule) {
-    loader.update((rules) => rules.map((rule) => (rule.id === updated.id ? updated : rule)));
+    updateBills((rules) => rules.map((rule) => (rule.id === updated.id ? updated : rule)));
   }
 
   // Runs one row action. Only one action per row is in flight at a time.
@@ -73,7 +80,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
         async () => {
           await deleteRecurring(rule.id);
           setConfirmId(null);
-          loader.update((rules) => rules.filter((item) => item.id !== rule.id));
+          updateBills((rules) => rules.filter((item) => item.id !== rule.id));
         },
         "Could not delete this bill. Try again.",
       ),
@@ -112,7 +119,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
         {state.status === "ready" && state.data.length > 0 && !showCalendar ? (
           <BillList rules={state.data} busyId={busyId} confirmId={confirmId} actions={actions} />
         ) : null}
-        {showCalendar ? <BillCalendar /> : null}
+        {showCalendar ? <BillCalendar revision={revision} /> : null}
         {suggestionList.length > 0 ? (
           <BillSuggestions
             suggestions={suggestionList}
@@ -134,7 +141,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
         categories={categories}
         onClose={() => setDialog(null)}
         onSaved={(saved) => {
-          loader.update((rules) =>
+          updateBills((rules) =>
             rules.some((rule) => rule.id === saved.id) ? rules.map((rule) => (rule.id === saved.id ? saved : rule)) : [...rules, saved],
           );
           suggestions.markSaved(saved.merchant_id, dialog?.suggestion?.merchant_id);

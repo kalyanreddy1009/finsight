@@ -819,6 +819,17 @@
   min-width: 0;
 }
 
+/* A pressed day moves focus to its heading: the margins keep it clear of the page header and the tab bar. */
+.plan-cal-agenda .plan-group-title {
+  scroll-margin-block: 6rem 10rem;
+}
+
+.plan-cal-agenda .plan-group-title:focus {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
 /* Agenda rows have no date chip or buttons: the name takes the room and the amount sits at the end. */
 .plan-cal-agenda .plan-bill {
   grid-template-columns: minmax(0, 1fr) auto;
@@ -843,5 +854,25 @@
   .plan-cal-day.has-bills:active {
     transform: none;
     opacity: 0.7;
+  }
+}
+
+/* High contrast drops fills and shadows, so borders and outlines carry the state. */
+@media (forced-colors: active) {
+  .plan-segment[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+
+  .plan-cal-day.has-bills {
+    border: 1px solid ButtonText;
+  }
+
+  .plan-cal-day.is-today {
+    outline: 2px solid Highlight;
+  }
+
+  .plan-cal-dot {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }

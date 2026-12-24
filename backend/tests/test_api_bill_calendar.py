@@ -1,10 +1,11 @@
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.finance.bill_calendar import project_month
 from tests.api_helpers import API, IST, ApiEnv, build_env
 
 # Fake clock "today" is 2026-11-12.
@@ -90,6 +91,33 @@ def test_bill_due_on_the_31st_clamps_in_february_and_returns_to_31_march(env: Ap
     assert due_dates(calendar(env, "2026-01")["items"]) == ["2026-01-31"]
     assert due_dates(calendar(env, "2026-02")["items"]) == ["2026-02-28"]
     assert due_dates(calendar(env, "2026-03")["items"]) == ["2026-03-31"]
+
+
+def test_yearly_bill_on_29_february_clamps_in_a_common_year() -> None:
+    row = {
+        "id": "leap",
+        "merchant_name": "Leap",
+        "expected_amount_minor": 100,
+        "frequency": "YEARLY",
+        "next_expected_date": "2028-02-29",
+        "expected_day_of_month": 29,
+        "is_mandatory": 1,
+        "is_active": 1,
+        "is_price_creep": False,
+        "price_change_bps": None,
+    }
+    found = [
+        project_month([row], date(year, 2, 1), date(2028, 1, 5))["items"][0]["due_date"]
+        for year in (2028, 2029, 2032)
+    ]
+    assert found == ["2028-02-29", "2029-02-28", "2032-02-29"]
+
+
+def test_weekly_bill_overdue_for_months_is_listed_as_overdue_once(env: ApiEnv, dining: str) -> None:
+    bill(env, dining, frequency="WEEKLY", next_expected_date="2026-08-03")
+    found = calendar(env)
+    assert due_dates(found["overdue_items"]) == ["2026-08-03"]
+    assert due_dates(found["items"]) == ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]
 
 
 def test_overdue_bill_from_last_month_is_listed_once_and_projected_into_this_month(

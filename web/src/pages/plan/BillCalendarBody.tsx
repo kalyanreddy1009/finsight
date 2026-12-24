@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { getBillCalendar, type BillCalendarResponse } from "../../api/recurring";
 import { LoadError } from "../../components/LoadError";
 import { Money } from "../../components/Money";
@@ -11,16 +11,22 @@ const WEEKDAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
 const MAX_DOTS = 3;
 
 interface BillCalendarBodyProps {
-  // YYYY-MM.
-  month: string;
-  // YYYY-MM of the current local month. Only that month is requested without a month parameter.
-  currentMonth: string;
+  // YYYY-MM, or null for the server's current month, which is requested without a month parameter.
+  month: string | null;
+  // Reports the server's date, YYYY-MM-DD, with every answer.
+  onToday: (today: string) => void;
 }
 
 // Loads one month and draws it. Mounted per month via key.
-export function BillCalendarBody({ month, currentMonth }: BillCalendarBodyProps) {
-  const loader = useLoader(() => getBillCalendar(month === currentMonth ? undefined : month), `recurring-calendar:${month}`);
+export function BillCalendarBody({ month, onToday }: BillCalendarBodyProps) {
+  const loader = useLoader(() => getBillCalendar(month ?? undefined), `recurring-calendar:${month ?? "current"}`);
   const state = loader.state;
+  const today = state.status === "ready" ? state.data.today : null;
+  useEffect(() => {
+    if (today !== null) {
+      onToday(today);
+    }
+  }, [today, onToday]);
   if (state.status === "loading") {
     return (
       <p className="empty-state" role="status">
@@ -31,16 +37,16 @@ export function BillCalendarBody({ month, currentMonth }: BillCalendarBodyProps)
   if (state.status === "error") {
     return <LoadError message="Could not load the calendar. Check your connection and try again." onRetry={loader.reload} />;
   }
-  return <CalendarMonth month={month} data={state.data} />;
+  return <CalendarMonth data={state.data} />;
 }
 
 interface CalendarMonthProps {
-  month: string;
   data: BillCalendarResponse;
 }
 
 // The total, the month grid, the empty line and the agenda. A day press focuses that day's agenda heading.
-function CalendarMonth({ month, data }: CalendarMonthProps) {
+function CalendarMonth({ data }: CalendarMonthProps) {
+  const month = data.month;
   const scopeRef = useRef<HTMLDivElement>(null);
   const groups = groupByDate(data.items);
   const groupByIso = new Map(groups.map((group) => [group.date, group]));
@@ -113,8 +119,9 @@ function DayCell({ iso, group, today, onPress }: DayCellProps) {
   );
   const currentDate = isToday ? "date" : undefined;
   if (count === 0) {
+    // A day with nothing due is only a number, so a screen reader skips it unless it is today.
     return (
-      <span className={classes} aria-current={currentDate}>
+      <span className={classes} aria-current={currentDate} aria-hidden={isToday ? undefined : true}>
         {content}
       </span>
     );

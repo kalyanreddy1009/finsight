@@ -194,6 +194,52 @@ describe("BillCalendar month navigation", () => {
   });
 });
 
+describe("BillCalendar month from the server", () => {
+  function serveMonths(today: () => string) {
+    vi.mocked(getBillCalendar).mockImplementation((month) =>
+      Promise.resolve(calendar({ month: month ?? today().slice(0, 7), today: today(), items: [], total_minor: 0 })),
+    );
+  }
+
+  it("shows the server's month when the browser's clock is a month behind", async () => {
+    serveMonths(() => "2027-01-01");
+    render(<BillCalendar />);
+
+    expect(await screen.findByText("No bills due in January 2027.")).toBeTruthy();
+    expect(screen.getByText("January 2027")).toBeTruthy();
+    expect(screen.queryByText("December 2026")).toBeNull();
+    expect(screen.getByRole("button", { name: "Previous month" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("stops twelve months after the server's month when the browser's clock is a month ahead", async () => {
+    const user = userEvent.setup();
+    serveMonths(() => "2026-11-30");
+    render(<BillCalendar />);
+    await screen.findByText("November 2026");
+
+    for (let step = 0; step < 13; step += 1) {
+      await user.click(screen.getByRole("button", { name: "Next month" }));
+    }
+    expect(await screen.findByText("No bills due in November 2027.")).toBeTruthy();
+    expect(getBillCalendar).not.toHaveBeenCalledWith("2027-12");
+  });
+
+  it("does not go back to a month that ended while the calendar was open", async () => {
+    const user = userEvent.setup();
+    let today = "2026-12-31";
+    serveMonths(() => today);
+    render(<BillCalendar />);
+    await screen.findByText("No bills due in December 2026.");
+
+    today = "2027-01-01";
+    await user.click(screen.getByRole("button", { name: "Next month" }));
+    await screen.findByText("No bills due in January 2027.");
+    await user.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.getByText("January 2027")).toBeTruthy();
+    expect(screen.queryByText("December 2026")).toBeNull();
+  });
+});
+
 describe("BillCalendar agenda", () => {
   it("lists each date as a group with its bills, frequency, optional tag, price badge and amount", async () => {
     const { container } = render(<BillCalendar />);

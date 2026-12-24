@@ -455,6 +455,49 @@ describe("BillsSection bill views", () => {
     expect(screen.getByText("Spotify")).toBeTruthy();
   });
 
+  it("loads the calendar again when a bill is added while it is open", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    vi.mocked(getBillCalendar).mockResolvedValue(emptyMonth);
+    vi.mocked(createRecurring).mockImplementation(() => {
+      clearLoaderCache();
+      return Promise.resolve(ruleFixture({ id: "power", merchant_name: "Electricity" }));
+    });
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Netflix");
+    await user.click(within(viewSwitch()).getByRole("button", { name: "Calendar" }));
+    await screen.findByText(/^No bills due in /);
+    expect(getBillCalendar).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Add bill" }));
+    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    await user.type(within(dialog).getByLabelText("Merchant"), "Electricity");
+    await user.type(within(dialog).getByLabelText("Amount (₹)"), "1,250.50");
+    await user.selectOptions(within(dialog).getByLabelText("Category"), "food");
+    fireEvent.change(within(dialog).getByLabelText("Next due date"), { target: { value: "2026-12-01" } });
+    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Bill" })).toBeNull());
+    expect(createRecurring).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(getBillCalendar).toHaveBeenCalledTimes(2));
+  });
+
+  it("loads the calendar again when Mark paid finishes after the view changed", async () => {
+    const user = userEvent.setup();
+    let finish: (rule: RecurringRule) => void = () => undefined;
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    vi.mocked(getBillCalendar).mockResolvedValue(emptyMonth);
+    vi.mocked(advanceRecurring).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Netflix");
+    await user.click(within(rowOf("Netflix")).getByRole("button", { name: "Mark paid" }));
+    await user.click(within(viewSwitch()).getByRole("button", { name: "Calendar" }));
+    await screen.findByText(/^No bills due in /);
+
+    clearLoaderCache();
+    finish(ruleFixture({ id: "netflix", merchant_name: "Netflix" }));
+    await waitFor(() => expect(getBillCalendar).toHaveBeenCalledTimes(2));
+  });
+
   it("keeps the action error visible in both views", async () => {
     const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
