@@ -127,16 +127,19 @@ function TaxDownload({ fy }: { fy: number }) {
   }
 
   return (
-    <div className="plan-tax-download">
+    <>
       <Button className="plan-tax-download-btn" aria-disabled={busy || undefined} onClick={() => void download()}>
         {busy ? "Preparing…" : "Download CSV"}
       </Button>
+      <span className="visually-hidden" role="status">
+        {busy ? "Preparing your tax summary" : ""}
+      </span>
       {failed ? (
-        <p className="field-error" role="alert">
+        <p className="field-error plan-tax-error" role="alert">
           {DOWNLOAD_ERROR}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 

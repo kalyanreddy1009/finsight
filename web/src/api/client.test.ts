@@ -373,6 +373,20 @@ describe("api client file requests", () => {
     expect(await file.blob.text()).toBe("a,b\n");
   });
 
+  it("reports a connection that drops partway through the file as a network error", async () => {
+    const response = csvResponse();
+    vi.spyOn(response, "blob").mockRejectedValue(new TypeError("terminated"));
+    mockFetch(() => response);
+
+    await expect(requestFile("/tax/summary/2026/export")).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+  });
+
+  it("accepts an unquoted plain filename", async () => {
+    mockFetch(() => csvResponse("attachment; filename=tax.csv"));
+
+    expect((await requestFile("/tax/summary/2026/export")).filename).toBe("tax.csv");
+  });
+
   it("returns a null filename when Content-Disposition is missing", async () => {
     mockFetch(() => csvResponse());
 
@@ -386,6 +400,7 @@ describe("api client file requests", () => {
     ['attachment; filename="my tax.csv"'],
     ['attachment; filename=finsight"x.csv'],
     ['attachment; filename="a"b.csv"'],
+    ["attachment; filename*=UTF-8''tax.csv"],
   ])("returns a null filename for an unsafe name in %s", async (disposition) => {
     mockFetch(() => csvResponse(disposition));
 

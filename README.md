@@ -27,7 +27,7 @@ The full specification is in [finsight_v2_0_technical_architecture_and_engineeri
 | Price-creep detection | Built | `GET /api/v1/recurring` compares each bill's latest posted expense (matched by merchant, else by description) with its expected amount, in integer basis points. A rise above the bill's threshold (default 5%) shows an "Up N%" badge on the Plan tab. Home reminds you of bills due in the next 7 days and of overdue ones |
 | Goals | Built | Target, amount set aside, monthly contribution, status (Active, Paused, Completed), priority (1 to 99). Priority can be set and edited in the web client |
 | Investments, CAS import, XIRR screens | Not built | `backend/app/finance/xirr_engine.py` exists; no endpoint or screen uses it |
-| Tax summary | Built | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000. Download CSV on the Plan tab saves the selected year as a CSV file. |
+| Tax summary | Built | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000. Download CSV on the Plan tab saves the selected year as a CSV file |
 | AI assistant | Built, local only | Ollama on this machine: status, chat and monthly summary. Off until Ollama is running with the model pulled. See [Local AI assistant](#local-ai-assistant-optional) |
 | Offline sync | Not built | `/sync/*` is deferred per CLAUDE.md |
 | Backend serving the web build | Not built | Only the Vite dev server is set up |

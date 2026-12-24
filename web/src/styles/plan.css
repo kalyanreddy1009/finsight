@@ -510,16 +510,14 @@
 }
 
 /* The CSV button sits after the total and wraps below it on narrow screens. */
-.plan-tax-download {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--s-1);
-  min-width: 0;
-}
-
 .btn.plan-tax-download-btn {
   min-height: 2.75rem;
+  margin-block: var(--s-2);
+}
+
+/* A row of its own, so showing the error never moves the button. */
+.plan-tax-error {
+  flex-basis: 100%;
 }
 
 .plan-fy-select {

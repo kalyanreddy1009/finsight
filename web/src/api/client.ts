@@ -232,10 +232,13 @@ export async function requestFile(path: string): Promise<DownloadedFile> {
   if (NOT_A_FILE_TYPES.some((type) => contentType.includes(type))) {
     throw new ApiError(response.status, "INVALID_RESPONSE", GENERIC_MESSAGE);
   }
-  return {
-    blob: await response.blob(),
-    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
-  };
+  const filename = filenameFromDisposition(response.headers.get("Content-Disposition"));
+  try {
+    return { blob: await response.blob(), filename };
+  } catch {
+    // The connection dropped partway through the file.
+    throw new ApiError(0, "NETWORK_ERROR", NETWORK_MESSAGE);
+  }
 }
 
 // Saved data can change what any page shows (a transaction moves the dashboard, budgets and tax),

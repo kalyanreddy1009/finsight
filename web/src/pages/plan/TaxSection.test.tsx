@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { downloadTaxSummary, getTaxSummary, type TaxSummary } from "../../api/tax";
@@ -128,10 +129,14 @@ describe("TaxSection CSV download", () => {
     render(<TaxSection />);
     const button = await screen.findByRole("button", { name: "Download CSV" });
 
-    await user.click(button);
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
     await user.click(button);
 
     expect(downloadTaxSummary).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("Preparing your tax summary");
     const busy = screen.getByRole("button", { name: "Preparing…" });
     expect(busy.getAttribute("aria-disabled")).toBe("true");
     pending.resolve(file);
@@ -151,6 +156,37 @@ describe("TaxSection CSV download", () => {
 
     await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(file.blob, file.filename));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("saves nothing when the file arrives after the year changed", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<typeof file>();
+    vi.mocked(getTaxSummary).mockResolvedValue(summary);
+    vi.mocked(downloadTaxSummary).mockReturnValue(pending.promise);
+    render(<TaxSection />);
+    await user.click(await screen.findByRole("button", { name: "Download CSV" }));
+
+    await user.selectOptions(screen.getByLabelText("Financial year"), "2025");
+    await act(async () => {
+      pending.resolve(file);
+    });
+
+    expect(saveBlob).not.toHaveBeenCalled();
+  });
+
+  it("saves the file under StrictMode, which runs effects twice", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getTaxSummary).mockResolvedValue(summary);
+    vi.mocked(downloadTaxSummary).mockResolvedValue(file);
+    render(
+      <StrictMode>
+        <TaxSection />
+      </StrictMode>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Download CSV" }));
+
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
   });
 
   it("drops a download for the old year when the year changes, with no error shown", async () => {

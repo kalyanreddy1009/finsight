@@ -1,5 +1,5 @@
-// The object URL is revoked after a delay so the browser has time to start the download.
-const REVOKE_DELAY_MS = 1000;
+// The object URL is revoked after a delay: iOS Safari asks the user first, and reads the URL only once they agree.
+const REVOKE_DELAY_MS = 40_000;
 
 // Saves a blob as a file through a temporary download link. Nothing is added to the page for longer than the click.
 export function saveBlob(blob: Blob, filename: string): void {
