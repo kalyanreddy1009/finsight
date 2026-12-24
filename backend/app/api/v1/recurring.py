@@ -4,11 +4,12 @@ import sqlite3
 
 from fastapi import APIRouter
 
-from app.api.deps import Conn, DeviceId
+from app.api.deps import ClockDep, Conn, DeviceId
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import RecurringIn, RecurringPatchIn
 from app.finance import plan_queries as plan
+from app.finance import recurring_detector as detector
 
 router = APIRouter(prefix="/recurring", tags=["recurring"])
 
@@ -73,3 +74,15 @@ async def delete_recurring(rule_id: str, conn: Conn, _: DeviceId) -> dict:
     if not plan.delete_recurring(conn, rule_id):
         raise not_found("Recurring bill")
     return ok({"deleted": True})
+
+
+@router.get("/suggestions")
+async def list_suggestions(conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
+    return ok(detector.list_suggestions(conn, clock().date()))
+
+
+@router.post("/suggestions/{merchant_id}/dismiss")
+async def dismiss_suggestion(merchant_id: str, conn: Conn, _: DeviceId) -> dict:
+    if not detector.dismiss(conn, merchant_id):
+        raise not_found("Merchant")
+    return ok({"dismissed": True})

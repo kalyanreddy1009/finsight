@@ -12,13 +12,13 @@ from typing import Any
 BASIS_POINTS = 10_000
 PERCENT_TO_BPS = 100
 _ESCAPE = "\\"
-_COUNTED = (
+COUNTED_SQL = (
     "e.status = 'POSTED' AND t.review_status != 'SUPERSEDED' "
     "AND t.transaction_type = 'EXPENSE' AND t.direction = 'DEBIT'"
 )
 # Newest first; the id is a last resort so equal timestamps still pick one row deterministically.
 _NEWEST_FIRST = "t.transaction_date DESC, t.created_at DESC, t.id DESC"
-_FROM_COUNTED = "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id"
+FROM_COUNTED_SQL = "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id"
 
 
 def latest_charges(
@@ -66,7 +66,7 @@ def _latest_by_merchant(conn: sqlite3.Connection, merchant_ids: list[str]) -> di
         "SELECT merchant_id, amount_minor, transaction_date FROM ("  # noqa: S608
         "SELECT t.merchant_id, t.amount_minor, t.transaction_date, "
         f"ROW_NUMBER() OVER (PARTITION BY t.merchant_id ORDER BY {_NEWEST_FIRST}) AS rn "
-        f"{_FROM_COUNTED} WHERE {_COUNTED} AND t.merchant_id IN ({marks})"
+        f"{FROM_COUNTED_SQL} WHERE {COUNTED_SQL} AND t.merchant_id IN ({marks})"
         ") WHERE rn = 1",
         merchant_ids,
     ).fetchall()
@@ -90,7 +90,7 @@ def _latest_by_description(
         f"ROW_NUMBER() OVER (PARTITION BY w.rule_id ORDER BY {_NEWEST_FIRST}) AS rn "
         "FROM wanted w JOIN transactions t "
         f"ON t.clean_description LIKE w.pattern ESCAPE '{_ESCAPE}' "
-        f"JOIN journal_entries e ON e.id = t.journal_entry_id WHERE {_COUNTED}"
+        f"JOIN journal_entries e ON e.id = t.journal_entry_id WHERE {COUNTED_SQL}"
         ") WHERE rn = 1",
         params,
     ).fetchall()
