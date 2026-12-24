@@ -54,7 +54,7 @@ TOOL_PROMPT = (
     "instead. Call no tool for those. "
     "Today is {today}. Answer in plain text with no markdown, in under 120 words."
 )
-TOOLS_WITH_TODAY = frozenset({"monthly_summary", "budgets", "tax_summary"})
+TOOLS_WITH_TODAY = frozenset({"monthly_summary", "bills", "budgets", "tax_summary"})
 TOOL_RESULT_MAX_CHARS = 12_000
 # Free text the user or a bank supplied. It is cleaned before the model reads it.
 NAME_KEYS = frozenset({"name", "institution", "merchant", "merchant_name", "category", "category_name"})

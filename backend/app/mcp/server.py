@@ -206,7 +206,7 @@ def bills() -> dict[str, Any]:
     Each amount has an exact `_minor` value in paise and a ready `_rupees` string.
     Quote the `_rupees` string as written; never convert or recompute."""
     with open_reader() as conn:
-        return tools.bills(conn)
+        return tools.bills(conn, _today())
 
 
 @_tool

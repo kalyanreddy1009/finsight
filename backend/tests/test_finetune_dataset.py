@@ -191,7 +191,7 @@ def test_current_month_always_has_a_budget(family):
 def test_recurring_bills_include_a_price_rise_above_and_below_threshold(salaried):
     conn = open_readonly(salaried.path)
     try:
-        bills = plan.list_recurring(conn)
+        bills = plan.list_recurring(conn, salaried.as_of)
     finally:
         conn.close()
     assert [b for b in bills if b["is_price_creep"]]

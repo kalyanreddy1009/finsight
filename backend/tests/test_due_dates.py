@@ -13,6 +13,7 @@ import pytest
 
 from app.database.seed import UNCATEGORIZED_EXPENSE_CATEGORY_ID
 from app.finance import bill_reminders
+from app.finance import plan_queries as plan
 from app.finance.due_dates import Charge, effective_bills, settle_due_dates
 from tests.api_helpers import API, ApiEnv, build_env, key
 
@@ -262,3 +263,60 @@ def test_advance_moves_one_period_from_the_effective_date(env: ApiEnv, bank: str
     assert advanced.json()["data"]["next_expected_date"] == "2026-10-10"
     overdue = env.client.get(f"{API}/dashboard/summary").json()["data"]["overdue_bills"]
     assert [(bill["id"], bill["next_expected_date"]) for bill in overdue] == [(rule_id, "2026-10-10")]
+
+
+# ---------------------------------------------- several bills at one merchant, edits
+
+
+def two_policies_one_payment(env: ApiEnv, bank: str) -> dict[str, str]:
+    """Two bills at one merchant and one payment, so only one bill is paid. Returns the listed dates."""
+    first, _ = (
+        env.client.post(
+            f"{API}/recurring",
+            json={
+                "merchant_name": "LIC",
+                "category_id": UNCATEGORIZED_EXPENSE_CATEGORY_ID,
+                "expected_amount_minor": 10_000,
+                "frequency": "MONTHLY",
+                "next_expected_date": "2026-11-05",
+                "is_mandatory": True,
+            },
+        ).json()["data"]["id"]
+        for _ in range(2)
+    )
+    pay(env, bank, merchant_of(env, first), "2026-11-05")
+    listed = {
+        item["id"]: item["next_expected_date"] for item in env.client.get(f"{API}/recurring").json()["data"]
+    }
+    assert sorted(listed.values()) == ["2026-11-05", "2026-12-05"]
+    return listed
+
+
+def test_single_bill_shows_the_same_date_as_the_list(env: ApiEnv, bank: str) -> None:
+    listed = two_policies_one_payment(env, bank)
+    with env.db() as conn:
+        single = {rule_id: plan.get_recurring(conn, rule_id, TODAY) for rule_id in listed}
+    assert {rule_id: item["next_expected_date"] for rule_id, item in single.items()} == listed
+
+
+def test_marking_the_unpaid_bill_ignores_a_payment_that_settled_its_sibling(env: ApiEnv, bank: str) -> None:
+    listed = two_policies_one_payment(env, bank)
+    unpaid = next(rule_id for rule_id, due in listed.items() if due == "2026-11-05")
+    advanced = env.client.post(f"{API}/recurring/{unpaid}/advance").json()["data"]
+    assert advanced["next_expected_date"] == "2026-12-05"
+
+
+@pytest.mark.parametrize(
+    "changes", [{"expected_amount_minor": 90_000}, {"is_active": False}, {"frequency": "YEARLY"}]
+)
+def test_editing_a_paid_bill_keeps_the_due_date_the_owner_saw(
+    env: ApiEnv, bank: str, changes: dict[str, Any]
+) -> None:
+    rule_id = add_rule(env, "Gym", "2026-10-31")
+    pay(env, bank, merchant_of(env, rule_id), "2026-10-31")
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json=changes)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["data"]["next_expected_date"] == "2026-11-30"
+    with env.db() as conn:
+        day = conn.execute("SELECT expected_day_of_month FROM recurring_rules").fetchone()[0]
+    assert day == 31

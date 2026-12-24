@@ -12,7 +12,7 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import price_creep
-from app.finance.due_dates import effective_due_dates, next_occurrence
+from app.finance.due_dates import effective_bills, effective_due_dates, next_occurrence
 
 Record = dict[str, Any]
 
@@ -311,8 +311,8 @@ def list_recurring(conn: sqlite3.Connection, today: date) -> list[Record]:
 
 
 def get_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Record | None:
-    row = conn.execute(f"{RECURRING_SELECT} WHERE r.id = ?", (rule_id,)).fetchone()  # noqa: S608
-    return _with_price_creep(conn, [row], today)[0] if row else None
+    """One bill, read from the full list: a payment can settle only one of a merchant's bills."""
+    return next((rule for rule in list_recurring(conn, today) if rule["id"] == rule_id), None)
 
 
 def create_recurring(conn: sqlite3.Connection, merchant_name: str, fields: Record) -> str:
@@ -359,15 +359,10 @@ def advance_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Re
     from where it stands. The read and the write share one transaction.
     """
     with transaction(conn):
-        row = conn.execute(
-            "SELECT id, merchant_id, expected_amount_minor, frequency, next_expected_date, "
-            "expected_day_of_month, is_active FROM recurring_rules WHERE id = ?",
-            (rule_id,),
-        ).fetchone()
-        if row is None:
+        rule = next((bill for bill in effective_bills(conn, today) if bill["id"] == rule_id), None)
+        if rule is None:
             return None
-        rule = dict(row)
-        current = effective_due_dates(conn, [rule], today)[rule_id]
+        current = date.fromisoformat(rule["next_expected_date"])
         following = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
         _update(conn, "recurring_rules", rule_id, {"next_expected_date": following}, RECURRING_WRITABLE)
     return get_recurring(conn, rule_id, today)

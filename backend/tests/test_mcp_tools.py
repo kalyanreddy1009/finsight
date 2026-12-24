@@ -582,7 +582,7 @@ def test_accounts_and_balances_matches_accounts_endpoint(env: ApiEnv, reader) ->
 def test_bills_match_recurring_endpoint_including_price_creep_fields(env: ApiEnv, reader) -> None:
     ids = seed(env)
     seed_budget_goal_bill_tax(env, ids)
-    result = tools.bills(reader)
+    result = tools.bills(reader, TODAY)
     assert result["currency"] == "INR"
     assert result["items"] == api_get(env, "/recurring")
     assert result["items"] and "is_price_creep" in result["items"][0]

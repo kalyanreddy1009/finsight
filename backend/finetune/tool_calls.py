@@ -38,7 +38,7 @@ def _accounts(conn: sqlite3.Connection, args: Record, today: date) -> Record:
 
 
 def _bills(conn: sqlite3.Connection, args: Record, today: date) -> Record:
-    return tools.bills(conn)
+    return tools.bills(conn, today)
 
 
 def _budgets(conn: sqlite3.Connection, args: Record, today: date) -> Record:
