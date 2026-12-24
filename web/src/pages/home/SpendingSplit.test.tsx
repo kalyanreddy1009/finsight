@@ -81,6 +81,6 @@ describe("CategorySpend with the essential and optional split", () => {
     const rows = Array.from(container.querySelectorAll<HTMLElement>(".split-row"));
     expect(rows).toHaveLength(2);
     expect(rows[1]?.querySelector(".split-percent")).toBeNull();
-    expect(rows[1]?.querySelector(".split-amount")?.textContent).toBe("-₹2.00");
+    expect(rows[1]?.querySelector(".split-amount")?.textContent).toBe("−₹2.00");
   });
 });
