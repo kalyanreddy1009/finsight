@@ -9,6 +9,7 @@ from typing import Any
 
 from app.database import seed
 from app.database.session import transaction
+from app.finance.category_learning import record_correction
 from app.finance.ledger_service import LedgerService
 from app.ingestion.pipeline import (
     StatementNotFoundError,
@@ -209,9 +210,13 @@ def _commit_row(
 ) -> None:
     tx_id = _upgrade_provisional(conn, stmt, row, provisional_id) if provisional_id else None
     created = False
+    posted_new = False
     if tx_id is None:
         special = post_special_row(conn, ledger, stmt, row)
-        tx_id, created = special if special is not None else (_post_new(ledger, stmt, row), True)
+        if special is None:
+            tx_id, created, posted_new = _post_new(ledger, stmt, row), True, True
+        else:
+            tx_id, created = special
     if created:
         conn.execute(
             "UPDATE transactions SET review_status = ?, extracted_vpa = ?, confidence_score = ?, "
@@ -221,6 +226,8 @@ def _commit_row(
                 row["balance_verified"], tx_id,
             ),
         )  # fmt: skip
+    if posted_new and row["category_corrected"]:
+        record_correction(conn, tx_id, None)
     conn.execute(
         "UPDATE statement_rows SET row_status = 'COMMITTED', committed_transaction_id = ? WHERE id = ?",
         (tx_id, row["id"]),

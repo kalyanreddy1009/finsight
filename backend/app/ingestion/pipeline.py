@@ -537,6 +537,7 @@ def get_review(conn: sqlite3.Connection, statement_id: str) -> StatementReview:
 def _row_dict(row: sqlite3.Row) -> dict[str, Any]:
     """A staged row as a dict; the reason codes are decoded from their JSON column."""
     out = dict(row)
+    out.pop("category_corrected", None)  # internal bookkeeping for the commit, not part of the API
     out["transfer_reasons"] = json.loads(out["transfer_reasons"]) if out["transfer_reasons"] else []
     return out
 
@@ -580,8 +581,9 @@ def update_row(
         if suggested_category_id is not None:
             _check_category(conn, suggested_category_id, row["direction"])
             conn.execute(
-                "UPDATE statement_rows SET suggested_category_id = ? WHERE id = ?",
-                (suggested_category_id, row_id),
+                "UPDATE statement_rows SET suggested_category_id = ?, category_corrected = "
+                "CASE WHEN suggested_category_id IS ? THEN category_corrected ELSE 1 END WHERE id = ?",
+                (suggested_category_id, suggested_category_id, row_id),
             )
         try:
             approves = apply_review_update(
