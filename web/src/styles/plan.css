@@ -622,3 +622,20 @@
     animation: none;
   }
 }
+
+/* A category's limit beside its alert level. Tops align, so an error under the limit leaves the level in line. */
+.plan-limit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.plan-limit-row > .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.plan-limit-row .field-input {
+  min-height: 2.75rem;
+}

@@ -4,9 +4,13 @@ import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
+import { SelectField } from "../../components/SelectField";
 import { useReportBusy } from "../../hooks/useReportBusy";
 import {
+  alertLevelsFor,
+  alertOptionsFor,
   budgetFormFor,
+  DEFAULT_ALERT_PCT,
   expenseCategoriesOf,
   validateBudgetForm,
   type BudgetFormErrors,
@@ -57,6 +61,9 @@ const NO_ERRORS: BudgetFormErrors = { totalError: null, categoryErrors: {} };
 function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange }: BudgetFormProps) {
   const expenses = expenseCategoriesOf(categories ?? []);
   const [values, setValues] = useState<BudgetFormValues>(() => budgetFormFor(budget, expenses));
+  const [levels, setLevels] = useState<Record<string, number>>(() =>
+    alertLevelsFor(budget?.categories ?? [], expenses),
+  );
   const [errors, setErrors] = useState<BudgetFormErrors>(NO_ERRORS);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -70,13 +77,17 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
     setValues((previous) => ({ ...previous, categories: { ...previous.categories, [categoryId]: text } }));
   }
 
+  function setCategoryLevel(categoryId: string, level: number) {
+    setLevels((previous) => ({ ...previous, [categoryId]: level }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // Without the loaded categories a save would drop their limits, so it is refused.
     if (categories === null) {
       return;
     }
-    const result = validateBudgetForm(values, expenses, budget?.categories ?? []);
+    const result = validateBudgetForm(values, expenses, budget?.categories ?? [], levels);
     setErrors({ totalError: result.totalError, categoryErrors: result.categoryErrors });
     setServerError(null);
     if (result.body === null) {
@@ -108,17 +119,19 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
         {categories === null ? <p className="field-hint">Categories are still loading.</p> : null}
         {categories !== null && expenses.length === 0 ? <p className="field-hint">No spending categories yet.</p> : null}
         {expenses.length > 0 ? <p className="field-hint">Leave a category blank for no limit.</p> : null}
+        {expenses.length > 0 ? (
+          <p className="field-hint">Home warns you when spending reaches the alert level.</p>
+        ) : null}
         {expenses.map((category) => (
-          <Field
+          <CategoryLimitRow
             key={category.id}
-            id={`budget-category-${category.id}`}
-            label={`${category.name} limit (₹)`}
-            inputMode="decimal"
-            autoComplete="off"
-            value={values.categories[category.id] ?? ""}
-            disabled={saving}
+            category={category}
+            limit={values.categories[category.id] ?? ""}
             error={errors.categoryErrors[category.id]}
-            onChange={(event) => setCategoryLimit(category.id, event.target.value)}
+            level={levels[category.id] ?? DEFAULT_ALERT_PCT}
+            saving={saving}
+            onLimitChange={(text) => setCategoryLimit(category.id, text)}
+            onLevelChange={(level) => setCategoryLevel(category.id, level)}
           />
         ))}
       </fieldset>
@@ -136,5 +149,44 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
         </Button>
       </div>
     </form>
+  );
+}
+
+interface CategoryLimitRowProps {
+  category: Category;
+  limit: string;
+  error: string | undefined;
+  level: number;
+  saving: boolean;
+  onLimitChange: (text: string) => void;
+  onLevelChange: (level: number) => void;
+}
+
+// The alert level is shown once the category has a limit. Its value is kept while the limit is blank.
+function CategoryLimitRow({ category, limit, error, level, saving, onLimitChange, onLevelChange }: CategoryLimitRowProps) {
+  return (
+    <div className="plan-limit-row">
+      <Field
+        id={`budget-category-${category.id}`}
+        label={`${category.name} limit (₹)`}
+        inputMode="decimal"
+        autoComplete="off"
+        value={limit}
+        disabled={saving}
+        error={error}
+        onChange={(event) => onLimitChange(event.target.value)}
+      />
+      {limit.trim() === "" ? null : (
+        <SelectField
+          id={`budget-alert-${category.id}`}
+          label="Alert at"
+          aria-label={`${category.name} alert level`}
+          options={alertOptionsFor(level)}
+          value={String(level)}
+          disabled={saving}
+          onChange={(event) => onLevelChange(Number(event.target.value))}
+        />
+      )}
+    </div>
   );
 }

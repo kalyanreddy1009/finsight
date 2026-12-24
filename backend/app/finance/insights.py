@@ -217,7 +217,7 @@ def _spending_highlights(expense: int, previous: int, categories: list[Record]) 
     return found
 
 
-def _budget_item(label: str, spent: int, limit: int) -> Record | None:
+def _budget_item(label: str, spent: int, limit: int, alert_pct: int) -> Record | None:
     if limit <= 0:
         return None
     if spent > limit:
@@ -227,7 +227,7 @@ def _budget_item(label: str, spent: int, limit: int) -> Record | None:
             f"{label} is over budget",
             f"You have spent {format_inr(spent)} against a limit of {format_inr(limit)}.",
         )
-    if spent * 100 >= limit * BUDGET_NEAR_PERCENT:
+    if spent * 100 >= limit * alert_pct:
         return _highlight(
             "BUDGET_NEAR",
             "warning",
@@ -242,9 +242,19 @@ def _budget_highlights(conn: sqlite3.Connection, month: str) -> list[Record]:
     budget = plan.get_budget(conn, month)
     if budget is None:
         return []
-    candidates = [_budget_item("Your monthly budget", budget["spent_minor"], budget["total_limit_minor"])]
+    # The monthly total has no stored level, so it uses the default. Each category uses its own level.
+    candidates = [
+        _budget_item(
+            "Your monthly budget", budget["spent_minor"], budget["total_limit_minor"], BUDGET_NEAR_PERCENT
+        )
+    ]
     candidates += [
-        _budget_item(f"The {clean_name(c['category_name'])} budget", c["spent_minor"], c["limit_minor"])
+        _budget_item(
+            f"The {clean_name(c['category_name'])} budget",
+            c["spent_minor"],
+            c["limit_minor"],
+            c["alert_threshold_pct"],
+        )
         for c in budget["categories"]
     ]
     return [c for c in candidates if c is not None]

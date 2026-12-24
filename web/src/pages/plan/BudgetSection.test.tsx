@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteBudget, getBudget, saveBudget, type Budget } from "../../api/budgets";
+import { deleteBudget, getBudget, saveBudget, type Budget, type BudgetResponse } from "../../api/budgets";
 import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
@@ -129,7 +129,7 @@ describe("BudgetSection", () => {
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
         total_limit_minor: 5000050,
-        categories: [{ category_id: "food", limit_minor: 100000 }],
+        categories: [{ category_id: "food", limit_minor: 100000, alert_threshold_pct: 80 }],
       }),
     );
   });
@@ -201,5 +201,98 @@ describe("BudgetSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Yes, Remove Budget" }));
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledWith("2026-11"));
     expect(await screen.findByText(/No budget for November 2026/)).toBeTruthy();
+  });
+
+  it("saves the alert level picked for a category", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
+    vi.mocked(saveBudget).mockResolvedValue({ month: "2026-11", budget: null });
+    render(<BudgetSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    await user.type(within(dialog).getByLabelText("Total limit (₹)"), "5000");
+    await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1000");
+    await user.selectOptions(within(dialog).getByLabelText("Food alert level"), "60");
+    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+
+    await waitFor(() =>
+      expect(saveBudget).toHaveBeenCalledWith("2026-11", {
+        total_limit_minor: 500000,
+        categories: [{ category_id: "food", limit_minor: 100000, alert_threshold_pct: 60 }],
+      }),
+    );
+  });
+
+  it("lists a stored alert level that is not in the set, selects it and saves it unchanged", async () => {
+    const user = userEvent.setup();
+    const custom: Budget = {
+      ...budget,
+      categories: [
+        { category_id: "food", category_name: "Food", limit_minor: 1000000, alert_threshold_pct: 85, spent_minor: 900000 },
+      ],
+    };
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: custom });
+    vi.mocked(saveBudget).mockResolvedValue({ month: "2026-11", budget: custom });
+    render(<BudgetSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
+    const level = within(dialog).getByLabelText("Food alert level") as HTMLSelectElement;
+    expect(level.value).toBe("85");
+    expect(within(level).getByRole("option", { name: "85%" })).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+
+    await waitFor(() =>
+      expect(saveBudget).toHaveBeenCalledWith("2026-11", {
+        total_limit_minor: 5000000,
+        categories: [{ category_id: "food", limit_minor: 1000000, alert_threshold_pct: 85 }],
+      }),
+    );
+  });
+
+  it("hides the alert level while the limit is blank and keeps the level chosen", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
+    render(<BudgetSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const limit = within(dialog).getByLabelText("Food limit (₹)");
+    expect(within(dialog).queryByLabelText("Food alert level")).toBeNull();
+    await user.type(limit, "1000");
+    await user.selectOptions(within(dialog).getByLabelText("Food alert level"), "60");
+    await user.clear(limit);
+    expect(within(dialog).queryByLabelText("Food alert level")).toBeNull();
+    await user.type(limit, "2000");
+    expect((within(dialog).getByLabelText("Food alert level") as HTMLSelectElement).value).toBe("60");
+  });
+
+  it("explains the alert level under the category limits", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
+    render(<BudgetSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    expect(within(dialog).getByText("Home warns you when spending reaches the alert level.")).toBeTruthy();
+  });
+
+  it("disables the alert level select while the budget is saving", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
+    vi.mocked(saveBudget).mockReturnValue(new Promise<BudgetResponse>(() => undefined));
+    render(<BudgetSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Set budget" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    await user.type(within(dialog).getByLabelText("Total limit (₹)"), "5000");
+    await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1000");
+    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+
+    await waitFor(() =>
+      expect((within(dialog).getByLabelText("Food alert level") as HTMLSelectElement).disabled).toBe(true),
+    );
   });
 });

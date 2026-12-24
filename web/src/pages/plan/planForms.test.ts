@@ -3,7 +3,7 @@ import type { Budget } from "../../api/budgets";
 import type { Goal } from "../../api/goals";
 import type { RecurringBody, RecurringRule, RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
-import { budgetFormFor, expenseCategoriesOf, validateBudgetForm } from "./budgetForm";
+import { alertLevelsFor, alertOptionsFor, budgetFormFor, expenseCategoriesOf, validateBudgetForm } from "./budgetForm";
 import { billPatchBody, emptyBillForm, groupBills, initialBillForm, validateBillForm } from "./billForm";
 import { goalCreateBody, goalFormFor, goalPatchBody, LOCKED_OVER_TARGET_ERROR, validateGoalForm } from "./goalForm";
 
@@ -31,7 +31,10 @@ describe("budget form", () => {
 
   it("converts rupee text to integer paise in the body", () => {
     const result = validateBudgetForm({ total: "50000.50", categories: { food: "1,000", rent: "" } }, expenses, []);
-    expect(result.body).toEqual({ total_limit_minor: 5000050, categories: [{ category_id: "food", limit_minor: 100000 }] });
+    expect(result.body).toEqual({
+      total_limit_minor: 5000050,
+      categories: [{ category_id: "food", limit_minor: 100000, alert_threshold_pct: 80 }],
+    });
     expect(result.totalError).toBeNull();
   });
 
@@ -92,6 +95,24 @@ describe("budget form", () => {
     const result = validateBudgetForm({ total: "3000", categories: { food: "2000" } }, expenses, existing);
     expect(result.body).toBeNull();
     expect(result.totalError).toMatch(/add up to ₹6,000.00/);
+  });
+
+  it("saves the alert level chosen for a category, and 80 when none is chosen", () => {
+    const chosen = validateBudgetForm({ total: "1000", categories: { food: "500" } }, expenses, [], { food: 60 });
+    expect(chosen.body?.categories).toEqual([{ category_id: "food", limit_minor: 50000, alert_threshold_pct: 60 }]);
+    const defaulted = validateBudgetForm({ total: "1000", categories: { food: "500" } }, expenses, []);
+    expect(defaulted.body?.categories).toEqual([{ category_id: "food", limit_minor: 50000, alert_threshold_pct: 80 }]);
+  });
+
+  it("reads each category's stored alert level, and 80 for a category without a line", () => {
+    const stored = [{ category_id: "food", category_name: "Food", limit_minor: 100000, alert_threshold_pct: 85, spent_minor: 0 }];
+    expect(alertLevelsFor(stored, expenses)).toEqual({ food: 85, rent: 80 });
+  });
+
+  it("offers the fixed alert levels and adds a stored level that is not one of them, in order", () => {
+    expect(alertOptionsFor(80).map((option) => option.value)).toEqual(["50", "60", "70", "75", "80", "90", "95", "100"]);
+    expect(alertOptionsFor(85).map((option) => option.value)).toEqual(["50", "60", "70", "75", "80", "85", "90", "95", "100"]);
+    expect(alertOptionsFor(100).map((option) => option.label)).toContain("100% (at the limit)");
   });
 });
 

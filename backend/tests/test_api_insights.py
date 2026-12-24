@@ -253,3 +253,84 @@ def test_previous_cutoff_is_clamped_to_the_last_day_of_the_previous_month() -> N
     assert previous_cutoff(date(2026, 11, 12)) == date(2026, 10, 13)
     assert previous_cutoff(date(2026, 3, 31)) == date(2026, 3, 1)  # February has 28 days
     assert previous_cutoff(date(2026, 1, 31)) == date(2026, 1, 1)  # December 1..31 inclusive
+
+
+# ------------------------------------------------------------ budget alert levels
+
+
+def put_budget(env: ApiEnv, total_limit_minor: int, categories: list[dict[str, Any]] | None = None) -> None:
+    body: dict[str, Any] = {"total_limit_minor": total_limit_minor}
+    if categories:
+        body["categories"] = categories
+    assert env.client.put(f"{API}/budgets/2026-11", json=body).status_code == 200
+
+
+def budget_highlights(env: ApiEnv) -> list[dict[str, Any]]:
+    return [h for h in insights(env)["highlights"] if h["kind"].startswith("BUDGET_")]
+
+
+def food_budget_kinds(env: ApiEnv, limit: int, spent: int, alert: int | None = None) -> list[str]:
+    food = env.category("Food")
+    env.expense(bank(env), food, spent, "2026-11-02")
+    line: dict[str, Any] = {"category_id": food, "limit_minor": limit}
+    if alert is not None:
+        line["alert_threshold_pct"] = alert
+    put_budget(env, 10_000_000, [line])
+    return [h["kind"] for h in budget_highlights(env)]
+
+
+@pytest.mark.parametrize(("spent", "expected"), [(49_000, []), (50_000, ["BUDGET_NEAR"])])
+def test_category_alert_level_50_fires_at_exactly_half_the_limit(
+    env: ApiEnv, spent: int, expected: list[str]
+) -> None:
+    assert food_budget_kinds(env, 100_000, spent, alert=50) == expected
+
+
+@pytest.mark.parametrize(("spent", "expected"), [(94_000, []), (95_000, ["BUDGET_NEAR"])])
+def test_category_alert_level_95_is_silent_below_95_percent(
+    env: ApiEnv, spent: int, expected: list[str]
+) -> None:
+    assert food_budget_kinds(env, 100_000, spent, alert=95) == expected
+
+
+@pytest.mark.parametrize(("spent", "expected"), [(79_000, []), (80_000, ["BUDGET_NEAR"])])
+def test_category_without_a_level_alerts_at_the_default_80_percent(
+    env: ApiEnv, spent: int, expected: list[str]
+) -> None:
+    assert food_budget_kinds(env, 100_000, spent) == expected
+
+
+@pytest.mark.parametrize(("spent", "expected"), [(99_900, []), (100_000, ["BUDGET_NEAR"])])
+def test_category_alert_level_100_fires_only_at_the_limit(
+    env: ApiEnv, spent: int, expected: list[str]
+) -> None:
+    assert food_budget_kinds(env, 100_000, spent, alert=100) == expected
+
+
+def test_category_over_its_limit_is_over_and_not_near(env: ApiEnv) -> None:
+    assert food_budget_kinds(env, 100_000, 120_000, alert=80) == ["BUDGET_OVER"]
+
+
+def test_each_category_uses_its_own_alert_level(env: ApiEnv) -> None:
+    account = bank(env)
+    food, rent = env.category("Food"), env.category("Rent")
+    env.expense(account, food, 60_000, "2026-11-02")
+    env.expense(account, rent, 60_000, "2026-11-03")
+    put_budget(
+        env,
+        10_000_000,
+        [
+            {"category_id": food, "limit_minor": 100_000, "alert_threshold_pct": 50},
+            {"category_id": rent, "limit_minor": 100_000, "alert_threshold_pct": 95},
+        ],
+    )
+    assert [h["title"] for h in budget_highlights(env)] == ["The Food budget is close to its limit"]
+
+
+@pytest.mark.parametrize(("spent", "expected"), [(89_000, []), (90_000, ["BUDGET_NEAR"])])
+def test_monthly_total_keeps_the_90_percent_alert(
+    env: ApiEnv, spent: int, expected: list[str]
+) -> None:
+    env.expense(bank(env), env.category("Food"), spent, "2026-11-02")
+    put_budget(env, 100_000)
+    assert [h["kind"] for h in budget_highlights(env)] == expected
