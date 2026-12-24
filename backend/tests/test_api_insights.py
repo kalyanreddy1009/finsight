@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from tests.api_helpers import API, ApiEnv, build_env
+from tests.api_helpers import API, ApiEnv, build_env, key
 
 # Fake clock "today" is 2026-11-12.
 
@@ -346,3 +346,92 @@ def test_monthly_total_keeps_the_90_percent_alert(
     env.expense(bank(env), env.category("Food"), spent, "2026-11-02")
     put_budget(env, 100_000)
     assert [h["kind"] for h in budget_highlights(env)] == expected
+
+
+def category_with_mark(env: ApiEnv, name: str, is_discretionary: bool) -> str:
+    body = {"name": name, "category_type": "EXPENSE", "is_discretionary": is_discretionary}
+    return env.post("/categories", body)["data"]["id"]
+
+
+def uncategorized_id(env: ApiEnv) -> str:
+    rows = env.sql("SELECT id FROM categories WHERE is_system_category = 1 AND name = 'Uncategorized'")
+    return rows[0]["id"]
+
+
+def test_split_adds_up_to_expense_with_all_three_kinds(env: ApiEnv) -> None:
+    account = bank(env)
+    rent = category_with_mark(env, "Rent", is_discretionary=False)
+    fun = category_with_mark(env, "Fun", is_discretionary=True)
+    env.expense(account, rent, 2_000_000, "2026-11-01")
+    env.expense(account, fun, 300_000, "2026-11-10")
+    env.expense(account, uncategorized_id(env), 50_000, "2026-11-11")
+
+    data = insights(env)
+
+    expected = {"essential_minor": 2_000_000, "optional_minor": 300_000, "uncategorized_minor": 50_000}
+    assert data["split"] == expected
+    assert sum(data["split"].values()) == data["expense_minor"] == 2_350_000
+
+
+def test_uncategorized_is_never_essential(env: ApiEnv) -> None:
+    account = bank(env)
+    env.expense(account, uncategorized_id(env), 75_000, "2026-11-03")
+
+    split = insights(env)["split"]
+
+    assert split == {"essential_minor": 0, "optional_minor": 0, "uncategorized_minor": 75_000}
+
+
+def test_refund_lowers_only_its_own_part(env: ApiEnv) -> None:
+    account = bank(env)
+    rent = category_with_mark(env, "Rent", is_discretionary=False)
+    fun = category_with_mark(env, "Fun", is_discretionary=True)
+    env.expense(account, rent, 1_000_000, "2026-11-01")
+    fun_expense = env.expense(account, fun, 400_000, "2026-11-02")
+    env.post(
+        "/transactions",
+        {
+            "kind": "refund",
+            "account_id": account,
+            "amount_minor": 100_000,
+            "transaction_date": "2026-11-04",
+            "original_transaction_id": fun_expense["id"],
+        },
+        **key(),
+    )
+
+    split = insights(env)["split"]
+
+    assert split == {"essential_minor": 1_000_000, "optional_minor": 300_000, "uncategorized_minor": 0}
+
+
+def test_split_excludes_other_months_and_reversed_spending(env: ApiEnv) -> None:
+    account = bank(env)
+    rent = category_with_mark(env, "Rent", is_discretionary=False)
+    env.expense(account, rent, 900_000, "2026-10-31")
+    env.expense(account, rent, 800_000, "2026-12-01")
+    reversed_entry = env.expense(account, rent, 500_000, "2026-11-05")
+    env.post(f"/transactions/{reversed_entry['id']}/reverse", {}, **key())
+    env.expense(account, rent, 200_000, "2026-11-06")
+
+    split = insights(env)["split"]
+
+    assert split == {"essential_minor": 200_000, "optional_minor": 0, "uncategorized_minor": 0}
+
+
+def test_empty_ledger_has_a_zero_split(env: ApiEnv) -> None:
+    assert insights(env)["split"] == {"essential_minor": 0, "optional_minor": 0, "uncategorized_minor": 0}
+
+
+def test_mcp_monthly_summary_has_no_split_key(env: ApiEnv) -> None:
+    from datetime import date
+
+    from app.finance import insights as insights_service
+
+    account = bank(env)
+    env.expense(account, category_with_mark(env, "Rent", is_discretionary=False), 100_000, "2026-11-02")
+
+    with env.db() as conn:
+        summary = insights_service.spending_summary(conn, date(2026, 11, 12))
+
+    assert "split" not in summary

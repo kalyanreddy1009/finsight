@@ -11,6 +11,7 @@ const summary: InsightsSummary = {
   expense_minor: 2500000,
   net_minor: 6500000,
   previous_expense_minor: 3125000,
+  split: { essential_minor: 0, optional_minor: 0, uncategorized_minor: 0 },
   categories: [],
   highlights: [],
   trend: [

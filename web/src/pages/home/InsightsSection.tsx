@@ -27,7 +27,7 @@ export function InsightsSection() {
 function InsightCards({ summary }: { summary: InsightsSummary }) {
   return (
     <>
-      <CategorySpend categories={summary.categories} />
+      <CategorySpend categories={summary.categories} split={summary.split} />
       <TrendChart summary={summary} />
       <HighlightsSection highlights={summary.highlights} />
     </>

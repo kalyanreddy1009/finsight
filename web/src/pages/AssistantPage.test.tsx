@@ -36,6 +36,7 @@ const SUMMARY: InsightsSummary = {
   expense_minor: 0,
   net_minor: 0,
   previous_expense_minor: 0,
+  split: { essential_minor: 0, optional_minor: 0, uncategorized_minor: 0 },
   categories: [],
   trend: [],
   highlights: [{ kind: "spend_up", severity: "warning", title: "Dining out is up 40%", detail: "More than last month." }],

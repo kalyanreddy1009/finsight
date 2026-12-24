@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 94 | 34 | 41 | 13 |
+| SPEC (architecture spec §1-§13) | 95 | 34 | 40 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -107,7 +107,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.6.3 | Learns merchant rules from user corrections | Done | backend/app/finance/category_learning.py; backend/tests/test_category_learning.py | A shop without a category learns from the first correction; one with a category switches after two corrections agree. Counts corrections on saved expenses and on the statement review screen. Expenses with a known merchant only. |
 | SPEC-5.7.1 | Atomic balanced journal entries for every money movement | Done | backend/app/finance/ledger_service.py:134; backend/app/finance/ledger_service.py:616 | |
 | SPEC-5.8.1 | Budget utilisation per month and category | Done | backend/app/finance/plan_queries.py:204; backend/app/api/v1/budgets.py:29; backend/tests/test_api_plan.py::test_budget_spent_nets_expense_refund_and_reversal | |
-| SPEC-5.8.2 | Discretionary versus mandatory spend ratio | Not done | `grep -rn "is_discretionary" backend/app` finds only the create path (backend/app/api/v1/categories.py:23) | No ratio is computed. |
+| SPEC-5.8.2 | Discretionary versus mandatory spend ratio | Done | backend/app/finance/insights.py:361 (spending_split); backend/app/api/v1/insights.py:22 (summary split); backend/app/api/v1/categories.py:31 (essential mark); web/src/pages/home/SpendingSplit.tsx; backend/tests/test_api_insights.py::test_split_adds_up_to_expense_with_all_three_kinds; web/src/pages/home/SpendingSplit.test.tsx::shows the split under the category list when essential or optional has spending | Essential and optional spend this month, with Uncategorized shown apart. Essential marks change on Plan. Refunds can make a part negative. |
 | SPEC-5.8.3 | Threshold breach alerts for budgets | Done | backend/app/finance/insights.py:230 (category level); backend/app/finance/insights.py:223 (over limit); backend/app/finance/insights.py:248 (monthly total, fixed 90%); web/src/pages/plan/BudgetDialog.tsx:182 (Alert at); backend/tests/test_api_insights.py::test_each_category_uses_its_own_alert_level; web/src/pages/plan/BudgetSection.test.tsx::saves the alert level picked for a category | Home alerts use each category's own level (50 to 100%, default 80), set in the budget dialog. The monthly total keeps 90%. |
 | SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Done | backend/app/finance/recurring_detector.py:75; backend/app/finance/recurring_detector.py:87; backend/app/api/v1/recurring.py:79; web/src/pages/plan/BillSuggestions.tsx; backend/tests/test_recurring_detector.py::test_detects_monthly_charges | Weekly, monthly, quarterly and yearly charges are suggested on the Plan tab and added only through the bill form. Two-monthly and half-yearly bills, and several subscriptions at one merchant, are not detected. |
 | SPEC-5.10.1 | Net-worth history | Done | backend/app/api/v1/net_worth.py:21; web/src/api/netWorth.ts:7; web/src/pages/accounts/AccountsOverview.tsx:35; web/src/pages/accounts/NetWorthSection.tsx:20; web/src/pages/accounts/NetWorthChart.tsx:40; web/src/pages/accounts/AccountsPage.test.tsx:320 | |
@@ -314,7 +314,6 @@ Backend
 - SPEC-5.4.2 / SPEC-7.1.7: bank parsers for SBI, HDFC, ICICI, Axis; PDF parsing (SPEC-3.1.5).
 - SPEC-7.1.8: stitch continuation lines in descriptions.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
-- SPEC-5.8.2: discretionary and mandatory spend ratio.
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
 - SPEC-11.14: idempotency on AI routes.

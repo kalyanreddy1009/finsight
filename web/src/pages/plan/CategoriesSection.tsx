@@ -1,10 +1,15 @@
+import { useRef, useState } from "react";
+import { setCategoryEssential } from "../../api/categories";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
+import { Menu } from "../../components/Menu";
 import { categoryMetaFor } from "./categoryLabels";
 
 interface CategoriesSectionProps {
   categories: readonly Category[];
   onAdd: () => void;
+  // Called after an essential mark is saved, so the list reloads.
+  onChanged: () => void;
 }
 
 const GROUPS: ReadonlyArray<{ type: Category["category_type"]; title: string; empty: string }> = [
@@ -12,7 +17,7 @@ const GROUPS: ReadonlyArray<{ type: Category["category_type"]; title: string; em
   { type: "INCOME", title: "Income", empty: "No income categories yet." },
 ];
 
-export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps) {
+export function CategoriesSection({ categories, onAdd, onChanged }: CategoriesSectionProps) {
   return (
     <section className="plan-block" aria-labelledby="categories-heading">
       <div className="plan-block-head">
@@ -36,7 +41,7 @@ export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps)
               ) : (
                 <ul className="plan-rows">
                   {items.map((category) => (
-                    <CategoryRow key={category.id} category={category} />
+                    <CategoryRow key={category.id} category={category} onChanged={onChanged} />
                   ))}
                 </ul>
               )}
@@ -48,11 +53,47 @@ export function CategoriesSection({ categories, onAdd }: CategoriesSectionProps)
   );
 }
 
-function CategoryRow({ category }: { category: Category }) {
+// Only the owner's own spending categories can change their essential mark. Built-in and income rows get no menu.
+function canChangeMark(category: Category): boolean {
+  return category.category_type === "EXPENSE" && !category.is_system_category;
+}
+
+function CategoryRow({ category, onChanged }: { category: Category; onChanged: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // A ref blocks a second send before the disabled state has rendered.
+  const savingRef = useRef(false);
   const meta = categoryMetaFor(category);
+  const essential = !category.is_discretionary;
+
+  async function changeMark() {
+    if (savingRef.current) {
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await setCategoryEssential(category.id, !essential);
+      onChanged();
+    } catch {
+      setFailed(true);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
   return (
     <li className="plan-category-row">
-      <span className="row-title plan-category-name">{category.name}</span>
+      <div className="plan-category-name">
+        <span className="row-title">{category.name}</span>
+        {failed ? (
+          <p className="field-error" role="alert">
+            Could not change this category. Try again.
+          </p>
+        ) : null}
+      </div>
       {meta.length > 0 ? (
         <div className="plan-tags">
           {meta.map((fact) => (
@@ -61,6 +102,18 @@ function CategoryRow({ category }: { category: Category }) {
             </span>
           ))}
         </div>
+      ) : null}
+      {canChangeMark(category) ? (
+        <Menu
+          label={`More actions for ${category.name}`}
+          items={[
+            {
+              label: essential ? "Mark as optional" : "Mark as essential",
+              onSelect: () => void changeMark(),
+              disabled: saving,
+            },
+          ]}
+        />
       ) : null}
     </li>
   );

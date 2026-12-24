@@ -7,7 +7,7 @@ export function categoryMetaFor(category: Category): string[] {
   if (category.default_tax_section !== "NONE") {
     meta.push(`Tax ${taxSectionLabel(category.default_tax_section)}`);
   }
-  if (!category.is_discretionary) {
+  if (!category.is_discretionary && !category.is_system_category) {
     meta.push("Essential");
   }
   if (category.is_sensitive_private) {

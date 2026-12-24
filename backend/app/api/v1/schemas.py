@@ -97,6 +97,10 @@ class CategoryIn(Body):
     is_sensitive_private: StrictBool = False
 
 
+class CategoryPatchIn(Body):
+    is_discretionary: StrictBool
+
+
 class SplitShareIn(Body):
     counterparty_name: Annotated[StrictStr, Field(min_length=1, max_length=100)]
     counterparty_vpa: Annotated[StrictStr, Field(max_length=100)] | None = None

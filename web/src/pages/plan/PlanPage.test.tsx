@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createCategory, listCategories } from "../../api/categories";
+import { createCategory, listCategories, setCategoryEssential } from "../../api/categories";
 import { getBudget } from "../../api/budgets";
 import { listGoals } from "../../api/goals";
 import { listRecurring, listRecurringSuggestions } from "../../api/recurring";
@@ -11,7 +11,11 @@ import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { PlanPage } from "./PlanPage";
 
-vi.mock("../../api/categories", () => ({ listCategories: vi.fn(), createCategory: vi.fn() }));
+vi.mock("../../api/categories", () => ({
+  listCategories: vi.fn(),
+  createCategory: vi.fn(),
+  setCategoryEssential: vi.fn(),
+}));
 vi.mock("../../api/budgets", () => ({ getBudget: vi.fn(), saveBudget: vi.fn(), deleteBudget: vi.fn() }));
 vi.mock("../../api/recurring", () => ({
   listRecurring: vi.fn(),
@@ -161,5 +165,81 @@ describe("PlanPage categories", () => {
     expect(essential.checked).toBe(true);
     await user.keyboard(" ");
     expect(essential.checked).toBe(false);
+  });
+});
+
+describe("PlanPage essential marks", () => {
+  const withOptional = [...categories, categoryFixture({ id: "c4", name: "Fun", is_discretionary: true })];
+
+  async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  }
+
+  it("offers the opposite mark on spending categories and no menu on built-in or income rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(withOptional);
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    expect(screen.getByRole("menuitem", { name: "Mark as optional" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await openMenu(user, "Fun");
+    expect(screen.getByRole("menuitem", { name: "Mark as essential" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "More actions for Uncategorized" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions for Salary" })).toBeNull();
+  });
+
+  it("sends the opposite mark and reloads the categories", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    vi.mocked(setCategoryEssential).mockResolvedValue(categoryFixture({ id: "c1", name: "Groceries" }));
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Mark as optional" }));
+
+    await waitFor(() => expect(listCategories).toHaveBeenCalledTimes(2));
+    expect(setCategoryEssential).toHaveBeenCalledWith("c1", false);
+  });
+
+  it("shows an alert in the row and keeps focus on the menu button when the change fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    vi.mocked(setCategoryEssential).mockRejectedValue(new Error("offline"));
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Mark as optional" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Could not change this category. Try again.");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More actions for Groceries" }));
+    expect(listCategories).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends one request when the mark is activated again while it is saving", async () => {
+    const user = userEvent.setup();
+    let finish: (value: Category) => void = () => undefined;
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    vi.mocked(setCategoryEssential).mockReturnValue(
+      new Promise<Category>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Mark as optional" }));
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Mark as optional" }));
+
+    expect(setCategoryEssential).toHaveBeenCalledTimes(1);
+    finish(categoryFixture({ id: "c1", name: "Groceries" }));
+    await waitFor(() => expect(listCategories).toHaveBeenCalledTimes(2));
   });
 });

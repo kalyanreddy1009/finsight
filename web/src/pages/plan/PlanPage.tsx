@@ -35,7 +35,7 @@ export function PlanPage() {
           <LoadError message="Could not load your categories. Check your connection and try again." onRetry={categories.reload} />
         ) : null}
         {state.status === "ready" ? (
-          <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} />
+          <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} onChanged={categories.reload} />
         ) : null}
       </div>
       <TaxSection />

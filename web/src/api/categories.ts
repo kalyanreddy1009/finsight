@@ -19,3 +19,11 @@ export async function createCategory(body: CategoryBody): Promise<Category> {
   const { data } = await request<Category>("POST", "/categories", { body });
   return data;
 }
+
+// PATCH /categories/{id}: the essential mark is stored inverted as is_discretionary.
+export async function setCategoryEssential(id: string, essential: boolean): Promise<Category> {
+  const { data } = await request<Category>("PATCH", `/categories/${encodeURIComponent(id)}`, {
+    body: { is_discretionary: !essential },
+  });
+  return data;
+}

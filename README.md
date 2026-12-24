@@ -19,7 +19,7 @@ The full specification is in [finsight_v2_0_technical_architecture_and_engineeri
 | Statement import | Built, CSV only | Upload, row review, commit once reconciled |
 | Dashboard | Built | Safe-to-spend summary |
 | Net-worth history | Built | `GET /api/v1/net-worth/history?months=12` month-end net worth. The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home |
-| Spending insights | Built | `GET /api/v1/insights/summary`, computed without AI. Home cards for spending by category, the six-month trend and highlights. The Assistant tab shows the same highlights. Monthly totals per category are kept current at posting and served by `GET /api/v1/insights/categories` |
+| Spending insights | Built | `GET /api/v1/insights/summary`, computed without AI. Home cards for spending by category, the six-month trend and highlights. The Assistant tab shows the same highlights. Monthly totals per category are kept current at posting and served by `GET /api/v1/insights/categories`. Home splits this month's spending into essential and optional, and a category's essential mark can be changed on Plan. |
 | Web client | Built | Home, Transactions, Accounts, Plan and Assistant tabs. Plan holds budgets, recurring bills, goals, tax summary and categories |
 | Bank and card PDF parsers | Not built | PDF uploads are rejected (`NO_PARSER`); needs sample statements |
 | Budgets | Built | Monthly total limit and per-category limits, each category with its own alert level (50% to 100%, default 80%); spending is read from posted ledger entries |

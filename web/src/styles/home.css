@@ -494,6 +494,91 @@
   }
 }
 
+/* Essential and optional split under Where it went. Colour comes from the --split-color set per part. */
+.split {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+.split-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.split-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+
+.split-segment {
+  flex-basis: 0;
+  min-width: 0;
+  height: 100%;
+  background: var(--split-color);
+}
+
+.split-segment:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.split-segment:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.split-segment:first-child:last-child {
+  border-radius: 4px;
+}
+
+.split-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.split-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 3.25rem;
+  align-items: center;
+  column-gap: var(--s-2);
+}
+
+.split-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--split-color);
+}
+
+.split-amount {
+  white-space: nowrap;
+}
+
+.split-percent {
+  text-align: right;
+}
+
+.split-segment.is-essential,
+.split-dot.is-essential {
+  --split-color: var(--split-essential);
+}
+
+.split-segment.is-optional,
+.split-dot.is-optional {
+  --split-color: var(--split-optional);
+}
+
+.split-segment.is-uncategorized,
+.split-dot.is-uncategorized {
+  --split-color: var(--cat-other);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-review:hover {
     transform: none;
@@ -532,6 +617,8 @@
 
   .runway-dot,
   .cat-fill,
+  .split-segment,
+  .split-dot,
   .highlight-mark.is-info {
     background: CanvasText;
     forced-color-adjust: none;

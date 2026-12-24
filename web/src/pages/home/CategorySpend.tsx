@@ -1,15 +1,22 @@
 import type { CSSProperties } from "react";
-import type { CategoryInsight } from "../../api/types";
+import type { CategoryInsight, SpendingSplitTotals } from "../../api/types";
 import { CategoryChip } from "../../components/CategoryChip";
 import { Money } from "../../components/Money";
 import { categoryFamily, categoryHueVar } from "../../lib/categoryStyle";
 import { categoryRows, NO_SPENDING_MESSAGE, percentText } from "./insightFormat";
+import { SpendingSplit } from "./SpendingSplit";
 
 const FULL_SHARE_BP = 10000;
 
 // Ranked rows with a 6px track under each. The track is decorative: name, amount and percent are text. The fill
 // scales from the left (transform, not width) so the reveal is a compositor-only animation.
-export function CategorySpend({ categories }: { categories: readonly CategoryInsight[] }) {
+export function CategorySpend({
+  categories,
+  split,
+}: {
+  categories: readonly CategoryInsight[];
+  split?: SpendingSplitTotals;
+}) {
   const rows = categoryRows(categories);
   return (
     <section className="panel category-panel" aria-labelledby="category-spend-heading">
@@ -41,6 +48,7 @@ export function CategorySpend({ categories }: { categories: readonly CategoryIns
           })}
         </ul>
       )}
+      {split === undefined ? null : <SpendingSplit split={split} />}
     </section>
   );
 }

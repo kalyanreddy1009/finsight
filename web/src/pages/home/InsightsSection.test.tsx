@@ -24,6 +24,7 @@ function insightsFixture(overrides: Partial<InsightsSummary> = {}): InsightsSumm
     expense_minor: 2500000,
     net_minor: 6500000,
     previous_expense_minor: 3125000,
+    split: { essential_minor: 0, optional_minor: 0, uncategorized_minor: 0 },
     categories: [
       category("rent", "Rent", 600000, 2400),
       category("food", "Groceries", 900000, 3600),

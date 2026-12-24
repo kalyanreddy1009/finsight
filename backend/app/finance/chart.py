@@ -114,3 +114,12 @@ def create_category(
             ),
         )
     return category_id, ledger_account_id
+
+
+def set_category_discretionary(conn: sqlite3.Connection, category_id: str, is_discretionary: bool) -> None:
+    """Set is_discretionary: False marks essential, True optional. Callers check the category first."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE categories SET is_discretionary = ? WHERE id = ?",
+            (int(is_discretionary), category_id),
+        )

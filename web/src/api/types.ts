@@ -181,6 +181,14 @@ export interface InsightsSummary {
   categories: CategoryInsight[];
   trend: TrendPoint[];
   highlights: InsightHighlight[];
+  split: SpendingSplitTotals;
+}
+
+// Essential, optional and uncategorized spend for this month (GET /insights/summary).
+export interface SpendingSplitTotals {
+  essential_minor: number;
+  optional_minor: number;
+  uncategorized_minor: number;
 }
 
 // GET /ai/status

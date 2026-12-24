@@ -18,7 +18,9 @@ async def summary(
     _: DeviceId,
     months: Annotated[int, Query(ge=1, le=insights.MAX_MONTHS)] = insights.DEFAULT_MONTHS,
 ) -> dict:
-    return ok(insights.spending_summary(conn, clock().date(), months))
+    today = clock().date()
+    split = insights.spending_split(conn, today)
+    return ok({**insights.spending_summary(conn, today, months), "split": split})
 
 
 @router.get("/categories")

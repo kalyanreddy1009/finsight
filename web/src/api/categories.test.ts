@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { createCategory, listCategories, type CategoryBody } from "./categories";
+import { createCategory, listCategories, setCategoryEssential, type CategoryBody } from "./categories";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
 
@@ -34,5 +34,13 @@ describe("categories API", () => {
 
     expect(requestMock).toHaveBeenCalledWith("POST", "/categories", { body });
     expect(created.id).toBe("c2");
+  });
+
+  it("marks a category essential with a PATCH that sends the inverse as is_discretionary", async () => {
+    requestMock.mockResolvedValue({ data: { id: "c 1" }, meta: null });
+
+    await setCategoryEssential("c 1", true);
+
+    expect(requestMock).toHaveBeenCalledWith("PATCH", "/categories/c%201", { body: { is_discretionary: false } });
   });
 });

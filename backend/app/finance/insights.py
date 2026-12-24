@@ -47,6 +47,22 @@ _CATEGORY_SQL = (
 )
 
 
+_SPLIT_SQL = (
+    "SELECT CASE WHEN c.id IS NULL OR c.is_system_category = 1 THEN 'uncategorized' "
+    "WHEN c.is_discretionary = 1 THEN 'optional' ELSE 'essential' END AS part, "
+    "COALESCE(SUM(l.signed_amount_minor), 0) AS total_minor "
+    "FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+    "JOIN accounts a ON a.id = l.account_id LEFT JOIN categories c ON c.ledger_account_id = a.id "
+    "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date >= ? AND e.entry_date < ? "
+    "GROUP BY part"
+)
+_SPLIT_KEYS = {
+    "essential": "essential_minor",
+    "optional": "optional_minor",
+    "uncategorized": "uncategorized_minor",
+}
+
+
 # ------------------------------------------------------------------ helpers
 
 
@@ -340,6 +356,16 @@ def spending_summary(conn: sqlite3.Connection, today: date, months: int = DEFAUL
         "trend": trend,
         "highlights": highlights,
     }
+
+
+def spending_split(conn: sqlite3.Connection, today: date) -> Record:
+    """This month's expense split: essential, optional and uncategorized, summing to expense_minor."""
+    first = today.replace(day=1)
+    next_first = shift_month(first, 1)
+    split = {key: 0 for key in _SPLIT_KEYS.values()}
+    for row in conn.execute(_SPLIT_SQL, (first.isoformat(), next_first.isoformat())).fetchall():
+        split[_SPLIT_KEYS[row["part"]]] = int(row["total_minor"])
+    return split
 
 
 def month_bounds(today: date) -> tuple[date, date]:

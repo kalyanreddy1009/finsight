@@ -65,6 +65,8 @@
   --cat-travel: #4FD1C5;
   --cat-income: #5FE07A;
   --cat-other: #A3ABB8;
+  --split-essential: #35A3DC;
+  --split-optional: #7F63E0;
 
   /* Floating layer (chrome): sidebar, tab bar, sticky header, dialogs, menus, tooltip, composer.
      HushScreen "regular glass" in its frosted mode: fill + sheen + bright edge + specular top light + shadow. */

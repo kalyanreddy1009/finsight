@@ -19,6 +19,7 @@ vi.mock("../api/insights", () => ({
       expense_minor: 0,
       net_minor: 0,
       previous_expense_minor: 0,
+      split: { essential_minor: 0, optional_minor: 0, uncategorized_minor: 0 },
       categories: [],
       trend: [],
       highlights: [],
