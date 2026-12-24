@@ -1,5 +1,6 @@
 """Tests for recurring-charge suggestions: the pure period rules, the ledger read, and the HTTP routes."""
 
+import random
 import uuid
 from collections.abc import Iterator
 from datetime import date, timedelta
@@ -8,10 +9,15 @@ from typing import Any
 
 import pytest
 
+from app.finance import chart
 from app.finance import recurring_detector as detector
 from app.finance.ledger_service import LedgerService
-from app.finance.recurring_detector import Charge
+from app.finance.plan_queries import next_occurrence
+from app.finance.recurring_detector import Charge, Rule
+from app.ingestion.pipeline import get_review, update_row
+from app.ingestion.statement_commit import commit_statement
 from tests.api_helpers import API, ApiEnv, build_env, key
+from tests.ingestion_fakes import InMemoryDocumentStore, ingest, make_account, make_statement
 
 TODAY = date(2026, 10, 25)
 EXPECTED_KEYS = {
@@ -385,3 +391,290 @@ def test_accepting_a_suggestion_links_the_rule_to_the_same_merchant(
     rule = env.post("/recurring", body, **key())["data"]
     assert rule["merchant_id"] == gym
     assert _get_suggestions(env) == []
+
+
+# ------------------------------------------------- rule edges, tolerance and grace per rule
+
+RULE_IDS = [rule.frequency for rule in detector.RULES]
+RULE_EDGES = [
+    (rule, gap, detected)
+    for rule in detector.RULES
+    for gap, detected in (
+        (rule.min_gap_days - 1, False),
+        (rule.min_gap_days, True),
+        (rule.max_gap_days, True),
+        (rule.max_gap_days + 1, False),
+    )
+]
+
+
+def _anchored(rule: Rule, amounts: list[int]) -> list[Charge]:
+    """Charges one period apart, each on the 10th (or every seven days), so no due date is a month end."""
+    days = [date(2020, 1, 10)]
+    while len(days) < len(amounts):
+        days.append(next_occurrence(days[-1], rule.frequency, 10))
+    return [Charge(day, amount) for day, amount in zip(days, amounts, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("rule", "gap", "detected"),
+    RULE_EDGES,
+    ids=[f"{rule.frequency}-{gap}" for rule, gap, _ in RULE_EDGES],
+)
+def test_each_rule_accepts_its_gap_range_only(rule: Rule, gap: int, detected: bool) -> None:
+    charges = _spaced(date(2020, 1, 1), gap, rule.min_count, 10_000)
+    assert (detector.detect_run(charges, charges[-1].day) is not None) is detected
+
+
+@pytest.mark.parametrize("rule", detector.RULES, ids=RULE_IDS)
+@pytest.mark.parametrize("paisa_over", [0, 1], ids=["exact-tolerance", "one-paisa-over"])
+def test_amount_tolerance_is_exact_to_the_paisa_for_each_rule(rule: Rule, paisa_over: int) -> None:
+    limit = 10_000 * rule.tolerance_pct // 100
+    amounts = [10_000] * (rule.min_count - 1) + [10_000 + limit + paisa_over]
+    charges = _anchored(rule, amounts)
+    assert (detector.detect_run(charges, charges[-1].day) is not None) is (paisa_over == 0)
+
+
+@pytest.mark.parametrize("rule", detector.RULES, ids=RULE_IDS)
+@pytest.mark.parametrize("days_late", [0, 1], ids=["last-grace-day", "one-day-after"])
+def test_grace_ends_on_its_last_day_for_each_rule(rule: Rule, days_late: int) -> None:
+    charges = _anchored(rule, [10_000] * rule.min_count)
+    first_due = next_occurrence(charges[-1].day, rule.frequency, 10)
+    today = first_due + timedelta(days=rule.grace_days + days_late)
+    assert (detector.detect_run(charges, today) is not None) is (days_late == 0)
+
+
+@pytest.mark.parametrize(("latest", "detected"), [(130_000, True), (130_001, False)])
+def test_even_length_median_is_the_lower_middle_value(latest: int, detected: bool) -> None:
+    charges = [Charge(date(2024, 3, 10), 100_000), Charge(date(2025, 3, 10), latest)]
+    assert (detector.detect_run(charges, date(2025, 3, 10)) is not None) is detected
+
+
+# ------------------------------------------------------------ price change
+
+
+def test_erratic_prices_are_not_a_suggestion() -> None:
+    charges = _monthly([40, 9_000, 200, 3_500, 1_000, 1_200, 900])
+    assert detector.detect_run(charges, charges[-1].day) is None
+
+
+def test_noisy_older_part_with_a_steady_newest_window_is_not_a_suggestion() -> None:
+    charges = _monthly([40, 9_000, 200, 10_000, 10_000, 10_000])
+    assert detector.detect_run(charges, charges[-1].day) is None
+
+
+@pytest.mark.parametrize(("latest", "detected"), [(17_600, True), (17_601, False)])
+def test_new_price_window_must_be_within_ten_percent(latest: int, detected: bool) -> None:
+    charges = _monthly([10_000] * 3 + [16_000, 16_000, latest])
+    found = detector.detect_run(charges, charges[-1].day)
+    assert (found is not None) is detected
+    if found is not None:
+        assert (found.occurrences, found.expected_amount_minor) == (3, 17_600)
+
+
+def test_seeded_random_monthly_amounts_are_suggested_at_most_two_percent_of_the_time() -> None:
+    rng = random.Random(20261224)
+    runs = 500
+    suggested = sum(
+        detector.detect_run(charges, charges[-1].day) is not None
+        for charges in (
+            _monthly([rng.randint(50_000, 200_000) for _ in range(20)]) for _ in range(runs)
+        )
+    )
+    print(f"random-amount suggestion rate: {suggested}/{runs}")
+    assert suggested <= runs * 2 // 100
+
+
+# ------------------------------------------------------- roll-forward and month ends
+
+
+def test_overdue_within_grace_rolls_forward_to_a_future_date() -> None:
+    charges = _monthly([10_000] * 3)
+    found = detector.detect_run(charges, date(2026, 4, 5))
+    assert found is not None
+    assert found.next_expected_date == date(2026, 5, 1)
+
+
+def test_a_charge_due_today_stays_today() -> None:
+    charges = _monthly([10_000] * 3)
+    found = detector.detect_run(charges, date(2026, 4, 1))
+    assert found is not None
+    assert found.next_expected_date == date(2026, 4, 1)
+
+
+def test_month_end_run_keeps_the_largest_day_of_month() -> None:
+    charges = [
+        Charge(date(2025, 12, 31), 10_000),
+        Charge(date(2026, 1, 31), 10_000),
+        Charge(date(2026, 2, 28), 10_000),
+    ]
+    found = detector.detect_run(charges, date(2026, 2, 28))
+    assert found is not None
+    assert found.next_expected_date == date(2026, 3, 31)
+
+
+def test_leap_year_february_month_end_keeps_day_31() -> None:
+    charges = [
+        Charge(date(2027, 12, 31), 10_000),
+        Charge(date(2028, 1, 31), 10_000),
+        Charge(date(2028, 2, 29), 10_000),
+    ]
+    found = detector.detect_run(charges, date(2028, 2, 29))
+    assert found is not None
+    assert found.next_expected_date == date(2028, 3, 31)
+
+
+def test_february_28th_after_the_28th_stays_on_the_28th() -> None:
+    charges = [
+        Charge(date(2025, 12, 28), 10_000),
+        Charge(date(2026, 1, 28), 10_000),
+        Charge(date(2026, 2, 28), 10_000),
+    ]
+    found = detector.detect_run(charges, date(2026, 2, 28))
+    assert found is not None
+    assert found.next_expected_date == date(2026, 3, 28)
+
+
+# ---------------------------------------------------------- ledger filters (conn)
+
+
+@pytest.fixture
+def book(conn) -> dict[str, Any]:
+    return {
+        "account": make_account(conn),
+        "bills": chart.create_category(conn, name="Bills", category_type="EXPENSE")[0],
+        "dining": chart.create_category(conn, name="Dining", category_type="EXPENSE")[0],
+    }
+
+
+def _post(
+    conn, book: dict[str, Any], merchant: str, day: str, amount: int, *, category: str | None = None
+) -> str:
+    return LedgerService(conn).record_expense(
+        source_account_id=book["account"],
+        category_id=category or book["bills"],
+        amount_minor=amount,
+        tx_date=date.fromisoformat(day),
+        idempotency_key=str(uuid.uuid4()),
+        merchant_id=merchant,
+        description="Charge",
+    )
+
+
+def _merchant_conn(conn, name: str) -> str:
+    merchant_id = str(uuid.uuid4())
+    conn.execute("INSERT INTO merchants (id, canonical_name) VALUES (?, ?)", (merchant_id, name))
+    return merchant_id
+
+
+def _listed(conn, today: date) -> list[dict[str, Any]]:
+    return detector.list_suggestions(conn, today)
+
+
+def test_a_debit_that_is_not_an_expense_is_ignored_even_with_a_category(conn, book) -> None:
+    shop = _merchant_conn(conn, "Shop")
+    _post(conn, book, shop, "2026-07-05", 10_000)
+    _post(conn, book, shop, "2026-08-05", 10_000)
+    middle = _post(conn, book, shop, "2026-09-05", 10_000)
+    _post(conn, book, shop, "2026-10-05", 10_000)
+    conn.execute("UPDATE transactions SET transaction_type = 'TRANSFER' WHERE id = ?", (middle,))
+    assert _listed(conn, date(2026, 10, 12)) == []
+
+
+def test_a_charge_older_than_800_days_is_not_counted(conn, book) -> None:
+    today = date(2026, 10, 25)
+    shop = _merchant_conn(conn, "Old Shop")
+    first = today - timedelta(days=831)
+    for k in range(28):
+        day = first + timedelta(days=30 * k)
+        if day <= today:
+            _post(conn, book, shop, day.isoformat(), 10_000)
+    [item] = _listed(conn, today)
+    assert item["occurrences"] == 26
+
+
+def test_a_future_dated_charge_is_not_counted(conn, book) -> None:
+    shop = _merchant_conn(conn, "Gym")
+    for day in ("2026-08-05", "2026-09-05", "2026-10-05"):
+        _post(conn, book, shop, day, 10_000)
+    _post(conn, book, shop, "2026-10-26", 99_900)
+    [item] = _listed(conn, date(2026, 10, 25))
+    assert (item["occurrences"], item["expected_amount_minor"], item["last_charge_date"]) == (
+        3,
+        10_000,
+        "2026-10-05",
+    )
+
+
+def test_a_provisional_charge_counts_and_a_matching_statement_upgrades_it_once(conn, book) -> None:
+    gym = _merchant_conn(conn, "Gym")
+    _post(conn, book, gym, "2026-08-05", 10_000)
+    _post(conn, book, gym, "2026-09-05", 10_000)
+    provisional = LedgerService(conn).record_expense(
+        source_account_id=book["account"],
+        category_id=book["bills"],
+        amount_minor=10_000,
+        tx_date=date(2026, 10, 5),
+        idempotency_key=str(uuid.uuid4()),
+        merchant_id=gym,
+        description="Gym",
+        is_provisional=True,
+    )
+    assert _listed(conn, date(2026, 10, 25))[0]["occurrences"] == 3
+    store = InMemoryDocumentStore()
+    parsed = make_statement([(date(2026, 10, 5), "GYM CHARGE", 10_000, 0)])
+    result = ingest(conn, book["account"], parsed, store)
+    for row in get_review(conn, result.statement_id).rows:
+        update_row(conn, row["id"], row_status="USER_APPROVED")
+    commit_statement(conn, result.statement_id, idempotency_key="commit-gym")
+    assert conn.execute("SELECT COUNT(*) FROM transactions WHERE merchant_id = ?", (gym,)).fetchone()[0] == 3
+    status = conn.execute("SELECT review_status FROM transactions WHERE id = ?", (provisional,)).fetchone()
+    assert status[0] == "USER_APPROVED"
+    assert _listed(conn, date(2026, 10, 25))[0]["occurrences"] == 3
+
+
+# ------------------------------------------------------------------ refunds (conn)
+
+
+def _refund(conn, book: dict[str, Any], original: str, amount: int) -> str:
+    return LedgerService(conn).record_refund(
+        dest_account_id=book["account"],
+        original_transaction_id=original,
+        amount_minor=amount,
+        tx_date=date(2026, 10, 10),
+        idempotency_key=str(uuid.uuid4()),
+    )
+
+
+def _monthly_with_newest(conn, book, name: str) -> tuple[str, str]:
+    shop = _merchant_conn(conn, name)
+    for day in ("2026-07-05", "2026-08-05", "2026-09-05"):
+        _post(conn, book, shop, day, 10_000)
+    return shop, _post(conn, book, shop, "2026-10-05", 10_000)
+
+
+def test_a_fully_refunded_newest_charge_is_ignored(conn, book) -> None:
+    shop, newest = _monthly_with_newest(conn, book, "Refunded")
+    _refund(conn, book, newest, 10_000)
+    [item] = _listed(conn, date(2026, 10, 12))
+    assert (item["occurrences"], item["last_charge_date"]) == (3, "2026-09-05")
+
+
+def test_a_partly_refunded_newest_charge_still_counts_at_its_full_amount(conn, book) -> None:
+    _, newest = _monthly_with_newest(conn, book, "Partly")
+    _refund(conn, book, newest, 4_000)
+    [item] = _listed(conn, date(2026, 10, 12))
+    assert (item["occurrences"], item["expected_amount_minor"]) == (4, 10_000)
+
+
+def test_a_reversed_refund_does_not_exclude_the_charge(conn, book) -> None:
+    _, newest = _monthly_with_newest(conn, book, "Reversed")
+    refund = _refund(conn, book, newest, 10_000)
+    entry = conn.execute("SELECT journal_entry_id FROM transactions WHERE id = ?", (refund,)).fetchone()
+    LedgerService(conn).reverse_entry(
+        journal_entry_id=entry["journal_entry_id"],
+        entry_date=date(2026, 10, 11),
+        idempotency_key=str(uuid.uuid4()),
+    )
+    [item] = _listed(conn, date(2026, 10, 12))
+    assert (item["occurrences"], item["last_charge_date"]) == (4, "2026-10-05")

@@ -6,6 +6,7 @@ purpose: a missed bill costs less than a wrong one, because saved mandatory bill
 Money is integer paise; tolerances are whole percents.
 """
 
+import calendar
 import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
@@ -14,11 +15,13 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.database.session import transaction
-from app.finance.plan_queries import next_occurrence
+from app.finance.plan_queries import _TAX_REFUNDED_SQL, next_occurrence
 from app.finance.price_creep import COUNTED_SQL, FROM_COUNTED_SQL
 
 LOOKBACK_DAYS = 800
 PERCENT = 100
+# A price change is accepted only when the new price is this steady; a rule's own tolerance caps it.
+PRICE_CHANGE_TOLERANCE_PCT = 10
 
 
 @dataclass(frozen=True)
@@ -54,13 +57,15 @@ QUARTERLY_RULE = Rule(
 YEARLY_RULE = Rule("YEARLY", min_gap_days=355, max_gap_days=375, min_count=2, tolerance_pct=30, grace_days=30)
 RULES = (WEEKLY_RULE, MONTHLY_RULE, QUARTERLY_RULE, YEARLY_RULE)
 
-# One row per counted charge of a merchant, oldest first within each merchant. Charges whose category is
-# missing are left out, because a suggestion must name a category to be accepted.
+# One row per live counted charge of a merchant, oldest first within each merchant. A charge whose live
+# refunds cover its amount is left out. Charges with no category are left out too, because a suggestion
+# must name a category to be accepted.
 _CHARGES_SQL = (
     "SELECT t.merchant_id, m.canonical_name AS merchant_name, t.category_id, c.name AS category_name, "
     "t.transaction_date, t.amount_minor "
     f"{FROM_COUNTED_SQL} JOIN merchants m ON m.id = t.merchant_id JOIN categories c ON c.id = t.category_id "
     f"WHERE {COUNTED_SQL} AND t.merchant_id IS NOT NULL AND t.transaction_date BETWEEN ? AND ? "
+    f"AND {_TAX_REFUNDED_SQL} < t.amount_minor "
     "AND t.merchant_id NOT IN (SELECT merchant_id FROM recurring_rules) "
     "AND t.merchant_id NOT IN (SELECT merchant_id FROM dismissed_recurring_merchants) "
     "ORDER BY t.merchant_id, t.transaction_date, t.created_at, t.id"
@@ -110,15 +115,18 @@ def _detect_with_rule(charges: Sequence[Charge], today: date, rule: Rule) -> Det
     run = _newest_run(charges, rule)
     if len(run) < rule.min_count:
         return None
-    if not _steady(run, rule):
-        # An old price must not hide a current bill: fall back to the newest charges only.
-        run = run[-rule.min_count :]
-        if not _steady(run, rule):
+    if not _steady(run, rule.tolerance_pct):
+        run = _price_change_window(run, rule)
+        if run is None:
             return None
     newest = run[-1]
-    next_date = next_occurrence(newest.day, rule.frequency, newest.day.day)
-    if today > next_date + timedelta(days=rule.grace_days):
+    day_of_month = _day_of_month(run)
+    first_due = next_occurrence(newest.day, rule.frequency, day_of_month)
+    if today > first_due + timedelta(days=rule.grace_days):
         return None
+    next_date = first_due
+    while next_date < today:
+        next_date = next_occurrence(next_date, rule.frequency, day_of_month)
     return Detection(
         frequency=rule.frequency,
         occurrences=len(run),
@@ -126,6 +134,18 @@ def _detect_with_rule(charges: Sequence[Charge], today: date, rule: Rule) -> Det
         last_charge_date=newest.day,
         next_expected_date=next_date,
     )
+
+
+def _price_change_window(run: list[Charge], rule: Rule) -> list[Charge] | None:
+    """The newest min_count charges, when they are a steady new price after a steady earlier price."""
+    window = run[-rule.min_count :]
+    earlier = run[max(0, len(run) - 2 * rule.min_count) : len(run) - rule.min_count]
+    if not earlier:
+        return None
+    new_price_tolerance = min(PRICE_CHANGE_TOLERANCE_PCT, rule.tolerance_pct)
+    if _steady(window, new_price_tolerance) and _steady(earlier, rule.tolerance_pct):
+        return window
+    return None
 
 
 def _newest_run(charges: Sequence[Charge], rule: Rule) -> list[Charge]:
@@ -142,11 +162,19 @@ def _gap_fits(older: date, newer: date, rule: Rule) -> bool:
     return rule.min_gap_days <= (newer - older).days <= rule.max_gap_days
 
 
-def _steady(run: Sequence[Charge], rule: Rule) -> bool:
-    """True when every amount is within the rule's tolerance of the run's median (lower middle when even)."""
+def _steady(run: Sequence[Charge], tolerance_pct: int) -> bool:
+    """True when every amount is within the tolerance of the run's median (lower middle when even)."""
     amounts = sorted(charge.amount_minor for charge in run)
     median = amounts[(len(amounts) - 1) // 2]
-    return all(abs(amount - median) * PERCENT <= rule.tolerance_pct * median for amount in amounts)
+    return all(abs(amount - median) * PERCENT <= tolerance_pct * median for amount in amounts)
+
+
+def _day_of_month(run: Sequence[Charge]) -> int:
+    """Day that future due dates keep: the newest day, or the run's largest day when it is a month end."""
+    newest = run[-1].day
+    if newest.day == calendar.monthrange(newest.year, newest.month)[1]:
+        return max(charge.day.day for charge in run)
+    return newest.day
 
 
 def _charge(row: sqlite3.Row) -> Charge:
