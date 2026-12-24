@@ -1,5 +1,6 @@
 """Password hashing, access tokens, refresh tokens and login throttling."""
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -22,7 +23,11 @@ MIN_SECRET_BYTES = 32
 MAX_FAILED_LOGINS = 5
 THROTTLE_WINDOW_SECONDS = 15 * 60
 GLOBAL_FAILED_LOGIN_CEILING = 50
+# How long the previous refresh token still works, for a browser that reloaded before the reply arrived.
+REFRESH_RETRY_SECONDS = 10
+# After that, how long (since rotation) it is refused without being treated as theft.
 REFRESH_REUSE_GRACE_SECONDS = 30
+_REFRESH_SUCCESSOR_LABEL = b"finsight-refresh-successor\x00"
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_MAX_TRACKED_KEYS = 10_000
 ABSOLUTE_SESSION_LIFETIME_SECONDS = 90 * 24 * 3600
@@ -81,6 +86,17 @@ def decode_access_token(token: str, secret: str, now: float | None = None) -> st
 
 def new_refresh_token() -> str:
     return secrets.token_urlsafe(32)
+
+
+def next_refresh_secret(token: str, server_secret: str) -> str:
+    """The replacement for ``token``: the same every time, and unpredictable without the server secret.
+
+    A retried refresh therefore returns the replacement already issued instead of a competing one.
+    """
+    digest = hmac.new(
+        server_secret.encode("utf-8"), _REFRESH_SUCCESSOR_LABEL + token.encode("utf-8"), hashlib.sha256
+    ).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def hash_refresh_token(token: str) -> str:

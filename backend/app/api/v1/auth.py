@@ -38,12 +38,15 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
-def _session_payload(device_id: str, settings: Settings, now: datetime) -> dict[str, object]:
-    secret = security.validate_jwt_secret(
+def _server_secret(settings: Settings) -> str:
+    return security.validate_jwt_secret(
         settings.jwt_secret.get_secret_value() if settings.jwt_secret else None
     )
+
+
+def _session_payload(device_id: str, settings: Settings, now: datetime) -> dict[str, object]:
     return {
-        "access_token": security.create_access_token(device_id, secret, now.timestamp()),
+        "access_token": security.create_access_token(device_id, _server_secret(settings), now.timestamp()),
         "token_type": "Bearer",
         "expires_in": security.ACCESS_TOKEN_TTL_SECONDS,
         "device_id": device_id,
@@ -140,7 +143,7 @@ async def refresh(
         raise auth_service.RefreshRejected(clear_cookie=False)
     now = clock()
     try:
-        device_id, replacement = auth_service.rotate_refresh(conn, fs_refresh, now)
+        device_id, replacement = auth_service.rotate_refresh(conn, fs_refresh, now, _server_secret(settings))
     except auth_service.RefreshRejected as rejected:
         # The cookie is only cleared when the session is gone; never on the benign stale-token path.
         rejected.headers = _clear_cookie_header() if rejected.clear_cookie else None

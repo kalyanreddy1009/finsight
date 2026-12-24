@@ -105,12 +105,17 @@ class RefreshRejected(ApiError):
         self.clear_cookie = clear_cookie
 
 
-def _within_grace(device: sqlite3.Row, presented: str, now: datetime) -> bool:
+def _seconds_since_replaced(device: sqlite3.Row, presented: str, now: datetime) -> float | None:
+    """Age of the rotation that replaced ``presented``; None unless it is the immediate predecessor."""
     prev, rotated_at = device["prev_refresh_token_hash"], device["refresh_rotated_at"]
     if prev is None or rotated_at is None or not security.tokens_match(presented, prev):
-        return False
+        return None
     elapsed = (now - datetime.fromisoformat(rotated_at)).total_seconds()
-    return 0 <= elapsed <= security.REFRESH_REUSE_GRACE_SECONDS
+    return elapsed if elapsed >= 0 else None
+
+
+def _successor(device_id: str, presented: str, server_secret: str) -> str:
+    return f"{device_id}.{security.next_refresh_secret(presented, server_secret)}"
 
 
 def _expiry_reason(device: sqlite3.Row, now: datetime) -> str | None:
@@ -125,11 +130,15 @@ def _expiry_reason(device: sqlite3.Row, now: datetime) -> str | None:
     return None
 
 
-def rotate_refresh(conn: sqlite3.Connection, presented: str, now: datetime) -> tuple[str, str]:
-    """Validate and rotate a refresh token.
+def rotate_refresh(
+    conn: sqlite3.Connection, presented: str, now: datetime, server_secret: str
+) -> tuple[str, str]:
+    """Validate and rotate a refresh token; returns (device_id, replacement).
 
-    A token that was rotated out moments ago is refused without revoking anything (grace path);
-    any other token that does not match a known device's current hash revokes that device.
+    The token replaced most recently still works for ``REFRESH_RETRY_SECONDS`` and returns the same
+    replacement again, because a page reload can lose the reply that carried it. Until
+    ``REFRESH_REUSE_GRACE_SECONDS`` it is refused without revoking anything. Any other token that does
+    not match a known device's current hash revokes that device.
     """
     device_id, _, secret = presented.partition(".")
     if not secret:
@@ -138,27 +147,34 @@ def rotate_refresh(conn: sqlite3.Connection, presented: str, now: datetime) -> t
         device = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
         if device is None or device["is_revoked"]:
             raise RefreshRejected(clear_cookie=True)
+        replacement = _successor(device_id, presented, server_secret)
+        replaced_for = _seconds_since_replaced(device, presented, now)
         if security.tokens_match(presented, device["refresh_token_hash"]):
             reason = _expiry_reason(device, now)
             if reason is None:
-                return device_id, _rotate(conn, device, now)
-        elif _within_grace(device, presented, now):
-            raise RefreshRejected(clear_cookie=False)
+                _rotate(conn, device, replacement, now)
+                return device_id, replacement
+        elif replaced_for is not None and replaced_for <= security.REFRESH_REUSE_GRACE_SECONDS:
+            reason = _expiry_reason(device, now)
+            if reason is None:
+                # Never true for a replacement made with another server secret, or a random one.
+                issued = security.tokens_match(replacement, device["refresh_token_hash"])
+                if issued and replaced_for <= security.REFRESH_RETRY_SECONDS:
+                    return device_id, replacement
+                raise RefreshRejected(clear_cookie=False)
         else:
             reason = "REFRESH_TOKEN_REUSE"
         revoke_device(conn, device_id, device_id, now, reason)
     raise RefreshRejected(clear_cookie=True)
 
 
-def _rotate(conn: sqlite3.Connection, device: sqlite3.Row, now: datetime) -> str:
-    replacement = _new_refresh_token(device["id"])
+def _rotate(conn: sqlite3.Connection, device: sqlite3.Row, replacement: str, now: datetime) -> None:
     stamp = to_iso(now)
     conn.execute(
         "UPDATE devices SET refresh_token_hash = ?, prev_refresh_token_hash = ?, refresh_rotated_at = ?, "
         "last_seen_at = ? WHERE id = ?",
         (security.hash_refresh_token(replacement), device["refresh_token_hash"], stamp, stamp, device["id"]),
     )
-    return replacement
 
 
 def list_devices(conn: sqlite3.Connection) -> list[sqlite3.Row]:

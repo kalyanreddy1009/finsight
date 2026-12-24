@@ -306,19 +306,89 @@ def test_audit_events_written_for_logins(env: ApiEnv) -> None:
 # ------------------------------------------------- refresh grace window
 
 
-def test_stale_refresh_within_grace_is_refused_without_revoking(env: ApiEnv) -> None:
-    first_cookie = env.client.cookies["fs_refresh"]
+def replay_refresh(env: ApiEnv, cookie: str):
+    return env.anon.post(f"{API}/auth/refresh", headers={**CSRF, "Cookie": f"fs_refresh={cookie}"})
+
+
+def cookie_value(response) -> str:
+    return response.headers["set-cookie"].split("fs_refresh=", 1)[1].split(";", 1)[0]
+
+
+def is_revoked(env: ApiEnv) -> bool:
+    return bool(env.sql("SELECT is_revoked FROM devices WHERE id = ?", (env.device_id,))[0][0])
+
+
+def test_a_lost_refresh_reply_can_be_retried_for_ten_seconds(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
     first = env.client.post(f"{API}/auth/refresh", headers=CSRF)
-    assert first.status_code == 200
-    second = env.anon.post(f"{API}/auth/refresh", headers={**CSRF, "Cookie": f"fs_refresh={first_cookie}"})
-    assert second.status_code == 401
-    assert second.json()["error"]["code"] == "INVALID_REFRESH_TOKEN"
-    assert "set-cookie" not in second.headers  # the browser keeps the cookie from the first refresh
-    assert env.sql("SELECT is_revoked FROM devices WHERE id = ?", (env.device_id,))[0][0] == 0
-    assert env.sql("SELECT COUNT(*) FROM audit_events WHERE event_type = 'DEVICE_REVOKED'")[0][0] == 0
-    access = first.json()["data"]["access_token"]
+    env.clock.advance(seconds=security.REFRESH_RETRY_SECONDS)
+    retry = replay_refresh(env, previous)
+    assert retry.status_code == 200
+    # Both replies carry the same replacement, so it does not matter which one the browser keeps.
+    assert cookie_value(retry) == cookie_value(first)
+    access = retry.json()["data"]["access_token"]
     assert env.anon.get(f"{API}/accounts", headers=bearer(access)).status_code == 200
+    env.clock.advance(minutes=5)
+    assert replay_refresh(env, cookie_value(retry)).status_code == 200
+    assert not is_revoked(env)
+
+
+def test_retrying_does_not_extend_the_retry_window(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
+    env.client.post(f"{API}/auth/refresh", headers=CSRF)
+    env.clock.advance(seconds=security.REFRESH_RETRY_SECONDS)
+    assert replay_refresh(env, previous).status_code == 200
+    env.clock.advance(seconds=1)
+    assert replay_refresh(env, previous).status_code == 401
+
+
+def test_stale_refresh_after_the_retry_window_is_refused_without_revoking(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
     assert env.client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
+    env.clock.advance(seconds=security.REFRESH_RETRY_SECONDS + 1)
+    late = replay_refresh(env, previous)
+    assert late.status_code == 401
+    assert late.json()["error"]["code"] == "INVALID_REFRESH_TOKEN"
+    assert "set-cookie" not in late.headers  # the browser keeps the cookie from the first refresh
+    assert not is_revoked(env)
+    assert env.client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
+
+
+def test_a_signed_out_session_cannot_be_retried(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
+    env.client.post(f"{API}/auth/refresh", headers=CSRF)
+    assert env.client.post(f"{API}/auth/logout").status_code == 200
+    assert replay_refresh(env, previous).status_code == 401
+
+
+def test_a_retry_cannot_outlive_the_absolute_session_lifetime(env: ApiEnv) -> None:
+    for _ in range(3):
+        env.clock.advance(days=29)
+        assert env.client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
+    env.clock.advance(days=3)  # exactly 90 days: the last moment a refresh is allowed
+    previous = env.client.cookies["fs_refresh"]
+    assert env.client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
+    env.clock.advance(seconds=1)
+    assert replay_refresh(env, previous).status_code == 401
+    assert is_revoked(env)
+
+
+def test_a_retry_is_refused_when_the_stored_replacement_was_not_derived_from_it(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
+    env.client.post(f"{API}/auth/refresh", headers=CSRF)
+    # As after a change of server secret, or a refresh done by a version with random replacements.
+    env.sql("UPDATE devices SET refresh_token_hash = 'other' WHERE id = ?", (env.device_id,))
+    assert replay_refresh(env, previous).status_code == 401
+    assert not is_revoked(env)
+
+
+def test_replacement_depends_on_the_server_secret() -> None:
+    token = "device.secret"
+    assert security.next_refresh_secret(token, "a" * 32) == security.next_refresh_secret(token, "a" * 32)
+    assert security.next_refresh_secret(token, "a" * 32) != security.next_refresh_secret(token, "b" * 32)
+    assert security.next_refresh_secret("device.other", "a" * 32) != security.next_refresh_secret(
+        token, "a" * 32
+    )
 
 
 def test_stale_refresh_after_grace_revokes(env: ApiEnv) -> None:
