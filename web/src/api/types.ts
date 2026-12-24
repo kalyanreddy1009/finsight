@@ -142,6 +142,8 @@ export interface DashboardSummary {
   month_expense_minor: number;
   month_income_minor: number;
   upcoming_bills: UpcomingBill[];
+  // Absent from an older backend, which means no overdue bills.
+  overdue_bills?: UpcomingBill[];
   pending_review_count: number;
 }
 

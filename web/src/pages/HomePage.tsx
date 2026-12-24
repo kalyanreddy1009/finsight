@@ -5,7 +5,7 @@ import { HomeLoadError, HomeSkeleton } from "./home/HomeStates";
 import { InsightsSection } from "./home/InsightsSection";
 import { Runway } from "./home/Runway";
 import { ThisMonth } from "./home/ThisMonth";
-import { ReviewRow, UpcomingBills } from "./home/UpcomingBills";
+import { ReminderRow, ReviewRow, UpcomingBills } from "./home/UpcomingBills";
 import { useDashboardSummary } from "./home/useDashboardSummary";
 
 const TODAY_FORMAT = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long" });
@@ -31,9 +31,12 @@ export function HomePage() {
 }
 
 function HomeContent({ summary }: { summary: DashboardSummary }) {
+  // An older backend omits overdue_bills; absent means none.
+  const overdue = summary.overdue_bills ?? [];
   return (
     <>
       <ReviewRow pendingCount={summary.pending_review_count} />
+      <ReminderRow overdue={overdue} upcoming={summary.upcoming_bills} />
       <div className="home-grid">
         <Runway safe={summary.safe_to_spend} asOf={summary.as_of} bills={summary.upcoming_bills} />
         <ThisMonth
@@ -41,7 +44,7 @@ function HomeContent({ summary }: { summary: DashboardSummary }) {
           monthExpenseMinor={summary.month_expense_minor}
           monthIncomeMinor={summary.month_income_minor}
         />
-        <UpcomingBills bills={summary.upcoming_bills} asOf={summary.as_of} />
+        <UpcomingBills bills={summary.upcoming_bills} overdue={overdue} asOf={summary.as_of} />
         <InsightsSection />
       </div>
     </>

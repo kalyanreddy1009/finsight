@@ -309,6 +309,12 @@
   color: var(--warning);
 }
 
+.bill-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .bill-name {
   min-width: 0;
   overflow: hidden;
@@ -319,6 +325,10 @@
 .bill-amount {
   color: var(--text);
   white-space: nowrap;
+}
+
+.bill-row.is-due-soon .bill-caption {
+  color: var(--warning);
 }
 
 .bill-all {
@@ -333,6 +343,12 @@
 .bill-all:hover {
   color: var(--text);
   text-decoration: underline;
+}
+
+/* Reminder row: long wording wraps inside the pill instead of pushing past a 320px screen. */
+.home-reminder-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Where it went. The track is decorative; each fill scales from the left once, 40ms apart. */

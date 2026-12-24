@@ -23,7 +23,7 @@ The full specification is in [finsight_v2_0_technical_architecture_and_engineeri
 | Bank and card PDF parsers | Not built | PDF uploads are rejected (`NO_PARSER`); needs sample statements |
 | Budgets | Built | Monthly total limit and per-category limits; spending is read from posted ledger entries |
 | Recurring bills | Built | Add, edit, mark paid (advances the next due date only), pause or resume, delete. Editing works in the web client and the API. The merchant cannot be changed after creation. The Plan tab also suggests bills from charges that repeat; nothing is added until you confirm it |
-| Price-creep detection | Built | `GET /api/v1/recurring` compares each bill's latest posted expense (matched by merchant, else by description) with its expected amount, in integer basis points. A rise above the bill's threshold (default 5%) shows an "Up N%" badge on the Plan tab. No alerts or renewal reminders yet |
+| Price-creep detection | Built | `GET /api/v1/recurring` compares each bill's latest posted expense (matched by merchant, else by description) with its expected amount, in integer basis points. A rise above the bill's threshold (default 5%) shows an "Up N%" badge on the Plan tab. Home reminds you of bills due in the next 7 days and of overdue ones |
 | Goals | Built | Target, amount set aside, monthly contribution, status (Active, Paused, Completed), priority (1 to 99). Priority can be set and edited in the web client |
 | Investments, CAS import, XIRR screens | Not built | `backend/app/finance/xirr_engine.py` exists; no endpoint or screen uses it |
 | Tax summary | Built | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000 |

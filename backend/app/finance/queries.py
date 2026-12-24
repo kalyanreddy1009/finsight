@@ -14,6 +14,7 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import chart
+from app.finance.bill_reminders import overdue_bills
 from app.finance.category_learning import record_correction
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.finance.safe_to_spend import calculate_safe_to_spend_minor
@@ -427,6 +428,7 @@ def dashboard_summary(conn: sqlite3.Connection, today: date) -> Record:
         "month_expense_minor": _month_flow(conn, "EXPENSE", first, next_first),
         "month_income_minor": -_month_flow(conn, "INCOME", first, next_first),
         "upcoming_bills": _upcoming_bills(conn, today, today + timedelta(days=UPCOMING_BILL_DAYS)),
+        "overdue_bills": overdue_bills(conn, today),
         "pending_review_count": _scalar(
             conn, "SELECT COUNT(*) FROM transactions WHERE review_status = 'PENDING_REVIEW'"
         ),

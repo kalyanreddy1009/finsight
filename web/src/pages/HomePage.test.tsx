@@ -163,7 +163,7 @@ describe("HomePage", () => {
 
     await screen.findByRole("heading", { name: "Coming up" });
     expect(container.querySelectorAll(".bill-row")).toHaveLength(5);
-    expect(screen.getByRole("link", { name: "All bills" }).getAttribute("href")).toBe("/plan");
+    expect(screen.getByRole("link", { name: "All bills (2 more)" }).getAttribute("href")).toBe("/plan");
   });
 
   it("shows a one-line empty state when no bills are due", async () => {
@@ -173,7 +173,7 @@ describe("HomePage", () => {
 
     const section = (await screen.findByRole("heading", { name: "Coming up" })).closest("section");
     expect(section).not.toBeNull();
-    expect(within(section as HTMLElement).getByText("No bills in the next 30 days.")).toBeTruthy();
+    expect(within(section as HTMLElement).getByText("No bills in the next 7 days.")).toBeTruthy();
     expect(within(section as HTMLElement).queryByRole("list")).toBeNull();
   });
 
@@ -217,5 +217,41 @@ describe("HomePage", () => {
 
     expect(screen.getByRole("status").textContent).toBe("Loading your summary");
     expect(container.querySelector(".home-skeleton-runway")).not.toBeNull();
+  });
+  it("lists overdue bills first in Coming up and shows a reminder row that links to the plan", async () => {
+    getSummaryMock.mockResolvedValue(
+      summaryFixture({
+        upcoming_bills: [bill("soon", "Soon bill", "2026-11-13")],
+        overdue_bills: [bill("late", "Late bill", "2026-11-10")],
+      }),
+    );
+
+    const { container } = renderHome();
+
+    await screen.findByRole("heading", { name: "Coming up" });
+    const names = Array.from(container.querySelectorAll(".bill-name")).map((node) => node.textContent);
+    expect(names).toEqual(["Late bill", "Soon bill"]);
+    const reminder = screen.getByRole("link", { name: /1 bill overdue, 1 due in the next 7 days/ });
+    expect(reminder.getAttribute("href")).toBe("/plan");
+    expect(reminder.textContent).toBe("1 bill overdue, 1 due in the next 7 days · ₹3,600.00");
+  });
+
+  it("treats an absent overdue_bills field as no overdue bills", async () => {
+    getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: [bill("soon", "Soon bill", "2026-11-13")] }));
+
+    const { container } = renderHome();
+
+    await screen.findByRole("heading", { name: "Coming up" });
+    expect(container.querySelectorAll(".bill-row")).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: /overdue/ })).toBeNull();
+  });
+
+  it("renders no reminder row when nothing is overdue or due within seven days", async () => {
+    getSummaryMock.mockResolvedValue(summaryFixture({ upcoming_bills: [], overdue_bills: [] }));
+
+    renderHome();
+
+    await screen.findByRole("heading", { name: "Coming up" });
+    expect(screen.queryByRole("link", { name: /due in the next 7 days/ })).toBeNull();
   });
 });
