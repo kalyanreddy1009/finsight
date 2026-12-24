@@ -1,18 +1,19 @@
 """Learn a merchant's default category from the owner's category corrections.
 
 Every correction of an EXPENSE is logged in ``category_corrections``; a transaction corrected again
-moves to the newest position. Rule for the merchant of the corrected transaction:
+moves to the newest position. ``taught_category_id`` records the default a correction set (NULL when
+it set none). Rule for the merchant of the corrected transaction:
 
 - A merchant with no default, or the uncategorised default, takes the new category at the first
-  correction, and that correction is marked as having taught the default.
+  correction, and that correction records it as taught.
 - A merchant with a real default switches only when its two newest live corrections, this one
   included, are both in the new category, so one odd purchase does not move a shop.
-- If the correction that taught the default is undone (a mis-tap), and no other live correction of
-  the shop exists, the default goes back to the previous category, or to none when the new category
-  is uncategorised. Live means the transaction is not SUPERSEDED.
+- Undo: if the transaction's taught category is still the merchant's default, and no other live
+  correction of the shop exists, a mis-tap is undone. The default becomes the new category (none when
+  that is uncategorised), and the taught category follows it.
 
-Statement rows teach when their committed row was changed on review. Imports and income teach nothing
-else.
+Live means the transaction is not SUPERSEDED. Statement rows teach when a row whose category was
+changed on review is committed. Imports and income teach nothing else.
 """
 
 import sqlite3
@@ -21,19 +22,17 @@ from app.database import seed
 
 CORRECTIONS_TO_SWITCH = 2
 _UNCATEGORIZED = seed.UNCATEGORIZED_EXPENSE_CATEGORY_ID
+# CROSS JOIN keeps SQLite reading the small correction log first, then looking up each transaction by id.
 _LIVE_CORRECTIONS_FROM = (
-    "FROM category_corrections c JOIN transactions t ON t.id = c.transaction_id "
+    "FROM category_corrections c CROSS JOIN transactions t ON t.id = c.transaction_id "
     "WHERE t.merchant_id = ? AND t.transaction_type = 'EXPENSE' AND t.review_status != 'SUPERSEDED'"
 )
 
 
-def record_correction(
-    conn: sqlite3.Connection, transaction_id: str, previous_category_id: str | None
-) -> bool:
+def record_correction(conn: sqlite3.Connection, transaction_id: str) -> bool:
     """Log a correction of transaction_id and apply the rule above; True when the merchant default changed.
 
     Call it inside the caller's transaction, after the transaction's category has changed.
-    previous_category_id is the category it had before the correction (None for a statement commit).
     """
     row = conn.execute(
         "SELECT merchant_id, category_id, transaction_type FROM transactions WHERE id = ?", (transaction_id,)
@@ -46,16 +45,18 @@ def record_correction(
         return False
     new_category = row["category_id"]
     current = _merchant_default(conn, merchant_id)
-    if taught and current == previous_category_id and not _has_other_live(conn, merchant_id, transaction_id):
-        _set_default(conn, merchant_id, None if new_category == _UNCATEGORIZED else new_category)
+    if new_category == current:
+        return False
+    if taught is not None and taught == current and not _has_other_live(conn, merchant_id, transaction_id):
+        undone = None if new_category == _UNCATEGORIZED else new_category
+        _set_default(conn, merchant_id, undone)
+        _set_taught(conn, transaction_id, undone)
         return True
-    if new_category == _UNCATEGORIZED or current == new_category:
+    if new_category == _UNCATEGORIZED:
         return False
     if current in (None, _UNCATEGORIZED):
         _set_default(conn, merchant_id, new_category)
-        conn.execute(
-            "UPDATE category_corrections SET taught_default = 1 WHERE transaction_id = ?", (transaction_id,)
-        )
+        _set_taught(conn, transaction_id, new_category)
         return True
     if not _newest_all_in(conn, merchant_id, new_category):
         return False
@@ -63,18 +64,25 @@ def record_correction(
     return True
 
 
-def _log_correction(conn: sqlite3.Connection, transaction_id: str) -> bool:
-    """Move the transaction to the newest log position, keeping its taught flag; returns that flag."""
+def _log_correction(conn: sqlite3.Connection, transaction_id: str) -> str | None:
+    """Move the transaction to the newest log position, keeping its taught category; returns that category."""
     previous = conn.execute(
-        "SELECT taught_default FROM category_corrections WHERE transaction_id = ?", (transaction_id,)
+        "SELECT taught_category_id FROM category_corrections WHERE transaction_id = ?", (transaction_id,)
     ).fetchone()
-    taught = previous is not None and previous["taught_default"] == 1
+    taught = previous["taught_category_id"] if previous is not None else None
     conn.execute("DELETE FROM category_corrections WHERE transaction_id = ?", (transaction_id,))
     conn.execute(
-        "INSERT INTO category_corrections (transaction_id, taught_default) VALUES (?, ?)",
-        (transaction_id, 1 if taught else 0),
+        "INSERT INTO category_corrections (transaction_id, taught_category_id) VALUES (?, ?)",
+        (transaction_id, taught),
     )
     return taught
+
+
+def _set_taught(conn: sqlite3.Connection, transaction_id: str, category_id: str | None) -> None:
+    conn.execute(
+        "UPDATE category_corrections SET taught_category_id = ? WHERE transaction_id = ?",
+        (category_id, transaction_id),
+    )
 
 
 def _merchant_default(conn: sqlite3.Connection, merchant_id: str) -> str | None:

@@ -10,6 +10,7 @@ from app.database import seed
 from app.database.migrate import MIGRATIONS_DIR, apply_migrations
 from app.database.session import connect
 from app.finance import chart
+from app.finance.category_learning import _LIVE_CORRECTIONS_FROM
 from app.finance.ledger_service import LedgerService, SplitShareSpec
 from app.ingestion.pipeline import get_review, get_statement_row, update_row
 from app.ingestion.rule_categorizer import categorize
@@ -469,17 +470,17 @@ def test_rejected_changed_row_teaches_nothing(conn, account, store, cats) -> Non
     assert stmt_default(conn, merchant) is None
 
 
-def test_review_responses_do_not_expose_category_corrected(conn, account, store, cats) -> None:
+def test_review_responses_do_not_expose_original_category(conn, account, store, cats) -> None:
     add_merchant(conn, "Kestrel Foods", None, vpas=[KESTREL_VPA])
     statement_id = stage(conn, account, store, [(D, KESTREL_DR, 25_000, 0)])
     row_id = only_row(conn, statement_id)["id"]
     update_row(conn, row_id, suggested_category_id=cats["Dining"])
-    assert (
-        conn.execute("SELECT category_corrected FROM statement_rows WHERE id = ?", (row_id,)).fetchone()[0]
-        == 1
-    )
-    assert "category_corrected" not in only_row(conn, statement_id)
-    assert "category_corrected" not in get_statement_row(conn, row_id)
+    stored = conn.execute(
+        "SELECT original_category_id FROM statement_rows WHERE id = ?", (row_id,)
+    ).fetchone()
+    assert stored[0] is not None
+    assert "original_category_id" not in only_row(conn, statement_id)
+    assert "original_category_id" not in get_statement_row(conn, row_id)
 
 
 # ------------------------------------------------------- migration 0012
@@ -523,11 +524,186 @@ def test_migration_0012_backfills_the_log_in_correction_order(tmp_path: Path) ->
     assert apply_migrations(conn, tmp_path / "migrations") == ["0012_category_corrections"]
 
     log = conn.execute(
-        "SELECT transaction_id, taught_default FROM category_corrections ORDER BY id"
+        "SELECT transaction_id, taught_category_id FROM category_corrections ORDER BY id"
     ).fetchall()
-    assert [(row[0], row[1]) for row in log] == [(first, 0), (second, 0)]
+    assert [(row[0], row[1]) for row in log] == [(first, None), (second, None)]
     assert (
         conn.execute("SELECT default_category_id FROM merchants WHERE id = ?", (merchant,)).fetchone()[0]
         == groceries
     )
     conn.close()
+
+
+# ------------------------------------------------------- round 2: shops, undo and statement fixes
+
+
+def test_other_shops_corrections_neither_help_a_switch_nor_block_an_undo(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    shop = insert_merchant(env, "Kestrel Foods", world["groceries"])
+    other = insert_merchant(env, "Harbor Mart", world["groceries"])
+    first = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 1", merchant_id=shop)
+    correct(env, first, world["dining"])
+    for n in (1, 2):
+        other_tx = spend(env, world["bank"], world["groceries"], f"HARBOR MART {n}", merchant_id=other)
+        correct(env, other_tx, world["travel"])
+    assert default_of(env, other) == world["travel"]
+    second = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 2", merchant_id=shop)
+    correct(env, second, world["travel"])
+    assert default_of(env, shop) == world["groceries"]
+
+    undo_shop = insert_merchant(env, "Lumen Cafe")
+    taught = spend(env, world["bank"], world["groceries"], "LUMEN CAFE 1", merchant_id=undo_shop)
+    unrelated = spend(env, world["bank"], world["groceries"], "HARBOR MART 3", merchant_id=other)
+    correct(env, taught, world["dining"])
+    correct(env, unrelated, world["dining"])
+    correct(env, taught, world["groceries"])
+    assert default_of(env, undo_shop) == world["groceries"]
+
+
+def test_old_taught_default_survives_reversed_switch_and_recorrections(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    shop = insert_merchant(env, "Kestrel Foods")
+    a = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 1", merchant_id=shop)
+    b = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 2", merchant_id=shop)
+    c = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 3", merchant_id=shop)
+    correct(env, a, world["dining"])
+    correct(env, b, world["travel"])
+    correct(env, c, world["travel"])
+    assert default_of(env, shop) == world["travel"]
+    for reversed_tx in (b, c):
+        response = env.client.post(f"{API}/transactions/{reversed_tx}/reverse", headers=key())
+        assert response.status_code in (200, 201), response.text
+    correct(env, a, world["groceries"])
+    correct(env, a, world["dining"])
+    assert default_of(env, shop) == world["travel"]
+
+
+def test_teach_undo_then_correct_again_follows_the_latest_category(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    shop = insert_merchant(env, "Kestrel Foods")
+    tx = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 1", merchant_id=shop)
+    correct(env, tx, world["dining"])
+    correct(env, tx, world["groceries"])
+    assert default_of(env, shop) == world["groceries"]
+    correct(env, tx, world["travel"])
+    assert default_of(env, shop) == world["travel"]
+
+
+def test_migration_0012_backfill_keeps_correction_order_and_skips_splits_and_income(tmp_path: Path) -> None:
+    migrations = tmp_path / "migrations"
+    _copy_migrations(migrations, "0011")
+    conn = connect(tmp_path / "old.db")
+    apply_migrations(conn, migrations)
+    seed.seed_system_accounts(conn)
+    bank = chart.create_account(conn, name="Bank", account_class="ASSET", account_subtype="BANK_SAVINGS")
+    dining, _ = chart.create_category(conn, name="Dining", category_type="EXPENSE")
+    groceries, _ = chart.create_category(conn, name="Groceries", category_type="EXPENSE")
+    salary, _ = chart.create_category(conn, name="Salary", category_type="INCOME")
+    bonus, _ = chart.create_category(conn, name="Bonus", category_type="INCOME")
+    ledger = LedgerService(conn)
+    expenses = [
+        ledger.record_expense(
+            source_account_id=bank,
+            category_id=dining,
+            amount_minor=1_000,
+            tx_date=D,
+            idempotency_key=f"e{n}",
+            description=f"SHOP {n}",
+            clean_description=f"SHOP {n}",
+        )  # fmt: skip
+        for n in (1, 2, 3)
+    ]
+    split_only = ledger.record_expense(
+        source_account_id=bank, category_id=dining, amount_minor=1_000, tx_date=D,
+        idempotency_key="e4", description="SHOP 4", clean_description="SHOP 4",
+    )  # fmt: skip
+    ledger.replace_splits(split_only, [SplitShareSpec("Asha", None, 500)], f"splits:{split_only}:1")
+    income = ledger.record_income(
+        dest_account_id=bank, category_id=salary, amount_minor=5_000, tx_date=D,
+        idempotency_key="i1", description="PAY", clean_description="PAY",
+    )  # fmt: skip
+    ledger.recategorize(income, bonus, f"recategorize:{income}:1")
+    first, second, third = expenses
+    for tx in (third, first, second):
+        ledger.recategorize(tx, groceries, f"recategorize:{tx}:1")
+
+    _copy_migrations(tmp_path / "migrations", "0012")
+    assert apply_migrations(conn, tmp_path / "migrations") == ["0012_category_corrections"]
+
+    logged = conn.execute("SELECT transaction_id FROM category_corrections ORDER BY id").fetchall()
+    assert [row[0] for row in logged] == [third, first, second]
+    conn.close()
+
+
+def test_failed_commit_after_a_changed_row_teaches_only_on_the_retry(
+    conn, account, store, cats, monkeypatch
+) -> None:
+    merchant = add_merchant(conn, "Kestrel Foods", None, vpas=[KESTREL_VPA])
+    statement_id = stage(conn, account, store, [(D, KESTREL_DR, 25_000, 0), (D, "SALARY", 0, 9_000)])
+    rows = get_review(conn, statement_id).rows
+    update_row(conn, rows[0]["id"], suggested_category_id=cats["Dining"])
+    approve_pending(conn, statement_id)
+
+    def boom(self, **kwargs):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(LedgerService, "record_income", boom)
+    with pytest.raises(RuntimeError, match="injected"):
+        commit_statement(conn, statement_id, idempotency_key="k")
+    assert conn.execute("SELECT COUNT(*) FROM category_corrections").fetchone()[0] == 0
+    assert stmt_default(conn, merchant) is None
+
+    monkeypatch.undo()
+    commit_statement(conn, statement_id, idempotency_key="k")
+    assert conn.execute("SELECT COUNT(*) FROM category_corrections").fetchone()[0] == 1
+    assert stmt_default(conn, merchant) == cats["Dining"]
+
+
+def test_unchanged_row_keeps_original_category_null(conn, account, store, cats) -> None:
+    add_merchant(conn, "Kestrel Foods", None, vpas=[KESTREL_VPA])
+    statement_id = stage(conn, account, store, [(D, KESTREL_DR, 25_000, 0)])
+    row = only_row(conn, statement_id)
+    update_row(conn, row["id"], suggested_category_id=row["suggested_category_id"])
+    stored = conn.execute(
+        "SELECT original_category_id FROM statement_rows WHERE id = ?", (row["id"],)
+    ).fetchone()
+    assert stored[0] is None
+
+
+def test_change_then_revert_teaches_nothing(conn, account, store, cats) -> None:
+    merchant = add_merchant(conn, "Kestrel Foods", None, vpas=[KESTREL_VPA])
+    statement_id = stage(conn, account, store, [(D, KESTREL_DR, 25_000, 0)])
+    row = only_row(conn, statement_id)
+    original = row["suggested_category_id"]
+    update_row(conn, row["id"], suggested_category_id=cats["Dining"])
+    update_row(conn, row["id"], suggested_category_id=original)
+    approve_pending(conn, statement_id)
+    commit_statement(conn, statement_id, idempotency_key="k")
+    assert conn.execute("SELECT COUNT(*) FROM category_corrections").fetchone()[0] == 0
+    assert stmt_default(conn, merchant) is None
+
+
+def test_two_changes_teach_once_with_the_final_category(conn, account, store, cats) -> None:
+    merchant = add_merchant(conn, "Kestrel Foods", None, vpas=[KESTREL_VPA])
+    statement_id = stage(conn, account, store, [(D, KESTREL_DR, 25_000, 0)])
+    row_id = only_row(conn, statement_id)["id"]
+    update_row(conn, row_id, suggested_category_id=cats["Dining"])
+    update_row(conn, row_id, suggested_category_id=cats["Travel"])
+    approve_pending(conn, statement_id)
+    commit_statement(conn, statement_id, idempotency_key="k")
+    assert conn.execute("SELECT COUNT(*) FROM category_corrections").fetchone()[0] == 1
+    assert stmt_default(conn, merchant) == cats["Travel"]
+    taught = conn.execute("SELECT taught_category_id FROM category_corrections").fetchone()[0]
+    assert taught == cats["Travel"]
+
+
+def test_newest_corrections_query_reads_the_log_before_transactions(conn) -> None:
+    plan = conn.execute(
+        f"EXPLAIN QUERY PLAN SELECT t.category_id {_LIVE_CORRECTIONS_FROM} ORDER BY c.id DESC LIMIT ?",  # noqa: S608
+        ("merchant", 2),
+    ).fetchall()
+    details = [row[-1] for row in plan]
+    assert not any("SCAN t" in detail for detail in details), details

@@ -312,7 +312,7 @@ def apply_transaction_patch(
                 f"recategorize:{transaction_id}:{expected_version}",
             )
             if changes["category_id"] != current["category_id"]:
-                record_correction(conn, transaction_id, current["category_id"])
+                record_correction(conn, transaction_id)
         if "splits" in changes:
             LedgerService(conn).replace_splits(
                 transaction_id, changes["splits"], f"splits:{transaction_id}:{expected_version}"

@@ -226,8 +226,9 @@ def _commit_row(
                 row["balance_verified"], tx_id,
             ),
         )  # fmt: skip
-    if posted_new and row["category_corrected"]:
-        record_correction(conn, tx_id, None)
+    original = row["original_category_id"]
+    if posted_new and original is not None and original != row["suggested_category_id"]:
+        record_correction(conn, tx_id)
     conn.execute(
         "UPDATE statement_rows SET row_status = 'COMMITTED', committed_transaction_id = ? WHERE id = ?",
         (tx_id, row["id"]),
