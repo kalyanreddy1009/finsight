@@ -792,3 +792,53 @@ def test_question_and_answer_text_are_not_stored_in_the_audit_rows(env: ApiEnv, 
     stored = json.dumps(audit_rows(env))
     assert question not in stored
     assert "Your spending is on track." not in stored
+
+
+def test_a_revoked_device_cannot_replay_its_stored_answer(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    assert chat(env, headers=headers).status_code == 200
+    assert env.client.post(f"{API}/auth/device-revoke", json={"device_id": env.device_id}).status_code == 200
+    assert chat(env, headers=headers).status_code == 401
+
+
+def test_same_key_and_question_with_another_history_is_a_conflict(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    assert chat(env, headers=headers).status_code == 200
+    response = chat(env, headers=headers, history=[{"role": "user", "content": "Earlier question"}])
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+def test_an_insight_that_failed_validation_runs_again_with_the_same_key(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    fake.handler = lambda _: reply("not json at all")
+    assert env.client.post(f"{API}/ai/insight", headers=headers).status_code == 502
+    fake.handler = lambda _: reply(json.dumps(VALID_INSIGHT))
+    assert env.client.post(f"{API}/ai/insight", headers=headers).status_code == 200
+    assert len(fake.chat_bodies()) == 2
+    assert insight_rows(env) == 1
+
+
+def test_an_unexpected_error_is_not_stored_so_the_retry_runs(env: ApiEnv, fake: Fake) -> None:
+    def explode(_: httpx.Request) -> httpx.Response:
+        raise RuntimeError("transport bug")
+
+    headers = key()
+    fake.handler = explode
+    assert chat(env, headers=headers).status_code == 500
+    fake.handler = fake.default
+    assert chat(env, headers=headers).status_code == 200
+    assert len(fake.chat_bodies()) == 2
+
+
+def test_a_stored_answer_is_replayed_while_the_ai_is_busy(env: ApiEnv, fake: Fake) -> None:
+    headers = key()
+    first = chat(env, headers=headers)
+    asyncio.run(ai_routes.AI_LOCK.acquire())
+    try:
+        second = chat(env, headers=headers)
+    finally:
+        ai_routes.AI_LOCK.release()
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+    assert len(fake.chat_bodies()) == 1

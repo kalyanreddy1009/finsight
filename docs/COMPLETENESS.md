@@ -66,7 +66,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.5 | PyMuPDF text and table extraction | Not done | `grep -rn "fitz" backend/app` finds only backend/app/ingestion/password_vault.py:5 | Dependency declared (backend/pyproject.toml:13) but not used for extraction. |
 | SPEC-3.1.6 | RapidOCR fallback for scanned pages | Not done | `grep -rn -i "rapidocr\|ocr" backend/app` found nothing | |
 | SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Not done | `grep -rn -i "onnx\|minilm" backend/app` found nothing | |
-| SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py:88 | |
+| SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py (`chat`, `insight`) | |
 | SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md:83, 169). Spec names a different model. |
 | SPEC-3.1.10 | Ollama unloads after a 2-minute keep-alive | Done | backend/app/ai/ollama_provider.py:14; backend/app/ai/ollama_provider.py:101 | `KEEP_ALIVE = "2m"` is sent with each request. |
 | SPEC-3.1.11 | Optional Gemini or OpenAI cloud providers | Not done | `grep -rn -i "gemini\|openai" backend/app` finds only a CHECK constant in backend/app/database/migrations/0001_initial.sql:295 | |
@@ -113,7 +113,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.10.1 | Net-worth history | Done | backend/app/api/v1/net_worth.py:21; web/src/api/netWorth.ts:7; web/src/pages/accounts/AccountsOverview.tsx:35; web/src/pages/accounts/NetWorthSection.tsx:20; web/src/pages/accounts/NetWorthChart.tsx:40; web/src/pages/accounts/AccountsPage.test.tsx:320 | |
 | SPEC-5.11.1 | Fiscal-year tax report by section | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`, `tax_summary_export`); backend/app/finance/tax_export.py | Itemised by section, as JSON and CSV. |
 | SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py (`chat`, `insight`) | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
-| SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py:119; backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
+| SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py (`insight`); backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
 | SPEC-5.12.3 | Consent verification before cloud calls | Not done | `grep -rn -i "consent" backend/app --include=*.py` finds nothing | No cloud path. |
 | SPEC-5.13.1 | CQRS sync engine | Out of scope | CLAUDE.md:16-19 | Sync endpoints deferred. |
 
@@ -227,7 +227,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
 | SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
 | SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
-| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device and are lost on a restart. The cloud route is tracked in SPEC-1.3.1 and SPEC-1.3.2. |
+| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device. After that they cannot be read, and they leave memory at the next AI request or restart. The cloud route is tracked in SPEC-1.3.1 and SPEC-1.3.2. |
 | SPEC-11.15 | `POST /sync/push` and `GET /sync/pull` | Out of scope | CLAUDE.md:16-19 | Sync deferred. |
 
 ## §12 Security

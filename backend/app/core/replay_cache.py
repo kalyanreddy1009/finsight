@@ -1,7 +1,8 @@
 """In-memory replay of AI answers, keyed by the client's Idempotency-Key.
 
-In-memory only, on purpose: AI answers must never be written to disk. A restart forgets them, and a
-retry after a restart simply runs the model again.
+In-memory only, on purpose: this cache must never be written to disk. A restart forgets the answers,
+and a retry after a restart simply runs the model again. An expired answer can no longer be read, but it
+leaves memory only at the next ``get`` or ``put``.
 """
 
 import copy
