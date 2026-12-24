@@ -308,6 +308,22 @@ def test_undo_does_not_apply_to_a_default_this_correction_did_not_teach(
     assert default_of(env, merchant) == world["dining"]
 
 
+def test_blocked_undo_still_works_once_the_other_correction_is_reversed(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    merchant = insert_merchant(env, "Kestrel Foods")
+    first = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 1", merchant_id=merchant)
+    other = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 2", merchant_id=merchant)
+    correct(env, first, world["dining"])
+    correct(env, other, world["dining"])
+    correct(env, first, world["travel"])
+    assert default_of(env, merchant) == world["dining"]
+    reversed_ = env.client.post(f"{API}/transactions/{other}/reverse", headers=key())
+    assert reversed_.status_code in (200, 201), reversed_.text
+    correct(env, first, world["groceries"])
+    assert default_of(env, merchant) == world["groceries"]
+
+
 def test_reversed_correction_does_not_count_toward_a_switch(env: ApiEnv, world: dict[str, str]) -> None:
     merchant = insert_merchant(env, "Kestrel Foods", world["groceries"])
     first = spend(env, world["bank"], world["groceries"], "KESTREL FOODS 1", merchant_id=merchant)
