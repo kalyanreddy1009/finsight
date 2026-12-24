@@ -114,7 +114,7 @@ def _budget_facts(budget: Record | None) -> Record | None:
     }
 
 
-def _bill_facts(conn: sqlite3.Connection) -> list[Record]:
+def _bill_facts(conn: sqlite3.Connection, today: date) -> list[Record]:
     return [
         {
             "name": _clean_text(r["merchant_name"]),
@@ -124,7 +124,7 @@ def _bill_facts(conn: sqlite3.Connection) -> list[Record]:
             "next_due_date": r["next_expected_date"],
             "is_mandatory": r["is_mandatory"],
         }
-        for r in plan.list_recurring(conn)
+        for r in plan.list_recurring(conn, today)
         if r["is_active"]
     ]
 
@@ -178,7 +178,7 @@ def build_facts(conn: sqlite3.Connection, today: date) -> Record:
             "highlights": [h["detail"] for h in summary["highlights"]],
         },
         "budget": _budget_facts(plan.get_budget(conn, month)),
-        "recurring_bills": _bill_facts(conn),
+        "recurring_bills": _bill_facts(conn, today),
         "goals": _goal_facts(conn),
         "accounts": _account_facts(conn),
         "recent_transactions": _recent_transactions(conn),

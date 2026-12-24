@@ -16,6 +16,7 @@ from app.database.session import transaction
 from app.finance import chart
 from app.finance.bill_reminders import overdue_bills
 from app.finance.category_learning import record_correction
+from app.finance.due_dates import bill_item, effective_bills
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.finance.safe_to_spend import calculate_safe_to_spend_minor
 
@@ -369,15 +370,6 @@ def _balance_sum(conn: sqlite3.Connection, account_class: str, subtypes: tuple[s
     )
 
 
-def _due_rules_sum(conn: sqlite3.Connection, start: date, end: date) -> int:
-    return _scalar(
-        conn,
-        "SELECT COALESCE(SUM(expected_amount_minor), 0) FROM recurring_rules WHERE is_active = 1 "
-        "AND is_mandatory = 1 AND next_expected_date BETWEEN ? AND ?",
-        (start.isoformat(), end.isoformat()),
-    )
-
-
 def _month_flow(conn: sqlite3.Connection, account_class: str, first: date, next_first: date) -> int:
     return _scalar(
         conn,
@@ -388,19 +380,22 @@ def _month_flow(conn: sqlite3.Connection, account_class: str, first: date, next_
     )
 
 
-def _upcoming_bills(conn: sqlite3.Connection, start: date, end: date) -> list[Record]:
-    rows = conn.execute(
-        "SELECT r.id, r.merchant_id, m.canonical_name AS merchant_name, r.category_id, "
-        "r.expected_amount_minor, r.frequency, r.next_expected_date, r.is_mandatory "
-        "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id "
-        "WHERE r.is_active = 1 AND r.next_expected_date BETWEEN ? AND ? "
-        "ORDER BY r.next_expected_date, r.id",
-        (start.isoformat(), end.isoformat()),
-    ).fetchall()
-    return [_record(r, ("is_mandatory",)) for r in rows]
+def _due_rules_sum(bills: list[Record], start: date, end: date) -> int:
+    lo, hi = start.isoformat(), end.isoformat()
+    return sum(
+        bill["expected_amount_minor"]
+        for bill in bills
+        if bill["is_active"] and bill["is_mandatory"] and lo <= bill["next_expected_date"] <= hi
+    )
+
+
+def _upcoming_bills(bills: list[Record], start: date, end: date) -> list[Record]:
+    lo, hi = start.isoformat(), end.isoformat()
+    return [bill_item(bill) for bill in bills if bill["is_active"] and lo <= bill["next_expected_date"] <= hi]
 
 
 def dashboard_summary(conn: sqlite3.Connection, today: date) -> Record:
+    bills = effective_bills(conn, today)
     last_day = calendar.monthrange(today.year, today.month)[1]
     days_remaining = last_day - today.day + 1
     first = today.replace(day=1)
@@ -408,7 +403,7 @@ def dashboard_summary(conn: sqlite3.Connection, today: date) -> Record:
     safe = calculate_safe_to_spend_minor(
         _balance_sum(conn, "ASSET", LIQUID_SUBTYPES),
         _balance_sum(conn, "LIABILITY", ("CREDIT_CARD",)),
-        _due_rules_sum(conn, today, today + timedelta(days=OBLIGATION_DAYS)),
+        _due_rules_sum(bills, today, today + timedelta(days=OBLIGATION_DAYS)),
         _scalar(
             conn,
             "SELECT COALESCE(SUM(current_locked_amount_minor), 0) FROM financial_goals "
@@ -427,8 +422,8 @@ def dashboard_summary(conn: sqlite3.Connection, today: date) -> Record:
         ),
         "month_expense_minor": _month_flow(conn, "EXPENSE", first, next_first),
         "month_income_minor": -_month_flow(conn, "INCOME", first, next_first),
-        "upcoming_bills": _upcoming_bills(conn, today, today + timedelta(days=UPCOMING_BILL_DAYS)),
-        "overdue_bills": overdue_bills(conn, today),
+        "upcoming_bills": _upcoming_bills(bills, today, today + timedelta(days=UPCOMING_BILL_DAYS)),
+        "overdue_bills": overdue_bills(bills, today),
         "pending_review_count": _scalar(
             conn, "SELECT COUNT(*) FROM transactions WHERE review_status = 'PENDING_REVIEW'"
         ),

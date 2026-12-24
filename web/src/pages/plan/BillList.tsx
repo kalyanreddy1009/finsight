@@ -91,8 +91,11 @@ function priceCreepFor(rule: RecurringRule): PriceCreep | null {
   };
 }
 
-function dueLabel(rule: RecurringRule, soon: boolean): string {
+function dueLabel(rule: RecurringRule, overdue: boolean, soon: boolean): string {
   const base = `Due ${formatPlanDate(rule.next_expected_date)}`;
+  if (overdue) {
+    return `${base}, overdue`;
+  }
   return soon ? `${base}, due soon` : base;
 }
 
@@ -114,18 +117,21 @@ interface BillRowProps {
 function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
   const busy = busyId === rule.id;
   const creep = priceCreepFor(rule);
-  const soon = rule.is_active && daysUntil(rule.next_expected_date, new Date()) <= DUE_SOON_DAYS;
+  const days = daysUntil(rule.next_expected_date, new Date());
+  const overdue = rule.is_active && days < 0;
+  const soon = rule.is_active && days <= DUE_SOON_DAYS;
   const confirming = confirmId === rule.id;
   const meta = [frequencyLabel(rule.frequency), creep?.lastCharged].filter(Boolean).join(" · ");
   return (
     <li className="plan-bill">
       <time className={soon ? "plan-date-chip is-soon" : "plan-date-chip"} dateTime={rule.next_expected_date}>
         <span aria-hidden="true">{formatShortDate(rule.next_expected_date)}</span>
-        <span className="visually-hidden">{dueLabel(rule, soon)}</span>
+        <span className="visually-hidden">{dueLabel(rule, overdue, soon)}</span>
       </time>
       <div className="plan-bill-main">
         <span className="row-title">{rule.merchant_name}</span>
         <p className="caption plan-bill-meta">
+          {overdue ? <span className="plan-overdue">Overdue</span> : null}
           <span>{meta}</span>
           {creep ? (
             <span className="plan-creep">

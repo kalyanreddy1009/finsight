@@ -289,13 +289,15 @@
 
 .bill-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--s-3);
+  gap: var(--s-1) var(--s-3);
   min-height: 2.75rem;
 }
 
+/* The date chip sits beside both the name and the caption line, so it spans both rows. */
 .bill-date {
+  grid-row: span 2;
   min-width: 4rem;
   padding: 0.125rem var(--s-3);
   border-radius: var(--r-chip);
@@ -309,17 +311,19 @@
   color: var(--warning);
 }
 
-.bill-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .bill-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+/* Caption on the left, amount on the right; both wrap onto a third line rather than clip. */
+.bill-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-3);
+  min-width: 0;
 }
 
 .bill-amount {
@@ -346,6 +350,10 @@
 }
 
 /* Reminder row: long wording wraps inside the pill instead of pushing past a 320px screen. */
+.home-reminder {
+  padding-block: var(--s-2);
+}
+
 .home-reminder-text {
   min-width: 0;
   overflow-wrap: anywhere;

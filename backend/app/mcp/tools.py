@@ -326,8 +326,8 @@ def accounts_and_balances(conn: sqlite3.Connection) -> Record:
     return {"currency": CURRENCY, "items": queries.list_accounts(conn)}
 
 
-def bills(conn: sqlite3.Connection) -> Record:
-    return {"currency": CURRENCY, "items": plan.list_recurring(conn)}
+def bills(conn: sqlite3.Connection, today: date) -> Record:
+    return {"currency": CURRENCY, "items": plan.list_recurring(conn, today)}
 
 
 def budgets(conn: sqlite3.Connection, month: str | None, today: date) -> Record:

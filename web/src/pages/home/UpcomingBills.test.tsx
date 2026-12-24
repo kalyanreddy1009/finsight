@@ -150,20 +150,22 @@ describe("UpcomingBills list", () => {
     expect(within(rowsOf(container)[0] as HTMLElement).getByText(caption)).toBeTruthy();
   });
 
-  it("marks overdue bills with the warning class and an Overdue prefix", () => {
+  it("marks overdue bills with the warning class and the same Due prefix as every row", () => {
     const { container } = renderPanel([], [bill("o", "Gym", "2026-11-10")]);
 
     const row = rowsOf(container)[0] as HTMLElement;
     expect(row.classList.contains("is-due-soon")).toBe(true);
-    expect(within(row).getByText("Overdue:", { exact: false })).toBeTruthy();
+    expect(within(row).getByText("Due", { exact: true, selector: ".visually-hidden" })).toBeTruthy();
+    expect(within(row).queryByText("Overdue:", { exact: false })).toBeNull();
   });
 
-  it("marks bills due within three days with the warning class and a Due soon prefix", () => {
+  it("marks bills due within three days with the warning class and the same Due prefix", () => {
     const { container } = renderPanel([bill("s", "Gym", "2026-11-15"), bill("l", "Rent", "2026-11-16")]);
 
     const [soon, later] = rowsOf(container) as [HTMLElement, HTMLElement];
     expect(soon.classList.contains("is-due-soon")).toBe(true);
-    expect(within(soon).getByText("Due soon:", { exact: false })).toBeTruthy();
+    expect(within(soon).getByText("Due", { exact: true, selector: ".visually-hidden" })).toBeTruthy();
+    expect(within(soon).queryByText("Due soon:", { exact: false })).toBeNull();
     expect(later.classList.contains("is-due-soon")).toBe(false);
     expect(within(later).getByText("Due", { exact: true, selector: ".visually-hidden" })).toBeTruthy();
   });
@@ -174,5 +176,19 @@ describe("UpcomingBills list", () => {
     const { container } = renderPanel([bill("b", "Gym", "2026-11-13")]);
 
     expect(within(rowsOf(container)[0] as HTMLElement).getByText("Tomorrow")).toBeTruthy();
+  });
+});
+
+describe("UpcomingBills layout", () => {
+  it("puts the caption and the amount together on the line below the full-width name", () => {
+    const { container } = renderPanel([bill("b", "Lakeview Apartments", "2026-11-13", 123456700)]);
+
+    const row = rowsOf(container)[0] as HTMLElement;
+    const meta = row.querySelector(".bill-meta") as HTMLElement;
+    expect(meta).not.toBeNull();
+    expect(within(meta).getByText("Tomorrow")).toBeTruthy();
+    expect(meta.querySelector(".bill-amount")?.textContent).toBe("−₹12,34,567.00");
+    expect(meta.querySelector(".bill-name")).toBeNull();
+    expect(row.querySelector(".bill-name")?.textContent).toBe("Lakeview Apartments");
   });
 });

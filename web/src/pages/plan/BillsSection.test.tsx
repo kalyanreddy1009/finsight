@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   advanceRecurring,
   createRecurring,
@@ -351,5 +351,31 @@ describe("BillsSection", () => {
       expect(within(rowOf("Electricity")).getByText("Up 12%")).toBeTruthy();
       expect(within(rowOf("Electricity")).queryByText(/Last charged/)).toBeNull();
     });
+  });
+});
+
+describe("BillsSection overdue bills", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("marks an active bill past its due date as Overdue in its caption and in the hidden date label", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T10:00:00+05:30"));
+    vi.mocked(listRecurring).mockResolvedValue([
+      ruleFixture({ id: "late", merchant_name: "Late Gym", next_expected_date: "2026-12-20" }),
+      ruleFixture({ id: "soon", merchant_name: "Soon Phone", next_expected_date: "2026-12-26" }),
+      ruleFixture({ id: "later", merchant_name: "Later Rent", next_expected_date: "2027-01-20" }),
+    ]);
+    render(<BillsSection categories={categories} />);
+
+    await screen.findByText("Late Gym");
+    const late = rowOf("Late Gym");
+    expect(late.querySelector(".plan-bill-meta")?.textContent).toContain("Overdue");
+    expect(within(late).getByText("Due 20 Dec 2026, overdue")).toBeTruthy();
+    expect(within(rowOf("Soon Phone")).getByText("Due 26 Dec 2026, due soon")).toBeTruthy();
+    expect(rowOf("Soon Phone").querySelector(".plan-bill-meta")?.textContent).not.toContain("Overdue");
+    expect(within(rowOf("Later Rent")).getByText("Due 20 Jan 2027")).toBeTruthy();
+    expect(rowOf("Later Rent").querySelector(".plan-bill-meta")?.textContent).not.toContain("Overdue");
   });
 });

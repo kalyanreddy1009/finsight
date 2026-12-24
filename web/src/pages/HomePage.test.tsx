@@ -149,10 +149,10 @@ describe("HomePage", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.classList.contains("is-due-soon")).toBe(true);
     expect(within(rows[0] as HTMLElement).getByText("13 Nov")).toBeTruthy();
-    expect(within(rows[0] as HTMLElement).getByText("Due soon:", { exact: false })).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText("Due", { exact: true, selector: ".visually-hidden" })).toBeTruthy();
     expect(rows[0]?.querySelector(".bill-amount")?.textContent).toBe("−₹1,800.00");
     expect(rows[1]?.classList.contains("is-due-soon")).toBe(false);
-    expect(within(rows[1] as HTMLElement).queryByText("Due soon:", { exact: false })).toBeNull();
+    expect(within(rows[1] as HTMLElement).getByText("Due", { exact: true, selector: ".visually-hidden" })).toBeTruthy();
   });
 
   it("shows at most five bills and links All bills to the plan", async () => {

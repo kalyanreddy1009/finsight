@@ -1,6 +1,7 @@
 """Recurring bills endpoints (recurring_rules, with merchants get-or-created by name)."""
 
 import sqlite3
+from datetime import date
 
 from fastapi import APIRouter
 
@@ -19,20 +20,20 @@ def _check_category(conn: sqlite3.Connection, category_id: str) -> None:
         raise ApiError(422, "VALIDATION_ERROR", "category_id must be an existing EXPENSE category.")
 
 
-def _require_rule(conn: sqlite3.Connection, rule_id: str) -> plan.Record:
-    rule = plan.get_recurring(conn, rule_id)
+def _require_rule(conn: sqlite3.Connection, rule_id: str, today: date) -> plan.Record:
+    rule = plan.get_recurring(conn, rule_id, today)
     if rule is None:
         raise not_found("Recurring bill")
     return rule
 
 
 @router.get("")
-async def list_recurring(conn: Conn, _: DeviceId) -> dict:
-    return ok(plan.list_recurring(conn))
+async def list_recurring(conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
+    return ok(plan.list_recurring(conn, clock().date()))
 
 
 @router.post("", status_code=201)
-async def create_recurring(body: RecurringIn, conn: Conn, _: DeviceId) -> dict:
+async def create_recurring(body: RecurringIn, conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
     merchant_name = body.merchant_name.strip()
     if not merchant_name:
         raise ApiError(422, "VALIDATION_ERROR", "merchant_name cannot be blank.")
@@ -41,12 +42,15 @@ async def create_recurring(body: RecurringIn, conn: Conn, _: DeviceId) -> dict:
         raise ApiError(422, "VALIDATION_ERROR", "account_id must be an existing account.")
     fields = body.model_dump(exclude={"merchant_name"})
     rule_id = plan.create_recurring(conn, merchant_name, fields)
-    return ok(plan.get_recurring(conn, rule_id))
+    return ok(plan.get_recurring(conn, rule_id, clock().date()))
 
 
 @router.patch("/{rule_id}")
-async def patch_recurring(rule_id: str, body: RecurringPatchIn, conn: Conn, _: DeviceId) -> dict:
-    _require_rule(conn, rule_id)
+async def patch_recurring(
+    rule_id: str, body: RecurringPatchIn, conn: Conn, clock: ClockDep, _: DeviceId
+) -> dict:
+    today = clock().date()
+    _require_rule(conn, rule_id, today)
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
         raise ApiError(422, "VALIDATION_ERROR", "Provide at least one recurring bill field to change.")
@@ -58,12 +62,12 @@ async def patch_recurring(rule_id: str, body: RecurringPatchIn, conn: Conn, _: D
         stored_day = plan.stored_day_of_month(conn, rule_id)
         changes["expected_day_of_month"] = plan.rescheduled_day(stored_day, changes["next_expected_date"])
     plan.update_recurring(conn, rule_id, changes)
-    return ok(plan.get_recurring(conn, rule_id))
+    return ok(plan.get_recurring(conn, rule_id, today))
 
 
 @router.post("/{rule_id}/advance")
-async def advance_recurring(rule_id: str, conn: Conn, _: DeviceId) -> dict:
-    rule = plan.advance_recurring(conn, rule_id)
+async def advance_recurring(rule_id: str, conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
+    rule = plan.advance_recurring(conn, rule_id, clock().date())
     if rule is None:
         raise not_found("Recurring bill")
     return ok(rule)

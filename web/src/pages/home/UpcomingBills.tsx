@@ -38,28 +38,21 @@ function dueCaption(days: number): string {
   return `In ${days} days`;
 }
 
-function dueLabelPrefix(days: number): string {
-  if (days < 0) {
-    return "Overdue: ";
-  }
-  return days <= DUE_SOON_DAYS ? "Due soon: " : "Due ";
-}
-
 function BillRow({ bill, asOf }: { bill: UpcomingBill; asOf: string }) {
   const days = daysUntilDue(bill.next_expected_date, asOf);
   const warn = days <= DUE_SOON_DAYS;
   return (
     <li className={warn ? "bill-row is-due-soon" : "bill-row"}>
       <span className="caption bill-date">
-        <span className="visually-hidden">{dueLabelPrefix(days)}</span>
+        <span className="visually-hidden">Due </span>
         {formatDueDate(bill.next_expected_date)}
       </span>
-      <span className="bill-main">
-        <span className="row-title bill-name">{bill.merchant_name}</span>
+      <span className="row-title bill-name">{bill.merchant_name}</span>
+      <span className="bill-meta">
         <span className="caption bill-caption">{dueCaption(days)}</span>
-      </span>
-      <span className="bill-amount">
-        <Money minor={-bill.expected_amount_minor} />
+        <span className="bill-amount">
+          <Money minor={-bill.expected_amount_minor} />
+        </span>
       </span>
     </li>
   );

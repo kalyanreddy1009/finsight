@@ -12,10 +12,10 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import price_creep
+from app.finance.due_dates import effective_due_dates, next_occurrence
 
 Record = dict[str, Any]
 
-MONTHS_PER_FREQUENCY = {"MONTHLY": 1, "QUARTERLY": 3, "YEARLY": 12}
 FY_START_MONTH = 4
 
 GOAL_COLUMNS = (
@@ -37,7 +37,7 @@ GOAL_WRITABLE = frozenset(
 RECURRING_SELECT = (
     "SELECT r.id, r.merchant_id, m.canonical_name AS merchant_name, r.category_id, "
     "c.name AS category_name, r.account_id, r.expected_amount_minor, r.frequency, "
-    "r.next_expected_date, r.is_mandatory, r.is_active, r.price_creep_threshold_pct "
+    "r.next_expected_date, r.expected_day_of_month, r.is_mandatory, r.is_active, r.price_creep_threshold_pct "
     "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id "
     "JOIN categories c ON c.id = r.category_id"
 )
@@ -99,23 +99,6 @@ _TAX_ITEMS_SQL = (
 
 
 # ------------------------------------------------------------- pure date maths
-
-
-def next_occurrence(current: date, frequency: str, day_of_month: int | None) -> date:
-    """Return the next due date one period after ``current``.
-
-    WEEKLY adds seven days. MONTHLY, QUARTERLY and YEARLY move the month forward and use
-    ``day_of_month`` (or the current day when None), clamped to the target month's last day.
-    """
-    if frequency == "WEEKLY":
-        return current + timedelta(days=7)
-    if frequency not in MONTHS_PER_FREQUENCY:
-        raise ValueError(f"Unknown frequency: {frequency}")
-    total = current.year * 12 + (current.month - 1) + MONTHS_PER_FREQUENCY[frequency]
-    year, month_index = divmod(total, 12)
-    month = month_index + 1
-    last_day = calendar.monthrange(year, month)[1]
-    return date(year, month, min(day_of_month or current.day, last_day))
 
 
 def month_range(month: str) -> tuple[str, str]:
@@ -301,11 +284,12 @@ def _merchant_id(conn: sqlite3.Connection, name: str) -> str:
     return merchant_id
 
 
-def _recurring_record(rule: Record, charges: dict[str, tuple[int, str]]) -> Record:
-    """Public row shape: the stored threshold is an input to the price-creep check, not an output."""
+def _recurring_record(rule: Record, charges: dict[str, tuple[int, str]], next_due: date) -> Record:
+    """Public row shape: the stored threshold and day are inputs, and the date shown is the effective one."""
     latest_minor, latest_date = charges.get(rule["id"], (None, None))
     return {
-        **{k: v for k, v in rule.items() if k != "price_creep_threshold_pct"},
+        **{k: v for k, v in rule.items() if k not in ("price_creep_threshold_pct", "expected_day_of_month")},
+        "next_expected_date": next_due.isoformat(),
         "is_mandatory": bool(rule["is_mandatory"]),
         "is_active": bool(rule["is_active"]),
         "latest_charge_date": latest_date,
@@ -313,20 +297,22 @@ def _recurring_record(rule: Record, charges: dict[str, tuple[int, str]]) -> Reco
     }
 
 
-def _with_price_creep(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[Record]:
+def _with_price_creep(conn: sqlite3.Connection, rows: list[sqlite3.Row], today: date) -> list[Record]:
     rules = [dict(row) for row in rows]
     charges = price_creep.latest_charges(conn, rules)
-    return [_recurring_record(rule, charges) for rule in rules]
+    due = effective_due_dates(conn, rules, today)
+    return [_recurring_record(rule, charges, due[rule["id"]]) for rule in rules]
 
 
-def list_recurring(conn: sqlite3.Connection) -> list[Record]:
-    rows = conn.execute(f"{RECURRING_SELECT} ORDER BY r.next_expected_date, r.id").fetchall()  # noqa: S608
-    return _with_price_creep(conn, rows)
+def list_recurring(conn: sqlite3.Connection, today: date) -> list[Record]:
+    rows = conn.execute(RECURRING_SELECT).fetchall()
+    records = _with_price_creep(conn, rows, today)
+    return sorted(records, key=lambda record: (record["next_expected_date"], record["id"]))
 
 
-def get_recurring(conn: sqlite3.Connection, rule_id: str) -> Record | None:
+def get_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Record | None:
     row = conn.execute(f"{RECURRING_SELECT} WHERE r.id = ?", (rule_id,)).fetchone()  # noqa: S608
-    return _with_price_creep(conn, [row])[0] if row else None
+    return _with_price_creep(conn, [row], today)[0] if row else None
 
 
 def create_recurring(conn: sqlite3.Connection, merchant_name: str, fields: Record) -> str:
@@ -366,23 +352,25 @@ def stored_day_of_month(conn: sqlite3.Connection, rule_id: str) -> int | None:
     return row["expected_day_of_month"] if row else None
 
 
-def advance_recurring(conn: sqlite3.Connection, rule_id: str) -> Record | None:
-    """Move the due date forward one period using the stored day of month; None if the rule is missing.
+def advance_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Record | None:
+    """Move the due date one period past its effective date; None if the rule is missing.
 
-    The read and the write share one transaction, so two concurrent advances cannot step from the same date.
+    The stored date becomes one period after the date the owner sees, so a paid but unmarked bill moves on
+    from where it stands. The read and the write share one transaction.
     """
     with transaction(conn):
         row = conn.execute(
-            "SELECT frequency, next_expected_date, expected_day_of_month FROM recurring_rules WHERE id = ?",
+            "SELECT id, merchant_id, expected_amount_minor, frequency, next_expected_date, "
+            "expected_day_of_month, is_active FROM recurring_rules WHERE id = ?",
             (rule_id,),
         ).fetchone()
         if row is None:
             return None
-        following = next_occurrence(
-            date.fromisoformat(row["next_expected_date"]), row["frequency"], row["expected_day_of_month"]
-        )
+        rule = dict(row)
+        current = effective_due_dates(conn, [rule], today)[rule_id]
+        following = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
         _update(conn, "recurring_rules", rule_id, {"next_expected_date": following}, RECURRING_WRITABLE)
-    return get_recurring(conn, rule_id)
+    return get_recurring(conn, rule_id, today)
 
 
 def delete_recurring(conn: sqlite3.Connection, rule_id: str) -> bool:

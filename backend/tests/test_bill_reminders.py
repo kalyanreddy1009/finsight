@@ -12,6 +12,7 @@ import pytest
 from app.ai.assistant import build_facts
 from app.database.seed import UNCATEGORIZED_EXPENSE_CATEGORY_ID
 from app.finance import bill_reminders
+from app.finance.due_dates import effective_bills
 from app.mcp import server, tools
 from tests.api_helpers import API, ApiEnv, build_env, key
 
@@ -74,7 +75,7 @@ def charge(env: ApiEnv, bank: str, merchant_id: str, day: str, amount: int = 10_
 
 def overdue_ids(env: ApiEnv) -> list[str]:
     with env.db() as conn:
-        return [bill["id"] for bill in bill_reminders.overdue_bills(conn, TODAY)]
+        return [bill["id"] for bill in bill_reminders.overdue_bills(effective_bills(conn, TODAY), TODAY)]
 
 
 def summary(env: ApiEnv) -> dict[str, Any]:
@@ -143,7 +144,7 @@ def test_overdue_bills_are_ordered_by_due_date_then_id_with_the_bill_shape(env: 
     early = add_rule(env, "Early", "2026-11-05")
     tie = add_rule(env, "Tie", "2026-11-05")
     with env.db() as conn:
-        bills = bill_reminders.overdue_bills(conn, TODAY)
+        bills = bill_reminders.overdue_bills(effective_bills(conn, TODAY), TODAY)
     expected = sorted([early, tie], key=lambda rule_id: rule_id) + [late]
     assert [bill["id"] for bill in bills] == expected
     for bill in bills:

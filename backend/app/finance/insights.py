@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.finance import plan_queries as plan
+from app.finance.due_dates import effective_bills
 
 Record = dict[str, Any]
 
@@ -43,12 +44,6 @@ _CATEGORY_SQL = (
     "JOIN accounts a ON a.id = l.account_id JOIN categories c ON c.ledger_account_id = l.account_id "
     "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date >= ? AND e.entry_date < ? "
     "GROUP BY c.id, c.name"
-)
-_BILLS_SQL = (
-    "SELECT m.canonical_name AS merchant_name, r.expected_amount_minor, r.next_expected_date "
-    "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id "
-    "WHERE r.is_active = 1 AND r.next_expected_date BETWEEN ? AND ? "
-    "ORDER BY r.next_expected_date, r.id"
 )
 
 
@@ -256,9 +251,14 @@ def _budget_highlights(conn: sqlite3.Connection, month: str) -> list[Record]:
 
 
 def _bill_highlights(conn: sqlite3.Connection, today: date) -> list[Record]:
-    rows = conn.execute(_BILLS_SQL, (today.isoformat(), (today + timedelta(days=BILL_DUE_DAYS)).isoformat()))
+    lo, hi = today.isoformat(), (today + timedelta(days=BILL_DUE_DAYS)).isoformat()
+    bills = [
+        bill
+        for bill in effective_bills(conn, today)
+        if bill["is_active"] and lo <= bill["next_expected_date"] <= hi
+    ]
     found = []
-    for row in rows.fetchall():
+    for row in bills:
         merchant = clean_name(row["merchant_name"]) or "A bill"
         days = (date.fromisoformat(row["next_expected_date"]) - today).days
         when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"

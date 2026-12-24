@@ -323,6 +323,12 @@
   height: 0.75rem;
 }
 
+.plan-overdue {
+  font-weight: 600;
+  color: var(--warning);
+  white-space: nowrap;
+}
+
 .plan-bill-amount {
   font-weight: 600;
   text-align: end;
