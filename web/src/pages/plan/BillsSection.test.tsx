@@ -104,7 +104,7 @@ describe("BillsSection", () => {
     expect(within(row).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
-  it("edits a bill with a prefilled form and sends only the editable fields in the PATCH", async () => {
+  it("edits a bill with a prefilled form and sends only the changed fields in the PATCH", async () => {
     const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
     vi.mocked(updateRecurring).mockResolvedValue(
@@ -125,16 +125,25 @@ describe("BillsSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
 
     await waitFor(() =>
-      expect(updateRecurring).toHaveBeenCalledWith("netflix", {
-        expected_amount_minor: 64900,
-        frequency: "MONTHLY",
-        next_expected_date: "2026-12-05",
-        is_mandatory: true,
-        category_id: "food",
-      }),
+      expect(updateRecurring).toHaveBeenCalledWith("netflix", { expected_amount_minor: 64900 }),
     );
     expect(await screen.findByText(moneyText("₹649.00"))).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull();
+  });
+
+  it("sends no request when an edit changes nothing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    vi.mocked(updateRecurring).mockClear();
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Netflix");
+
+    await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
+    const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
+    await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull());
+    expect(updateRecurring).not.toHaveBeenCalled();
   });
 
   it("keeps the Edit Bill title while the dialog closes", async () => {
@@ -159,6 +168,9 @@ describe("BillsSection", () => {
 
     await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
+    const amount = within(dialog).getByLabelText("Amount (₹)");
+    await user.clear(amount);
+    await user.type(amount, "649");
     await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
 
     expect(await within(dialog).findByText("Could not save. Try again.")).toBeTruthy();

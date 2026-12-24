@@ -12,7 +12,12 @@ from typing import Any
 
 from app.database.session import transaction
 from app.finance import price_creep
-from app.finance.due_dates import effective_bills, effective_due_dates, next_occurrence
+from app.finance.due_dates import (
+    effective_bills,
+    effective_due_dates,
+    effective_settlement,
+    next_occurrence,
+)
 
 Record = dict[str, Any]
 
@@ -38,7 +43,7 @@ RECURRING_SELECT = (
     "SELECT r.id, r.merchant_id, m.canonical_name AS merchant_name, r.category_id, "
     "c.name AS category_name, r.account_id, r.expected_amount_minor, r.frequency, "
     "r.next_expected_date, r.expected_day_of_month, r.is_mandatory, r.is_active, "
-    "r.price_creep_threshold_pct, r.payments_seen_until "
+    "r.price_creep_threshold_pct "
     "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id "
     "JOIN categories c ON c.id = r.category_id"
 )
@@ -57,10 +62,10 @@ RECURRING_WRITABLE = frozenset(
     }
 )
 
-# Changes to these fields decide which payments settle a bill, so the merchant's bills are settled first.
+# Changes to these fields can decide which payments settle a bill.
 SETTLING_FIELDS = frozenset({"next_expected_date", "expected_amount_minor", "frequency", "is_active"})
-# Stored inputs and internal settling state that the API and assistant never show.
-HIDDEN_RULE_FIELDS = frozenset({"price_creep_threshold_pct", "expected_day_of_month", "payments_seen_until"})
+# Stored inputs that the API and assistant never show.
+HIDDEN_RULE_FIELDS = frozenset({"price_creep_threshold_pct", "expected_day_of_month"})
 
 
 _BUDGET_SPENT_SQL = (
@@ -348,39 +353,83 @@ def create_recurring(conn: sqlite3.Connection, merchant_name: str, fields: Recor
     return rule_id
 
 
-def _settle_merchant(conn: sqlite3.Connection, rule_id: str, today: date) -> None:
-    """Store each active bill's effective date, and stop earlier payments counting for the merchant's bills.
-
-    A payment settles only one of a merchant's bills, so all of them are settled together. Every effective
-    date is read before any row is written. Runs inside the caller's transaction.
-    """
+def _merchant_bills(conn: sqlite3.Connection, rule_id: str, *, count_self: bool) -> list[Record]:
+    """Every bill of the rule's merchant. count_self counts the rule itself as active."""
     merchant = conn.execute("SELECT merchant_id FROM recurring_rules WHERE id = ?", (rule_id,)).fetchone()
-    if merchant is None:
-        return
     rows = conn.execute(
-        f"{RECURRING_SELECT} WHERE r.merchant_id = ? AND r.is_active = 1",  # noqa: S608
+        f"{RECURRING_SELECT} WHERE r.merchant_id = ?",  # noqa: S608
         (merchant["merchant_id"],),
     ).fetchall()
-    rules = [dict(row) for row in rows]
-    due = effective_due_dates(conn, rules, today)
-    seen_until = conn.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')").fetchone()[0]
+    bills = [dict(row) for row in rows]
+    if not count_self:
+        return bills
+    return [{**bill, "is_active": 1} if bill["id"] == rule_id else bill for bill in bills]
+
+
+def _record_used(conn: sqlite3.Connection, pairs: list[tuple[str, str]]) -> None:
+    conn.executemany("INSERT INTO used_bill_payments (transaction_id, rule_id) VALUES (?, ?)", pairs)
+
+
+def _settle_merchant(conn: sqlite3.Connection, rule_id: str, today: date) -> None:
+    """Store each active bill's effective date, and record the payments that moved them as used.
+
+    One payment settles only one of a merchant's bills, so all of them are settled together. Every effective
+    date is read before any row is written. Runs inside the caller's transaction.
+    """
+    bills = _merchant_bills(conn, rule_id, count_self=False)
+    due, used = effective_settlement(conn, bills, today)
     conn.executemany(
-        "UPDATE recurring_rules SET next_expected_date = ?, payments_seen_until = ? WHERE id = ?",
-        [(due[rule["id"]].isoformat(), seen_until, rule["id"]) for rule in rules],
+        "UPDATE recurring_rules SET next_expected_date = ? WHERE id = ?",
+        [(due[bill["id"]].isoformat(), bill["id"]) for bill in bills if bill["is_active"]],
     )
+    _record_used(conn, used)
+
+
+def _keep_date(conn: sqlite3.Connection, rule_id: str, today: date) -> None:
+    """Keep the bill's stored date: record each payment that would still move it as used by this bill.
+
+    Each pass records a payment, so the loop ends; a pass that finds none raises. A paused bill counts as
+    active here, so it keeps a date set on it.
+    """
+    while True:
+        bills = _merchant_bills(conn, rule_id, count_self=True)
+        due, used = effective_settlement(conn, bills, today)
+        stored = next(bill["next_expected_date"] for bill in bills if bill["id"] == rule_id)
+        if due[rule_id].isoformat() == stored:
+            return
+        moved = [(charge_id, settled) for charge_id, settled in used if settled == rule_id]
+        if not moved:
+            raise RuntimeError(f"Bill {rule_id} moved without a payment that settled it")
+        _record_used(conn, moved)
 
 
 def update_recurring(conn: sqlite3.Connection, rule_id: str, changes: Record, today: date) -> bool:
-    """Apply a PATCH in one transaction. A settling change first settles the merchant's bills, so earlier
-    payments stop counting; an explicit next_expected_date is then stored exactly as sent."""
+    """Apply a PATCH in one transaction.
+
+    A date equal to the one shown is not a change. A settling change settles the merchant's bills, applies the
+    changes on the date shown or the new one, then keeps it. Resuming alone only applies: payments made
+    while paused must count once the bill is active.
+    """
     with transaction(conn):
-        values = dict(changes)
-        if "next_expected_date" in changes:
+        shown = date.fromisoformat(get_recurring(conn, rule_id, today)["next_expected_date"])
+        values = {
+            name: value for name, value in changes.items() if name != "next_expected_date" or value != shown
+        }
+        if not values:
+            return True
+        resume_only = (values.keys() & SETTLING_FIELDS) == {"is_active"} and values["is_active"] is True
+        if not (values.keys() & SETTLING_FIELDS) or resume_only:
+            return _update(conn, "recurring_rules", rule_id, values, RECURRING_WRITABLE)
+        _settle_merchant(conn, rule_id, today)
+        if "next_expected_date" in values:
             stored_day = stored_day_of_month(conn, rule_id)
-            values["expected_day_of_month"] = rescheduled_day(stored_day, changes["next_expected_date"])
-        if SETTLING_FIELDS & changes.keys():
-            _settle_merchant(conn, rule_id, today)
-        return _update(conn, "recurring_rules", rule_id, values, RECURRING_WRITABLE)
+            day = rescheduled_day(stored_day, values["next_expected_date"])
+            values = {**values, "expected_day_of_month": day}
+        else:
+            values = {**values, "next_expected_date": shown}
+        changed = _update(conn, "recurring_rules", rule_id, values, RECURRING_WRITABLE)
+        _keep_date(conn, rule_id, today)
+    return changed
 
 
 def stored_day_of_month(conn: sqlite3.Connection, rule_id: str) -> int | None:
@@ -395,10 +444,9 @@ def advance_recurring(
 ) -> Record | None:
     """Move the due date one period past its effective date; None if the rule is missing.
 
-    The stored date becomes one period after the date the owner sees, so a paid but unmarked bill moves on
-    from where it stands, and payments recorded before now stop counting for the merchant's bills. When
-    ``seen_due`` is given and the bill has already moved, for example because its payment was imported,
-    nothing is written. The read and the writes share one transaction.
+    Mark paid settles the merchant's bills, stores one period after the date the owner sees, and keeps it.
+    When ``seen_due`` is given and no longer matches, for example because a payment was
+    imported, nothing is written. The read and the writes share one transaction.
     """
     with transaction(conn):
         rule = next((bill for bill in effective_bills(conn, today) if bill["id"] == rule_id), None)
@@ -409,6 +457,7 @@ def advance_recurring(
             following = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
             _settle_merchant(conn, rule_id, today)
             _update(conn, "recurring_rules", rule_id, {"next_expected_date": following}, RECURRING_WRITABLE)
+            _keep_date(conn, rule_id, today)
     return get_recurring(conn, rule_id, today)
 
 

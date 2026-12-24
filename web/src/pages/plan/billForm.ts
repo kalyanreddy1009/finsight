@@ -63,15 +63,26 @@ export function billFormFor(rule: RecurringRule): BillFormValues {
   };
 }
 
-// PATCH body for an edit. The merchant and account are not editable through the API.
-export function billPatchBody(body: RecurringBody): RecurringPatch {
-  return {
-    expected_amount_minor: body.expected_amount_minor,
-    frequency: body.frequency,
-    next_expected_date: body.next_expected_date,
-    is_mandatory: body.is_mandatory,
-    category_id: body.category_id,
-  };
+// PATCH body for an edit: only the fields that differ from the saved bill, so an unchanged date is not re-sent.
+// The merchant and account are not editable through the API. An empty object means nothing changed.
+export function billPatchBody(rule: RecurringRule, body: RecurringBody): RecurringPatch {
+  const patch: RecurringPatch = {};
+  if (body.expected_amount_minor !== rule.expected_amount_minor) {
+    patch.expected_amount_minor = body.expected_amount_minor;
+  }
+  if (body.frequency !== rule.frequency) {
+    patch.frequency = body.frequency;
+  }
+  if (body.next_expected_date !== rule.next_expected_date) {
+    patch.next_expected_date = body.next_expected_date;
+  }
+  if (body.is_mandatory !== rule.is_mandatory) {
+    patch.is_mandatory = body.is_mandatory;
+  }
+  if (body.category_id !== rule.category_id) {
+    patch.category_id = body.category_id;
+  }
+  return patch;
 }
 
 export function validateBillForm(values: BillFormValues): BillFormResult {

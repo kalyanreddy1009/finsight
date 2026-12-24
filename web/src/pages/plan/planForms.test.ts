@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Budget } from "../../api/budgets";
 import type { Goal } from "../../api/goals";
-import type { RecurringRule, RecurringSuggestion } from "../../api/recurring";
+import type { RecurringBody, RecurringRule, RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { budgetFormFor, expenseCategoriesOf, validateBudgetForm } from "./budgetForm";
-import { emptyBillForm, groupBills, initialBillForm, validateBillForm } from "./billForm";
+import { billPatchBody, emptyBillForm, groupBills, initialBillForm, validateBillForm } from "./billForm";
 import { goalCreateBody, goalFormFor, goalPatchBody, LOCKED_OVER_TARGET_ERROR, validateGoalForm } from "./goalForm";
 
 function categoryFixture(id: string, name: string, type: Category["category_type"]): Category {
@@ -212,5 +212,35 @@ describe("bill form from a suggestion", () => {
   it("leaves an ordinary new bill empty with Mandatory on", () => {
     expect(initialBillForm(null, undefined, expenses, "2026-12-24")).toEqual(emptyBillForm("", "2026-12-24"));
     expect(initialBillForm(null, undefined, expenses, "2026-12-24").mandatory).toBe(true);
+  });
+});
+
+describe("billPatchBody", () => {
+  const saved = {
+    id: "netflix",
+    merchant_id: "m-netflix",
+    merchant_name: "Netflix",
+    category_id: "food",
+    expected_amount_minor: 49900,
+    frequency: "MONTHLY",
+    next_expected_date: "2026-12-05",
+    is_mandatory: true,
+    is_active: true,
+  } as RecurringRule;
+  const unchanged = {
+    merchant_name: "Netflix",
+    category_id: "food",
+    expected_amount_minor: 49900,
+    frequency: "MONTHLY",
+    next_expected_date: "2026-12-05",
+    is_mandatory: true,
+  } as RecurringBody;
+
+  it("sends only the fields that differ from the saved bill", () => {
+    expect(billPatchBody(saved, { ...unchanged, expected_amount_minor: 64900 })).toEqual({ expected_amount_minor: 64900 });
+  });
+
+  it("sends an empty patch when nothing differs", () => {
+    expect(billPatchBody(saved, unchanged)).toEqual({});
   });
 });

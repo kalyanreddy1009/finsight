@@ -90,7 +90,12 @@ function BillForm({ rule, suggestion, categories, onCancel, onSaved }: BillFormP
     }
     setSaving(true);
     try {
-      onSaved(rule === null ? await createRecurring(result.body) : await updateRecurring(rule.id, billPatchBody(result.body)));
+      if (rule === null) {
+        onSaved(await createRecurring(result.body));
+        return;
+      }
+      const patch = billPatchBody(rule, result.body);
+      onSaved(Object.keys(patch).length === 0 ? rule : await updateRecurring(rule.id, patch));
     } catch (error) {
       setServerError(errorText(error, "Could not save. Try again."));
       setSaving(false);
