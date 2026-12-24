@@ -30,7 +30,6 @@ YEAR_END = date(2026, 12, 31)
         ("ADITYA BIRLA HEALTH INSURANCE", "80D"),
         ("preventive health checkup", "80D"),
         ("Preventive Health Check-Up", "80D"),
-        ("NPS", "80CCD"),
         ("nps-contribution", "80CCD"),
         ("NPS CONTRIBUTION TIER 1", "80CCD"),
         ("NPS TRUST", "80CCD"),
@@ -82,6 +81,7 @@ def test_positive_phrase_gets_its_section(text: str, section: str) -> None:
         "INSURANCE",
         "NPS SCHOOL FEE TERM 2",
         "NATIONAL PUBLIC SCHOOL NPS-BUS FEE",
+        "NPS",
         "NPS FUELS",
         "NPS TOLL PLAZA",
         "NPS SURVEY TOOL",
@@ -99,6 +99,18 @@ def test_positive_phrase_gets_its_section(text: str, section: str) -> None:
         "MONTHLY RENT FURNITURE",
         "MONTHLY RENT LAPTOP",
         "FLAT RENT DEPOSIT",
+        "HOUSE RENT DEPOSITS",
+        "HOME RENT APPLIANCES",
+        "FLAT RENT BROKERAGE",
+        "PPF STUDIO",
+        "GARWARE PPF COATING",
+        "XPEL PPF DETAILING",
+        "IGST ON HDFC LIFE",
+        "CGST SGST SBI LIFE",
+        "LIC OF INDIA POLICY INT",
+        "SURCHARGE SBI LIFE",
+        "HDFC LIFE LATE PAYMENT FEE",
+        "HDFC LIFE CANCELLATION FEE",
         "LONG TERM INSURANCE TWO WHEELER",
         "SHORT TERM INSURANCE TRAVEL",
         "MEDICAL INSURANCE TRAVEL",
@@ -132,7 +144,7 @@ def test_80d_wins_over_80c_when_they_appear_in_different_texts() -> None:
 
 
 def test_section_order_is_80d_then_80ccd_then_80c_then_hra() -> None:
-    assert suggest_section(["house rent", "PPF", "NPS"]) == "80CCD"
+    assert suggest_section(["house rent", "PPF", "NPS contribution"]) == "80CCD"
     assert suggest_section(["house rent", "PPF"]) == "80C"
 
 

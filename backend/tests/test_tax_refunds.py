@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from app.finance import chart, plan_queries
-from app.finance.ledger_service import LedgerService
+from app.finance.ledger_service import LedgerService, SplitShareSpec
 from tests.api_helpers import API, ApiEnv, build_env
 
 YEAR_START = date(2026, 1, 1)
@@ -107,6 +107,44 @@ def test_refund_dated_in_the_next_year_still_reduces_the_original_year(
     refund(ledger, bank, premium, 30_000, date(2027, 4, 5), "r1")
     assert totals(conn) == [{"tax_section": "80D", "total_minor": 70_000, "transaction_count": 1}]
     assert [item["amount_minor"] for item in items(conn)] == [70_000]
+
+
+def test_refund_of_a_split_expense_reduces_only_the_user_share(
+    conn: sqlite3.Connection, ledger: LedgerService, bank: str, premium: str
+) -> None:
+    category = conn.execute("SELECT category_id FROM transactions WHERE id = ?", (premium,)).fetchone()[0]
+    split = ledger.record_expense(
+        source_account_id=bank,
+        category_id=category,
+        amount_minor=50_000,
+        tx_date=EXPENSE_DAY,
+        idempotency_key="split",
+        splits=[SplitShareSpec("Asha", None, 20_000)],
+    )
+    refund(ledger, bank, split, 10_000, date(2026, 7, 10), "r1")
+    assert totals(conn) == [{"tax_section": "80D", "total_minor": 120_000, "transaction_count": 2}]
+    assert sorted(item["amount_minor"] for item in items(conn)) == [20_000, PREMIUM]
+
+
+def test_provisional_refund_reduces_the_total(
+    conn: sqlite3.Connection, ledger: LedgerService, bank: str, premium: str
+) -> None:
+    ledger.record_refund(
+        dest_account_id=bank,
+        original_transaction_id=premium,
+        amount_minor=30_000,
+        tx_date=date(2026, 7, 10),
+        idempotency_key="r1",
+        is_provisional=True,
+    )
+    assert totals(conn) == [{"tax_section": "80D", "total_minor": 70_000, "transaction_count": 1}]
+
+
+def test_refund_lookup_uses_the_linked_transaction_index(conn: sqlite3.Connection) -> None:
+    for sql in (plan_queries._TAX_TOTALS_SQL, plan_queries._TAX_ITEMS_SQL):
+        plan = " | ".join(r["detail"] for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}", ("2026-01-01",) * 2))
+        assert "idx_transactions_linked" in plan
+        assert "SCAN r" not in plan
 
 
 def test_totals_equal_the_sum_of_the_items(

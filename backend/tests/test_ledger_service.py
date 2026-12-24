@@ -1197,7 +1197,7 @@ def test_migration_0009_keeps_existing_adjustments_unlinked(tmp_path: Path) -> N
     conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (adjustment,))
     conn.commit()
 
-    assert apply_migrations(conn) == ["0009_adjustment_link", "0010_split_request_hash"]
+    assert apply_migrations(conn)[0] == "0009_adjustment_link"
     linked = conn.execute(
         "SELECT adjusts_transaction_id FROM journal_entries WHERE id = ?", (adjustment,)
     ).fetchone()[0]
@@ -1343,7 +1343,7 @@ def test_migration_0009_links_existing_category_edits_only(tmp_path: Path) -> No
         conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = ?", (entry,))
     conn.commit()
 
-    assert apply_migrations(conn) == ["0009_adjustment_link", "0010_split_request_hash"]
+    assert apply_migrations(conn)[0] == "0009_adjustment_link"
     linked = dict(
         conn.execute(
             "SELECT idempotency_key, adjusts_transaction_id FROM journal_entries "

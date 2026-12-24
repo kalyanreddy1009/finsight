@@ -28,10 +28,18 @@ _BLOCKED_PHRASES: tuple[str, ...] = (
     "penalty",
     "interest",
     "gst",
+    "igst",
+    "cgst",
+    "sgst",
+    "int",
+    "surcharge",
     "loan",
     "emi",
     "processing fee",
     "late fee",
+    "late payment fee",
+    "late pymt fee",
+    "cancellation fee",
     "travel",
     "pet",
     "motor",
@@ -50,6 +58,15 @@ _BLOCKED_PHRASES: tuple[str, ...] = (
     "transport",
     "long term insurance",
     "short term insurance",
+    # PPF is also paint protection film for cars.
+    "coating",
+    "detailing",
+    "studio",
+    "wrap",
+    "wraps",
+    "film",
+    "garware",
+    "xpel",
 )
 
 
@@ -78,7 +95,7 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         "80CCD",
         ("nps contribution", "nps trust", "nps tier", "enps", "national pension"),
-        ("nps",),
+        (),  # "NPS" alone is also a school's name on UPI payments
     ),
     _Rule(
         "80C",
@@ -104,7 +121,7 @@ _RULES: tuple[_Rule, ...] = (
         "HRA",
         ("house rent", "home rent", "flat rent"),
         ("rent",),
-        suppressed_by=("deposit", "furniture", "appliance"),
+        suppressed_by=("deposit", "deposits", "furniture", "appliance", "appliances", "brokerage"),
     ),
 )
 
