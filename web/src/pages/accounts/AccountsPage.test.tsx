@@ -338,7 +338,13 @@ describe("net worth section", () => {
 
   it("updates when an account is added without leaving the page", async () => {
     const user = userEvent.setup();
-    const added = account({ id: "acc-new", name: "Goa Trip Cash", current_balance_minor: 5_000_000 });
+    const added = account({
+      id: "acc-new",
+      name: "Goa Trip Cash",
+      account_class: "ASSET",
+      account_subtype: "CASH",
+      current_balance_minor: 5_000_000,
+    });
     const updated = netWorthHistory.points.map((point) => ({ ...point, net_worth_minor: 98_765_400 }));
     renderPage();
     expect(await screen.findByText("Up ₹12,000 since the end of October")).toBeTruthy();
