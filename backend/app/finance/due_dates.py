@@ -1,9 +1,10 @@
 """Effective due dates for recurring bills.
 
-The stored next_expected_date is never rewritten by reading. A counted payment to the same merchant near the
-due date settles the bill, and the effective date moves on one period past it. Settling is worked out from the
-counted charges when a date is read, so a bill paid but never marked as paid still moves on. The pure rules
-take plain values; the one SQL read only fetches charges.
+The stored next_expected_date is never rewritten by reading. When a date is read, counted charges settle the
+bill and move the effective date on, so a bill paid but never marked as paid still moves. A charge settles a
+bill when it is linked to the bill's merchant, or is unlinked and described by exactly its name; is for a
+similar amount; and is dated from a few days before the due date onwards. The date then moves on one period,
+or as many as it takes to pass the charge. The settling rules are pure; only the reads at the end use SQL.
 """
 
 import calendar
@@ -134,15 +135,17 @@ def _counted_charges(
     marks = ",".join("?" * len(merchant_ids))
     counted = f"{price_creep.COUNTED_SQL} AND t.transaction_date >= ? AND t.transaction_date <= ?"
     columns = "t.amount_minor, t.transaction_date, t.created_at AS created, t.id AS tx_id"
-    # Two branches rather than one OR join, which SQLite cannot index and which took seconds on a full ledger.
+    # Two branches instead of one OR join, and the names read once: SQLite is far slower otherwise.
     rows = conn.execute(
-        f"SELECT t.merchant_id, {columns} {price_creep.FROM_COUNTED_SQL} "  # noqa: S608
-        f"WHERE {counted} AND t.merchant_id IN ({marks}) UNION ALL "
-        f"SELECT m.id, {columns} {price_creep.FROM_COUNTED_SQL} "
-        "JOIN merchants m ON m.canonical_name = t.clean_description COLLATE NOCASE "
-        f"WHERE {counted} AND t.merchant_id IS NULL AND m.id IN ({marks}) "
+        "WITH wanted AS MATERIALIZED (SELECT id, canonical_name AS name FROM merchants "  # noqa: S608
+        f"WHERE id IN ({marks})) "
+        f"SELECT t.merchant_id, {columns} {price_creep.FROM_COUNTED_SQL} "
+        f"WHERE {counted} AND t.merchant_id IN (SELECT id FROM wanted) UNION ALL "
+        f"SELECT w.id, {columns} {price_creep.FROM_COUNTED_SQL} "
+        "JOIN wanted w ON w.name = t.clean_description COLLATE NOCASE "
+        f"WHERE {counted} AND t.merchant_id IS NULL "
         "ORDER BY transaction_date, created, tx_id",
-        [first.isoformat(), today.isoformat(), *merchant_ids] * 2,
+        [*merchant_ids, *[first.isoformat(), today.isoformat()] * 2],
     ).fetchall()
     return [
         Charge(row["merchant_id"], date.fromisoformat(row["transaction_date"]), row["amount_minor"])
