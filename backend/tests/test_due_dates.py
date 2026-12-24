@@ -476,6 +476,19 @@ def test_payment_made_while_paused_counts_once_the_bill_resumes(env: ApiEnv, ban
     assert used_rows(env) == []
 
 
+@pytest.mark.parametrize("changes", [{"expected_amount_minor": 11_000}, {"is_active": False}])
+def test_editing_a_paused_bill_leaves_a_payment_made_while_paused_free(
+    env: ApiEnv, bank: str, changes: dict[str, Any]
+) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-05")
+    url = f"{API}/recurring/{rule_id}"
+    assert env.client.patch(url, json={"is_active": False}).status_code == 200
+    pay(env, bank, merchant_of(env, rule_id), "2026-11-05")
+    assert env.client.patch(url, json=changes).status_code == 200
+    resumed = env.client.patch(url, json={"is_active": True})
+    assert resumed.json()["data"]["next_expected_date"] == "2026-12-05"
+
+
 def test_changing_a_weekly_bill_to_monthly_keeps_the_date_shown(env: ApiEnv, bank: str) -> None:
     rule_id = add_rule(env, "Cleaner", "2026-11-09", frequency="WEEKLY")
     pay(env, bank, merchant_of(env, rule_id), "2026-11-08")

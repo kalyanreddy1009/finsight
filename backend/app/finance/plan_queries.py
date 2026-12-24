@@ -407,18 +407,19 @@ def update_recurring(conn: sqlite3.Connection, rule_id: str, changes: Record, to
     """Apply a PATCH in one transaction.
 
     A date equal to the one shown is not a change. A settling change settles the merchant's bills, applies the
-    changes on the date shown or the new one, then keeps it. Resuming alone only applies: payments made
-    while paused must count once the bill is active.
+    changes on the date shown or the new one, then keeps it. A paused bill given no new date is only updated:
+    payments made while paused must count once it is active.
     """
     with transaction(conn):
-        shown = date.fromisoformat(get_recurring(conn, rule_id, today)["next_expected_date"])
+        bill = get_recurring(conn, rule_id, today)
+        shown = date.fromisoformat(bill["next_expected_date"])
         values = {
             name: value for name, value in changes.items() if name != "next_expected_date" or value != shown
         }
         if not values:
             return True
-        resume_only = (values.keys() & SETTLING_FIELDS) == {"is_active"} and values["is_active"] is True
-        if not (values.keys() & SETTLING_FIELDS) or resume_only:
+        paused_without_date = not bill["is_active"] and "next_expected_date" not in values
+        if paused_without_date or not values.keys() & SETTLING_FIELDS:
             return _update(conn, "recurring_rules", rule_id, values, RECURRING_WRITABLE)
         _settle_merchant(conn, rule_id, today)
         if "next_expected_date" in values:
