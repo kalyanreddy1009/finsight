@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.database.session import transaction
-from app.finance import chart
+from app.finance import chart, net_worth
 from app.finance.bill_reminders import overdue_bills
 from app.finance.category_learning import record_correction
 from app.finance.due_dates import bill_item, effective_bills
@@ -415,11 +415,7 @@ def dashboard_summary(conn: sqlite3.Connection, today: date) -> Record:
         "as_of": today.isoformat(),
         "month": today.strftime("%Y-%m"),
         "safe_to_spend": {**asdict(safe), "days_remaining_in_month": days_remaining},
-        "net_worth_minor": _scalar(
-            conn,
-            "SELECT COALESCE(SUM(current_balance_minor), 0) FROM accounts "
-            "WHERE is_active = 1 AND account_class IN ('ASSET', 'LIABILITY')",
-        ),
+        "net_worth_minor": sum(net_worth.current_split(conn)),
         "month_expense_minor": _month_flow(conn, "EXPENSE", first, next_first),
         "month_income_minor": -_month_flow(conn, "INCOME", first, next_first),
         "upcoming_bills": _upcoming_bills(bills, today, today + timedelta(days=UPCOMING_BILL_DAYS)),
