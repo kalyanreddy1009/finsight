@@ -419,6 +419,37 @@ def test_split_excludes_other_months_and_reversed_spending(env: ApiEnv) -> None:
     assert split == {"essential_minor": 200_000, "optional_minor": 0, "uncategorized_minor": 0}
 
 
+def test_spending_on_an_account_without_a_category_is_uncategorized(env: ApiEnv) -> None:
+    account = bank(env)
+    with env.db() as conn:
+        conn.execute(
+            "INSERT INTO accounts (id, name, account_class, account_subtype, is_liquid) "
+            "SELECT 'loose', 'Loose', account_class, account_subtype, 0 FROM accounts "
+            "WHERE account_class = 'EXPENSE' LIMIT 1"
+        )
+        conn.execute(
+            "INSERT INTO journal_entries (id, entry_date, entry_type, idempotency_key) "
+            "VALUES ('loose-entry', '2026-11-03', 'STANDARD', 'loose-entry')"
+        )
+        conn.execute(
+            "INSERT INTO journal_lines (id, journal_entry_id, account_id, signed_amount_minor) VALUES "
+            "('loose-1', 'loose-entry', 'loose', 5000), ('loose-2', 'loose-entry', ?, -5000)",
+            (account,),
+        )
+        conn.execute(
+            "UPDATE accounts SET current_balance_minor = current_balance_minor + "
+            "CASE id WHEN 'loose' THEN 5000 ELSE -5000 END WHERE id IN ('loose', ?)",
+            (account,),
+        )
+        conn.execute("UPDATE journal_entries SET status = 'POSTED' WHERE id = 'loose-entry'")
+        conn.commit()
+
+    data = insights(env)
+
+    assert data["split"] == {"essential_minor": 0, "optional_minor": 0, "uncategorized_minor": 5000}
+    assert data["expense_minor"] == 5000
+
+
 def test_empty_ledger_has_a_zero_split(env: ApiEnv) -> None:
     assert insights(env)["split"] == {"essential_minor": 0, "optional_minor": 0, "uncategorized_minor": 0}
 

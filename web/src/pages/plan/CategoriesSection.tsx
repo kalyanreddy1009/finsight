@@ -8,8 +8,8 @@ import { categoryMetaFor } from "./categoryLabels";
 interface CategoriesSectionProps {
   categories: readonly Category[];
   onAdd: () => void;
-  // Called after an essential mark is saved, so the list reloads.
-  onChanged: () => void;
+  // Called with the saved category after its essential mark changes.
+  onChanged: (changed: Category) => void;
 }
 
 const GROUPS: ReadonlyArray<{ type: Category["category_type"]; title: string; empty: string }> = [
@@ -58,9 +58,10 @@ function canChangeMark(category: Category): boolean {
   return category.category_type === "EXPENSE" && !category.is_system_category;
 }
 
-function CategoryRow({ category, onChanged }: { category: Category; onChanged: () => void }) {
+function CategoryRow({ category, onChanged }: { category: Category; onChanged: (changed: Category) => void }) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   // A ref blocks a second send before the disabled state has rendered.
   const savingRef = useRef(false);
   const meta = categoryMetaFor(category);
@@ -73,9 +74,10 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
     savingRef.current = true;
     setSaving(true);
     setFailed(false);
+    setAnnouncement("");
     try {
-      await setCategoryEssential(category.id, !essential);
-      onChanged();
+      onChanged(await setCategoryEssential(category.id, !essential));
+      setAnnouncement(`${category.name} marked as ${essential ? "optional" : "essential"}.`);
     } catch {
       setFailed(true);
     } finally {
@@ -104,10 +106,16 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
         </div>
       ) : null}
       {canChangeMark(category) ? (
+        <span className="visually-hidden" role="status">
+          {announcement}
+        </span>
+      ) : null}
+      {canChangeMark(category) ? (
         <Menu
           label={`More actions for ${category.name}`}
           items={[
             {
+              id: "essential-mark",
               label: essential ? "Mark as optional" : "Mark as essential",
               onSelect: () => void changeMark(),
               disabled: saving,

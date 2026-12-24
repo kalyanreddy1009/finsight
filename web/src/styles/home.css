@@ -564,6 +564,23 @@
   text-align: right;
 }
 
+/* On a phone the amount goes under the name, so "Uncategorized" never breaks mid-word. */
+@media (max-width: 29.99rem) {
+  .split-row {
+    grid-template-columns: 10px minmax(0, 1fr) 3.25rem;
+  }
+
+  .split-percent {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .split-amount {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+}
+
 .split-segment.is-essential,
 .split-dot.is-essential {
   --split-color: var(--split-essential);

@@ -78,6 +78,17 @@ describe("InsightsSection", () => {
     expect(within(card).getByText("12.5%")).toBeTruthy();
   });
 
+  it("shows the essential and optional split from the summary", async () => {
+    getInsightsMock.mockResolvedValue(
+      insightsFixture({ split: { essential_minor: 2000000, optional_minor: 500000, uncategorized_minor: 0 } }),
+    );
+
+    render(<InsightsSection />);
+
+    const heading = await screen.findByRole("heading", { name: "Essential and optional" });
+    expect(heading.parentElement?.textContent).toContain("₹20,000.00");
+  });
+
   it("describes the trend in words, as a group label and as a table with every month", async () => {
     getInsightsMock.mockResolvedValue(insightsFixture());
 

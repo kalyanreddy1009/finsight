@@ -598,6 +598,21 @@
   }
 }
 
+/* On a phone the tags sit under the name, and the menu stays beside the name. */
+@media (max-width: 29.99rem) {
+  .plan-category-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--s-1);
+  }
+
+  .plan-category-row .plan-tags {
+    grid-row: 2;
+    grid-column: 1;
+    justify-content: flex-start;
+  }
+}
+
 /* Budget dialog: the per-category limits group. */
 .plan-fieldset {
   display: flex;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { listCategories } from "../../api/categories";
+import type { Category } from "../../api/types";
 import { LoadError } from "../../components/LoadError";
 import { PageHeader } from "../../components/PageHeader";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -18,6 +19,9 @@ export function PlanPage() {
   const [addOpen, setAddOpen] = useState(false);
   const state = categories.state;
   // Budget and bill dialogs need the categories. They show a note until these have loaded.
+  // The server's answer is shown at once, so the row never waits for (or misses) a second request.
+  const replaceCategory = (changed: Category) =>
+    categories.update((current) => current.map((category) => (category.id === changed.id ? changed : category)));
   const loadedCategories = state.status === "ready" ? state.data : null;
   return (
     <div className="plan-page" data-enter>
@@ -35,7 +39,7 @@ export function PlanPage() {
           <LoadError message="Could not load your categories. Check your connection and try again." onRetry={categories.reload} />
         ) : null}
         {state.status === "ready" ? (
-          <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} onChanged={categories.reload} />
+          <CategoriesSection categories={state.data} onAdd={() => setAddOpen(true)} onChanged={replaceCategory} />
         ) : null}
       </div>
       <TaxSection />

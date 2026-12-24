@@ -3,6 +3,8 @@ import "../styles/menu.css";
 
 export interface MenuItem {
   label: string;
+  // Set when the label can change while the menu is open, so the item keeps focus.
+  id?: string;
   onSelect: () => void;
   // Shown in the negative colour, for actions that remove something.
   destructive?: boolean;
@@ -185,7 +187,7 @@ export function Menu({ label, items, disabled = false }: MenuProps) {
         >
           {items.map((item, index) => (
             <button
-              key={item.label}
+              key={item.id ?? item.label}
               ref={(node) => {
                 itemRefs.current[index] = node;
               }}
