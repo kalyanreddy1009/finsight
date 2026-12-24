@@ -153,6 +153,16 @@ def test_irregular_older_history_does_not_hide_a_regular_recent_run() -> None:
     assert (found.occurrences, found.expected_amount_minor) == (3, 10_000)
 
 
+@pytest.mark.parametrize("new_price", [64_900, 99_900])
+@pytest.mark.parametrize("charges_since", [3, 4, 5, 6, 7, 10])
+def test_price_rise_is_detected_however_long_ago_it_happened(new_price: int, charges_since: int) -> None:
+    charges = _monthly([49_900] * 6 + [new_price] * charges_since)
+    found = detector.detect_run(charges, charges[-1].day)
+    assert found is not None
+    assert (found.frequency, found.expected_amount_minor) == ("MONTHLY", new_price)
+    assert found.occurrences >= charges_since  # more when the old price is within the usual tolerance
+
+
 def test_irregular_newest_charge_is_not_a_suggestion() -> None:
     charges = _monthly([10_000] * 3) + [Charge(date(2026, 4, 20), 10_000)]
     assert detector.detect_run(charges, date(2026, 4, 20)) is None
@@ -477,9 +487,7 @@ def test_seeded_random_monthly_amounts_are_suggested_at_most_two_percent_of_the_
     runs = 500
     suggested = sum(
         detector.detect_run(charges, charges[-1].day) is not None
-        for charges in (
-            _monthly([rng.randint(50_000, 200_000) for _ in range(20)]) for _ in range(runs)
-        )
+        for charges in (_monthly([rng.randint(50_000, 200_000) for _ in range(20)]) for _ in range(runs))
     )
     print(f"random-amount suggestion rate: {suggested}/{runs}")
     assert suggested <= runs * 2 // 100

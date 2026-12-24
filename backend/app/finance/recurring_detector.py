@@ -137,15 +137,15 @@ def _detect_with_rule(charges: Sequence[Charge], today: date, rule: Rule) -> Det
 
 
 def _price_change_window(run: list[Charge], rule: Rule) -> list[Charge] | None:
-    """The newest min_count charges, when they are a steady new price after a steady earlier price."""
-    window = run[-rule.min_count :]
-    earlier = run[max(0, len(run) - 2 * rule.min_count) : len(run) - rule.min_count]
-    if not earlier:
+    """All the newest charges at one steady new price, when a steady earlier price came before them."""
+    tolerance = min(PRICE_CHANGE_TOLERANCE_PCT, rule.tolerance_pct)
+    start = len(run) - 1
+    while start > 0 and _steady(run[start - 1 :], tolerance):
+        start -= 1
+    earlier = run[max(0, start - rule.min_count) : start]
+    if len(run) - start < rule.min_count or not earlier or not _steady(earlier, rule.tolerance_pct):
         return None
-    new_price_tolerance = min(PRICE_CHANGE_TOLERANCE_PCT, rule.tolerance_pct)
-    if _steady(window, new_price_tolerance) and _steady(earlier, rule.tolerance_pct):
-        return window
-    return None
+    return run[start:]
 
 
 def _newest_run(charges: Sequence[Charge], rule: Rule) -> list[Charge]:
