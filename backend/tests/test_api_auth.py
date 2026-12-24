@@ -354,6 +354,27 @@ def test_stale_refresh_after_the_retry_window_is_refused_without_revoking(env: A
     assert env.client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
 
 
+def test_a_clock_set_back_refuses_the_previous_token_without_revoking(env: ApiEnv) -> None:
+    previous = env.client.cookies["fs_refresh"]
+    env.client.post(f"{API}/auth/refresh", headers=CSRF)
+    env.clock.advance(seconds=-2)
+    assert replay_refresh(env, previous).status_code == 401
+    assert not is_revoked(env)
+    env.clock.advance(seconds=-security.REFRESH_REUSE_GRACE_SECONDS)
+    assert replay_refresh(env, previous).status_code == 401
+    assert is_revoked(env)
+
+
+def test_a_retry_is_logged_without_the_token(env: ApiEnv, caplog: pytest.LogCaptureFixture) -> None:
+    previous = env.client.cookies["fs_refresh"]
+    env.client.post(f"{API}/auth/refresh", headers=CSRF)
+    with caplog.at_level("INFO", logger="finsight.api"):
+        replacement = cookie_value(replay_refresh(env, previous))
+    assert f"previous token by device {env.device_id}" in caplog.text
+    assert previous.partition(".")[2] not in caplog.text
+    assert replacement.partition(".")[2] not in caplog.text
+
+
 def test_a_signed_out_session_cannot_be_retried(env: ApiEnv) -> None:
     previous = env.client.cookies["fs_refresh"]
     env.client.post(f"{API}/auth/refresh", headers=CSRF)

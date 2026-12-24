@@ -1,6 +1,7 @@
 """Owner credential, browser sessions (devices rows) and their audit trail."""
 
 import json
+import logging
 import sqlite3
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 from app.api.errors import ApiError
 from app.core import security
 from app.database.session import transaction
+
+logger = logging.getLogger("finsight.api")
 
 WEB_PLATFORM = "WEB_ADMIN"
 _NO_KEY = "NONE"
@@ -106,12 +109,14 @@ class RefreshRejected(ApiError):
 
 
 def _seconds_since_replaced(device: sqlite3.Row, presented: str, now: datetime) -> float | None:
-    """Age of the rotation that replaced ``presented``; None unless it is the immediate predecessor."""
+    """Age of the rotation that replaced ``presented``; None unless it is the immediate predecessor.
+
+    Slightly negative when the server clock was set back since the rotation.
+    """
     prev, rotated_at = device["prev_refresh_token_hash"], device["refresh_rotated_at"]
     if prev is None or rotated_at is None or not security.tokens_match(presented, prev):
         return None
-    elapsed = (now - datetime.fromisoformat(rotated_at)).total_seconds()
-    return elapsed if elapsed >= 0 else None
+    return (now - datetime.fromisoformat(rotated_at)).total_seconds()
 
 
 def _successor(device_id: str, presented: str, server_secret: str) -> str:
@@ -137,8 +142,9 @@ def rotate_refresh(
 
     The token replaced most recently still works for ``REFRESH_RETRY_SECONDS`` and returns the same
     replacement again, because a page reload can lose the reply that carried it. Until
-    ``REFRESH_REUSE_GRACE_SECONDS`` it is refused without revoking anything. Any other token that does
-    not match a known device's current hash revokes that device.
+    ``REFRESH_REUSE_GRACE_SECONDS``, or if the clock was set back by less than that, it is refused
+    without revoking anything. Any other token that does not match a known device's current hash
+    revokes that device.
     """
     device_id, _, secret = presented.partition(".")
     if not secret:
@@ -154,12 +160,13 @@ def rotate_refresh(
             if reason is None:
                 _rotate(conn, device, replacement, now)
                 return device_id, replacement
-        elif replaced_for is not None and replaced_for <= security.REFRESH_REUSE_GRACE_SECONDS:
+        elif replaced_for is not None and abs(replaced_for) <= security.REFRESH_REUSE_GRACE_SECONDS:
             reason = _expiry_reason(device, now)
             if reason is None:
                 # Never true for a replacement made with another server secret, or a random one.
                 issued = security.tokens_match(replacement, device["refresh_token_hash"])
-                if issued and replaced_for <= security.REFRESH_RETRY_SECONDS:
+                if issued and 0 <= replaced_for <= security.REFRESH_RETRY_SECONDS:
+                    logger.info("Refresh retried with the previous token by device %s", device_id)
                     return device_id, replacement
                 raise RefreshRejected(clear_cookie=False)
         else:

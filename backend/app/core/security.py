@@ -92,6 +92,7 @@ def next_refresh_secret(token: str, server_secret: str) -> str:
     """The replacement for ``token``: the same every time, and unpredictable without the server secret.
 
     A retried refresh therefore returns the replacement already issued instead of a competing one.
+    Changing the server secret does not end sessions: after a suspected leak, revoke the devices too.
     """
     digest = hmac.new(
         server_secret.encode("utf-8"), _REFRESH_SUCCESSOR_LABEL + token.encode("utf-8"), hashlib.sha256

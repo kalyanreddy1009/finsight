@@ -73,7 +73,7 @@ Settings are read from `FINSIGHT_*` environment variables only. The app does not
 
 | Variable | Required | What it is | How to get a value |
 |---|---|---|---|
-| `FINSIGHT_JWT_SECRET` | Yes | Signs access tokens. At least 32 bytes. The API refuses to start without it. | `uv run python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `FINSIGHT_JWT_SECRET` | Yes | Signs access tokens. At least 32 bytes. The API refuses to start without it. If it may have leaked, change it and also revoke every signed-in device. | `uv run python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `FINSIGHT_SETUP_TOKEN` | Yes, for first run | One-time code you choose. Typed into the Setup Code field on the first-run Setup screen. Without it, `/api/v1/auth/setup` returns 503. Once the owner exists, setup returns 409. | Choose any long random string, for example the output of the command above |
 | `FINSIGHT_MASTER_KEY` | Yes, for statement upload | 32-byte key as 64 hex characters. Encrypts stored statement files with AES-256-GCM. Without it, uploads return 503 `STORAGE_NOT_CONFIGURED`. Losing it makes stored files unreadable. | `uv run python -c "import secrets; print(secrets.token_hex(32))"` |
 | `FINSIGHT_DB_PATH` | No | SQLite database file. Default `finsight.db`, relative to the working directory (`backend/` in the commands above). | Path you choose |

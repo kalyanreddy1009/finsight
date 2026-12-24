@@ -44,6 +44,9 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
     .filter((category) => category.category_type === categoryType)
     .map((category) => ({ value: category.id, label: category.name }));
   const totalMinor = parseRupeesToMinor(draft.amount);
+  // Cash never gets a bank statement, so a provisional cash expense would stay provisional for good.
+  const isCash = (accountId: string) =>
+    accounts.some((account) => account.id === accountId && account.account_subtype === "CASH");
 
   const update = (patch: Partial<EntryDraft>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -136,7 +139,10 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
             options={accountOptions}
             placeholder="Choose an account"
             error={errors.accountId}
-            onChange={(event) => update({ accountId: event.target.value })}
+            onChange={(event) => {
+              const accountId = event.target.value;
+              update(isCash(accountId) ? { accountId, provisional: false } : { accountId });
+            }}
           />
           <SelectField
             id="tx-add-category"
@@ -164,7 +170,7 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
           onChange={(splits) => update({ splits })}
         />
       ) : null}
-      {draft.kind === "expense" ? (
+      {draft.kind === "expense" && !isCash(draft.accountId) ? (
         <div className="field">
           <label className="switch-row">
             <input
@@ -178,8 +184,8 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
             Provisional until my statement arrives
           </label>
           <p id="tx-add-provisional-hint" className="field-hint">
-            It counts as spending now. A statement row for the same account and amount, dated within 3 days, will
-            update it instead of adding it twice.
+            It counts as spending now. A statement row for the same account and amount, dated within 3 days,
+            normally updates it instead of adding it twice.
           </p>
         </div>
       ) : null}

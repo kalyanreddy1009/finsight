@@ -120,6 +120,24 @@ describe("QuickAddDialog", () => {
     );
   });
 
+  it("hides the switch for a cash account and never sends a cash expense as provisional", async () => {
+    const user = userEvent.setup();
+    const cash = makeAccount({ id: "acc-cash", name: "Wallet cash", account_subtype: "CASH" });
+    render(
+      <QuickAddDialog open accounts={[...accounts, cash]} categories={categories} onClose={vi.fn()} onAdded={vi.fn()} />,
+    );
+    await fillAmountAndDate(user, "80");
+    await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
+    await user.click(screen.getByRole("switch"));
+    await user.selectOptions(screen.getByLabelText("Account"), "acc-cash");
+    expect(screen.queryByRole("switch")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+
+    await waitFor(() => expect(createTransaction).toHaveBeenCalledTimes(1));
+    expect(createTransaction.mock.calls[0]?.[0]).toMatchObject({ account_id: "acc-cash", is_provisional: false });
+  });
+
   it("offers the provisional switch for expenses only", async () => {
     const user = userEvent.setup();
     renderDialog();
