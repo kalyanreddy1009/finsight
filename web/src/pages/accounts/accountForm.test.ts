@@ -215,6 +215,16 @@ describe("accountFormFor", () => {
   });
 });
 
+describe("credit limit maximum", () => {
+  it("accepts the largest limit the server takes and rejects anything above it", () => {
+    expect(validateAccountForm(cardForm({ creditLimit: "100000000000" })).body?.credit_limit_minor).toBe(10 ** 13);
+
+    const above = validateAccountForm(cardForm({ creditLimit: "100000000000.01" }));
+    expect(above.errors.creditLimit).toBe("Enter a smaller limit.");
+    expect(above.body).toBeNull();
+  });
+});
+
 describe("accountPatchBody", () => {
   it("is empty when the untouched form is saved", () => {
     expect(accountPatchBody(savedCard(), editedBody(savedCard(), {}))).toEqual({});
@@ -234,6 +244,12 @@ describe("accountPatchBody", () => {
 
   it("treats a saved empty institution as none", () => {
     const account = savedAccount({ institution: "" });
+
+    expect(accountPatchBody(account, editedBody(account, {}))).toEqual({});
+  });
+
+  it("is empty when only the saved name and institution have spaces around them", () => {
+    const account = savedAccount({ name: "Cash ", institution: " HDFC " });
 
     expect(accountPatchBody(account, editedBody(account, {}))).toEqual({});
   });

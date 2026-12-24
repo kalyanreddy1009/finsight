@@ -2,18 +2,20 @@ import type { Account } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Money } from "../../components/Money";
 import { AccountRow, type AccountRowActions } from "./AccountRow";
+import type { AccountActionError } from "./useAccountActions";
 import { closedAccounts, groupAccounts, groupTotal } from "./accountOptions";
 
 interface AccountsSectionProps {
   accounts: readonly Account[];
   onAdd: () => void;
   actions: AccountRowActions;
-  busyId: string | null;
+  busyIds: ReadonlySet<string>;
+  actionError: AccountActionError | null;
 }
 
 // One block per account group: its title with the group total on the right, then one panel of rows.
 // Closed accounts follow in a block of their own, with no total.
-export function AccountsSection({ accounts, onAdd, actions, busyId }: AccountsSectionProps) {
+export function AccountsSection({ accounts, onAdd, actions, busyIds, actionError }: AccountsSectionProps) {
   if (accounts.length === 0) {
     return (
       <section className="accounts-block" aria-label="Accounts">
@@ -28,7 +30,13 @@ export function AccountsSection({ accounts, onAdd, actions, busyId }: AccountsSe
     );
   }
   const renderRow = (account: Account) => (
-    <AccountRow key={account.id} account={account} busy={busyId === account.id} actions={actions} />
+    <AccountRow
+      key={account.id}
+      account={account}
+      busy={busyIds.has(account.id)}
+      error={actionError?.accountId === account.id ? actionError.message : undefined}
+      actions={actions}
+    />
   );
   const closed = closedAccounts(accounts);
   return (

@@ -6,6 +6,11 @@ import { hasErrorCode } from "../transactions/transactionErrors";
 import type { AccountRowActions } from "./AccountRow";
 import { messageFor } from "./format";
 
+export interface AccountActionError {
+  accountId: string;
+  message: string;
+}
+
 const REOPEN_CHANGED_MESSAGE = "This account was changed somewhere else. Check it and try again.";
 
 // Edit, close and reopen for the Accounts page. The list is replaced in place as each change saves.
@@ -13,20 +18,21 @@ export function useAccountActions(accounts: Loader<Account[]>) {
   const { state, reload, update } = accounts;
   const [editing, setEditing] = useState<Account | null>(null);
   const [closing, setClosing] = useState<Account | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const [actionError, setActionError] = useState<AccountActionError | null>(null);
   const [status, setStatus] = useState("");
-  // The account whose row has just moved: its menu takes focus once the list shows it.
+  // The account whose row moved, or whose reopen failed: its menu button takes focus once it is enabled in the list.
+  // (A browser drops focus from a button while it is disabled.)
   const focusIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const id = focusIdRef.current;
-    if (id === null) {
+    if (id === null || busyIds.has(id)) {
       return;
     }
     focusIdRef.current = null;
     document.getElementById(`account-${id}`)?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [state]);
+  }, [state, busyIds]);
 
   function replaceAccount(updated: Account) {
     update((list) => list.map((item) => (item.id === updated.id ? updated : item)));
@@ -39,7 +45,7 @@ export function useAccountActions(accounts: Loader<Account[]>) {
 
   async function reopen(account: Account) {
     startAction();
-    setBusyId(account.id);
+    setBusyIds((ids) => new Set([...ids, account.id]));
     try {
       const updated = await updateAccount(account.id, account.version, { is_active: true });
       focusIdRef.current = updated.id;
@@ -47,12 +53,13 @@ export function useAccountActions(accounts: Loader<Account[]>) {
       setStatus(`${updated.name} reopened.`);
     } catch (error) {
       const changed = hasErrorCode(error, "VERSION_CONFLICT");
-      setActionError(changed ? REOPEN_CHANGED_MESSAGE : messageFor(error));
+      focusIdRef.current = account.id;
+      setActionError({ accountId: account.id, message: changed ? REOPEN_CHANGED_MESSAGE : messageFor(error) });
       if (changed) {
         reload();
       }
     } finally {
-      setBusyId(null);
+      setBusyIds((ids) => new Set([...ids].filter((id) => id !== account.id)));
     }
   }
 
@@ -72,7 +79,7 @@ export function useAccountActions(accounts: Loader<Account[]>) {
 
   return {
     rowActions,
-    busyId,
+    busyIds,
     actionError,
     status,
     editing,

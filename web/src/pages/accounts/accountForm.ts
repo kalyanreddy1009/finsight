@@ -35,6 +35,8 @@ export const EMPTY_ACCOUNT_FORM: AccountFormValues = {
 };
 
 const TEXT_MAX = 100;
+// The largest credit limit the server accepts, in paise.
+const CREDIT_LIMIT_MAX_MINOR = 10 ** 13;
 const DAY_PATTERN = /^\d{1,2}$/;
 const DAY_ERROR = "Enter a day from 1 to 31.";
 const FIRST_DAY = 1;
@@ -58,8 +60,11 @@ function cardFieldErrors(values: AccountFormValues, errors: AccountFormErrors): 
   const limitText = values.creditLimit.trim();
   const billingText = values.billingDay.trim();
   const dueText = values.dueDay.trim();
-  if (limitText !== "" && amountOf(limitText) === null) {
+  const limit = amountOf(limitText);
+  if (limitText !== "" && limit === null) {
     errors.creditLimit = "Enter the limit in rupees, such as 50000.";
+  } else if (limit !== null && limit > CREDIT_LIMIT_MAX_MINOR) {
+    errors.creditLimit = "Enter a smaller limit.";
   }
   if (billingText !== "" && dayOf(billingText) === null) {
     errors.billingDay = DAY_ERROR;
@@ -131,13 +136,14 @@ export function accountFormFor(account: Account): AccountFormValues {
 }
 
 // The fields that changed since the account was saved. A field left out of the body was cleared, so it is sent as null.
+// The form trims its text, so spaces around a saved name or institution do not count as a change.
 export function accountPatchBody(account: Account, body: AccountCreateBody): AccountPatch {
   const patch: AccountPatch = {};
-  if (body.name !== account.name) {
+  if (body.name !== account.name.trim()) {
     patch.name = body.name;
   }
   const institution = body.institution ?? null;
-  if (institution !== (account.institution || null)) {
+  if (institution !== (account.institution?.trim() || null)) {
     patch.institution = institution;
   }
   if (!isCardSubtype(account.account_subtype)) {

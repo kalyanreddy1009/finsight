@@ -119,6 +119,10 @@
   align-items: center;
 }
 
+.account-error {
+  grid-column: 2 / -1;
+}
+
 /* Card utilisation: a 4px bar, accent then warning from 30% then negative from 75%. The caption carries the number. */
 .util-track {
   --util-fill: var(--accent);

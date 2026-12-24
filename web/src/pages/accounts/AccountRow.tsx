@@ -13,10 +13,12 @@ interface AccountRowProps {
   account: Account;
   // True while this account's change is in flight: its menu is disabled.
   busy: boolean;
+  // Why the last action on this account failed.
+  error?: string;
   actions: AccountRowActions;
 }
 
-export function AccountRow({ account, busy, actions }: AccountRowProps) {
+export function AccountRow({ account, busy, error, actions }: AccountRowProps) {
   const utilisation = utilisationFor(account);
   const owed = isOwed(account);
   return (
@@ -40,6 +42,11 @@ export function AccountRow({ account, busy, actions }: AccountRowProps) {
         <div className={`util-track is-${utilisation.tone}`} aria-hidden="true">
           <div className="util-fill" style={{ transform: `scaleX(${utilisation.barPercent / 100})` }} />
         </div>
+      ) : null}
+      {error ? (
+        <p className="field-error account-error" role="alert">
+          {error}
+        </p>
       ) : null}
     </li>
   );

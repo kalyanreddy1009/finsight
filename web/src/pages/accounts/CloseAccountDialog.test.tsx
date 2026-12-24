@@ -43,8 +43,11 @@ function renderDialog(subject: Account) {
   const onClose = vi.fn();
   const onClosed = vi.fn();
   const onRefresh = vi.fn();
-  render(<CloseAccountDialog account={subject} onClose={onClose} onClosed={onClosed} onRefresh={onRefresh} />);
-  return { onClose, onClosed, onRefresh };
+  const dialogFor = (current: Account) => (
+    <CloseAccountDialog account={current} onClose={onClose} onClosed={onClosed} onRefresh={onRefresh} />
+  );
+  const view = render(dialogFor(subject));
+  return { onClose, onClosed, onRefresh, rerenderWith: (next: Account) => view.rerender(dialogFor(next)) };
 }
 
 describe("CloseAccountDialog", () => {
@@ -94,6 +97,34 @@ describe("CloseAccountDialog", () => {
     await user.click(screen.getByRole("button", { name: "Close Account" }));
 
     await waitFor(() => expect(onClosed).toHaveBeenCalledWith(closed));
+    expect(updateAccount).toHaveBeenCalledWith("a1", 3, { is_active: false });
+  });
+
+  it("shows the conflict message, reloads the accounts and stays open", async () => {
+    vi.mocked(updateAccount).mockRejectedValue(
+      new ApiError(409, "VERSION_CONFLICT", "The account was changed by someone else."),
+    );
+    const user = userEvent.setup();
+    const { onClosed, onRefresh } = renderDialog(account({}));
+
+    await user.click(screen.getByRole("button", { name: "Close Account" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This account was changed somewhere else. Close this window and open it again to see the latest details.",
+    );
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("keeps the version it opened with when a newer copy arrives", async () => {
+    vi.mocked(updateAccount).mockResolvedValue(account({ is_active: false, version: 5 }));
+    const user = userEvent.setup();
+    const { rerenderWith } = renderDialog(account({}));
+
+    rerenderWith(account({ version: 4 }));
+    await user.click(screen.getByRole("button", { name: "Close Account" }));
+
     expect(updateAccount).toHaveBeenCalledWith("a1", 3, { is_active: false });
   });
 

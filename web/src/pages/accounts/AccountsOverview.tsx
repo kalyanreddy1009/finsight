@@ -40,16 +40,12 @@ export function AccountsOverview() {
       {state.status === "ready" ? (
         <>
           {state.data.length > 0 ? <NetWorthSection accounts={state.data} /> : null}
-          {actions.actionError ? (
-            <p className="field-error" role="alert">
-              {actions.actionError}
-            </p>
-          ) : null}
           <AccountsSection
             accounts={state.data}
             onAdd={() => setAddOpen(true)}
             actions={actions.rowActions}
-            busyId={actions.busyId}
+            busyIds={actions.busyIds}
+            actionError={actions.actionError}
           />
           <SplitsSection accounts={state.data} />
           <StatementsSection accounts={state.data} />

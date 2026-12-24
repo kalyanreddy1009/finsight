@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -446,16 +446,66 @@ describe("edit, close and reopen", () => {
     expect(screen.queryByRole("heading", { name: "Closed" })).toBeNull();
   });
 
-  it("shows an alert and leaves the account closed when reopening fails", async () => {
+  it("shows the failure in the account's own row and gives its menu focus back", async () => {
     vi.mocked(listAccounts).mockResolvedValue([bankAccount, dormantAccount]);
-    vi.mocked(updateAccount).mockRejectedValue(new ApiError(500, "INTERNAL", "Could not reopen the account."));
+    let fail: (reason: Error) => void = () => undefined;
+    vi.mocked(updateAccount).mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
     const user = userEvent.setup();
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "More actions for Dormant Savings" }));
     await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    const menuButton = screen.getByRole("button", { name: "More actions for Dormant Savings" });
+    expect(menuButton.hasAttribute("disabled")).toBe(true);
+    // Browsers drop focus from a button that becomes disabled; jsdom keeps it.
+    act(() => menuButton.blur());
+    await act(async () => fail(new ApiError(500, "INTERNAL", "Could not reopen the account.")));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("Could not reopen the account.");
-    expect(sectionOf("Closed").textContent).toContain("Dormant Savings");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Could not reopen the account.");
+    expect(alert.closest("li")?.textContent).toContain("Dormant Savings");
+    expect(sectionOf("Closed").contains(alert)).toBe(true);
+    expect(document.activeElement).toBe(menuButton);
+  });
+
+  it("reloads the accounts when the reopened account was changed somewhere else", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([bankAccount, dormantAccount]);
+    vi.mocked(updateAccount).mockRejectedValue(new ApiError(409, "VERSION_CONFLICT", "Changed."));
+    const user = userEvent.setup();
+    renderPage();
+    const menuButton = await screen.findByRole("button", { name: "More actions for Dormant Savings" });
+    const loads = vi.mocked(listAccounts).mock.calls.length;
+
+    await user.click(menuButton);
+    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This account was changed somewhere else. Check it and try again.",
+    );
+    await waitFor(() => expect(vi.mocked(listAccounts).mock.calls.length).toBe(loads + 1));
+  });
+
+  it("keeps a row disabled until its own reopen finishes", async () => {
+    const second = { ...dormantAccount, id: "d2", name: "Spare Savings" };
+    vi.mocked(listAccounts).mockResolvedValue([dormantAccount, second]);
+    const finish = new Map<string, (saved: Account) => void>();
+    vi.mocked(updateAccount).mockImplementation((id) => new Promise((resolve) => void finish.set(id, resolve)));
+    const user = userEvent.setup();
+    renderPage();
+    for (const name of ["Dormant Savings", "Spare Savings"]) {
+      await user.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
+      await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    }
+    const isDisabled = (name: string) =>
+      screen.getByRole("button", { name: `More actions for ${name}` }).hasAttribute("disabled");
+    expect([isDisabled("Dormant Savings"), isDisabled("Spare Savings")]).toEqual([true, true]);
+
+    await act(async () => finish.get("d2")?.({ ...second, is_active: true, version: 2 }));
+
+    expect([isDisabled("Dormant Savings"), isDisabled("Spare Savings")]).toEqual([true, false]);
   });
 });
