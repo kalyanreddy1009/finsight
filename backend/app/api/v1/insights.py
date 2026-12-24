@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import ClockDep, Conn, DeviceId
 from app.api.envelope import ok
-from app.finance import insights
+from app.finance import category_rollups, insights
 
 router = APIRouter(prefix="/insights", tags=["insights"])
 
@@ -19,3 +19,13 @@ async def summary(
     months: Annotated[int, Query(ge=1, le=insights.MAX_MONTHS)] = insights.DEFAULT_MONTHS,
 ) -> dict:
     return ok(insights.spending_summary(conn, clock().date(), months))
+
+
+@router.get("/categories")
+async def categories(
+    conn: Conn,
+    clock: ClockDep,
+    _: DeviceId,
+    months: Annotated[int, Query(ge=1, le=category_rollups.MAX_MONTHS)] = category_rollups.DEFAULT_MONTHS,
+) -> dict:
+    return ok(category_rollups.monthly_totals(conn, clock().date(), months))

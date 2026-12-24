@@ -540,7 +540,7 @@ def test_migration_0014_keeps_the_dates_of_existing_bills(tmp_path: Path) -> Non
         "is_active) VALUES ('r1', 'm1', 'c1', 10000, 10000, 'MONTHLY', 10, '2026-08-10', 1, 1)"
     )
     conn.commit()
-    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0014_used_bill_payments"]
+    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0014_used_bill_payments", "0015_category_rollups"]
     dates = conn.execute("SELECT next_expected_date FROM recurring_rules").fetchall()
     used = conn.execute("SELECT COUNT(*) FROM used_bill_payments").fetchone()
     conn.close()

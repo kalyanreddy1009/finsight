@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 91 | 36 | 42 | 13 |
+| SPEC (architecture spec §1-§13) | 92 | 36 | 41 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -142,7 +142,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-6.2.14 | Recurring rules | Done | backend/app/database/migrations/0001_initial.sql:232; backend/app/finance/plan_queries.py:314 | |
 | SPEC-6.2.15 | Investment holdings table | Not done | backend/app/database/migrations/0001_initial.sql:249; `grep -rn "investment_holdings" backend/app` finds nothing | Table exists, unused. |
 | SPEC-6.2.16 | Financial goals | Done | backend/app/database/migrations/0001_initial.sql:266; backend/app/finance/plan_queries.py:256; backend/app/api/v1/goals.py:36 | |
-| SPEC-6.2.17 | Monthly category rollups | Not done | backend/app/database/migrations/0001_initial.sql:282; `grep -rn "monthly_category_rollups" backend/app` finds nothing | Table exists, never written. |
+| SPEC-6.2.17 | Monthly category rollups | Done | backend/app/database/migrations/0015_category_rollups.sql:44 (trigger), :19 (backfill); backend/app/finance/category_rollups.py:66 (mismatches), :71 (monthly_totals); backend/app/api/v1/insights.py:24; backend/app/finance/ledger_service.py:638; backend/tests/test_category_rollups.py::test_backfill_from_migration_0014_matches_a_fresh_calculation | reimbursement_credit_minor is always 0 by design: money owed by others is booked to a separate account. |
 | SPEC-6.2.18 | AI request and insight audit rows | Done | backend/app/ai/assistant.py:217; backend/app/ai/assistant.py:239; backend/tests/test_api_ai.py::test_chat_writes_one_audit_row_without_question_or_answer | |
 | SPEC-6.2.19 | Monotonic server changelog for sync | Out of scope | CLAUDE.md:16-19 | Sync is deferred. |
 
@@ -166,7 +166,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-7.1.14 | Transfer, card settlement and refund pairing within ±3 days | Done | backend/app/ingestion/transfer_scoring.py:13; backend/tests/test_transfer_matching.py::test_bank_debit_then_card_credit_books_one_card_settlement | |
 | SPEC-7.1.15 | Confidence-tiered routing to review | Done | backend/app/ingestion/pipeline.py:266; backend/tests/test_statement_commit.py::test_commit_refused_while_rows_pending | |
 | SPEC-7.1.16 | Commit runs in one BEGIN IMMEDIATE transaction | Done | backend/app/ingestion/statement_commit.py:47; backend/app/database/session.py:84; backend/tests/test_statement_commit.py::test_failure_midway_rolls_everything_back | |
-| SPEC-7.1.17 | Rollups and changelog published at commit | Partial | backend/app/ingestion/statement_commit.py:311 | Balance snapshots are written. Category rollups and changelog are not. |
+| SPEC-7.1.17 | Rollups and changelog published at commit | Partial | backend/app/ingestion/statement_commit.py:311; backend/app/database/migrations/0015_category_rollups.sql:44 | Balance snapshots and category rollups are written at commit. The sync changelog is not built. |
 
 ## §8 Financial engines
 
@@ -313,7 +313,7 @@ Backend
 - SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
 - SPEC-5.4.2 / SPEC-7.1.7: bank parsers for SBI, HDFC, ICICI, Axis; PDF parsing (SPEC-3.1.5).
 - SPEC-7.1.8: stitch continuation lines in descriptions.
-- SPEC-6.2.17 / SPEC-7.1.17: write monthly category rollups.
+- SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 - SPEC-5.8.2: discretionary and mandatory spend ratio.
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.

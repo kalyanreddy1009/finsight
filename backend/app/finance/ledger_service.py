@@ -16,6 +16,7 @@ from datetime import date
 
 from app.database import seed
 from app.database.session import transaction
+from app.finance import category_rollups
 from app.finance.tax_rules import suggest_section
 
 _FUNDING_CLASSES = ("ASSET", "LIABILITY")
@@ -90,6 +91,7 @@ class IntegrityReport:
     global_sum_minor: int
     unbalanced_entry_ids: tuple[str, ...]
     accounts_with_stale_cached_balance: tuple[str, ...]
+    stale_category_rollups: tuple[tuple[str, str], ...] = ()
 
     @property
     def is_clean(self) -> bool:
@@ -97,6 +99,7 @@ class IntegrityReport:
             self.global_sum_minor == 0
             and not self.unbalanced_entry_ids
             and not self.accounts_with_stale_cached_balance
+            and not self.stale_category_rollups
         )
 
 
@@ -632,6 +635,7 @@ class LedgerService:
             global_sum_minor=int(total),
             unbalanced_entry_ids=tuple(r["id"] for r in unbalanced),
             accounts_with_stale_cached_balance=tuple(r["id"] for r in stale),
+            stale_category_rollups=category_rollups.mismatches(self.conn),
         )
 
     # ----------------------------------------------------------------- posting
