@@ -31,7 +31,7 @@ DAY = date(2026, 11, 12)
 STATEMENT_DAY = date(2026, 3, 10)
 BAKERY = upi("222222222222", "BAKERY CORNER", "bakery@ybl")
 EDITS = ("split_change", "refund", "reversal", "recategorize")
-OPS = ("expense", "split", "refund", "reversal", "recategorize", "split_change", "transfer", "income")
+OPS = ("expense", "split", "refund_reversal", "transfer", "income", *EDITS)
 
 
 @dataclass(frozen=True)
@@ -237,6 +237,8 @@ def post_varied_entries(w: World) -> None:
     )
     first = expense(w, "e1", 50_000)
     refund(w, first, 20_000, "r1")
+    returned = refund(w, first, 5_000, "r2")
+    reverse(w, returned, "rev-r2", date(2026, 12, 3))
     third = expense(w, "e3", 30_000)
     reverse(w, third, "rev3")
     fourth = expense(w, "e4", 70_000)
@@ -264,7 +266,9 @@ def test_backfill_from_migration_0014_matches_a_fresh_calculation(tmp_path: Path
     assert all_rollups(conn) == []
     assert apply_migrations(conn, MIGRATIONS_DIR) == ["0015_category_rollups"]
     assert category_rollups.mismatches(conn) == ()
-    assert rollup(conn, "2026-11", w.dining) == (50_000, 20_000, 0, 30_000, 6)
+    assert rollup(conn, "2026-11", w.dining) == (50_000, 25_000, 0, 25_000, 7)
+    assert rollup(conn, "2026-12", w.dining) == (0, -5_000, 0, 5_000, 1)
+    assert rollup(conn, "2026-11", w.groceries) == (170_000, 0, 0, 170_000, 3)
     conn.close()
 
 
@@ -299,10 +303,12 @@ def test_verify_integrity_reports_an_extra_rollup(w: World) -> None:
 # ------------------------------------------------------------------ randomised
 
 
-def random_operation(w: World, rng: random.Random, index: int, expenses: list[str]) -> tuple[str, bool]:
+def random_operation(
+    w: World, rng: random.Random, index: int, expenses: list[str], refunds: list[str]
+) -> tuple[str, bool]:
     """Attempt one random operation; return (kind, accepted). Ledger refusals are expected."""
     op = rng.choice(OPS)
-    if op in EDITS and not expenses:
+    if (op in EDITS and not expenses) or (op == "refund_reversal" and not refunds):
         op = "expense"
     key_ = f"op-{index}"
     day = date(2026, 9, 1) + timedelta(days=rng.randrange(91))
@@ -315,7 +321,9 @@ def random_operation(w: World, rng: random.Random, index: int, expenses: list[st
             specs = [SplitShareSpec("Asha", None, rng.randint(1_000, amount // 2))]
             expenses.append(expense(w, key_, amount, rng.choice([w.dining, w.groceries]), day, splits=specs))
         elif op == "refund":
-            refund(w, target, rng.randint(1, 5_000), key_, day)
+            refunds.append(refund(w, target, rng.randint(1, 5_000), key_, day))
+        elif op == "refund_reversal":
+            reverse(w, refunds.pop(), key_, day)
         elif op == "reversal":
             reverse(w, target, key_, day)
         elif op == "recategorize":
@@ -340,7 +348,8 @@ def random_operation(w: World, rng: random.Random, index: int, expenses: list[st
 def test_two_hundred_random_operations_keep_the_table_exact(w: World) -> None:
     rng = random.Random(20261224)
     expenses: list[str] = []
-    outcomes = [random_operation(w, rng, index, expenses) for index in range(200)]
+    refunds: list[str] = []
+    outcomes = [random_operation(w, rng, index, expenses, refunds) for index in range(200)]
     accepted = Counter(op for op, ok in outcomes if ok)
     assert set(accepted) == set(OPS)
     assert sum(accepted.values()) > 120
@@ -364,10 +373,6 @@ def categories_data(env: ApiEnv, months: str | None = None) -> dict:
     return response.json()["data"]
 
 
-def month_keys(*keys: str) -> list[str]:
-    return list(keys)
-
-
 def test_categories_requires_authentication(env: ApiEnv) -> None:
     assert env.anon.get(f"{API}/insights/categories").status_code == 401
 
@@ -384,7 +389,7 @@ def test_categories_rejects_out_of_range_months(env: ApiEnv, months: str) -> Non
 
 def test_categories_empty_ledger(env: ApiEnv) -> None:
     data = categories_data(env)
-    assert data["months"] == month_keys("2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11")
+    assert data["months"] == ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
     assert data["categories"] == []
 
 

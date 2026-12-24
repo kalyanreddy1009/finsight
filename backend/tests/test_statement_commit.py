@@ -171,6 +171,8 @@ def test_provisional_upgrade_keeps_notes_and_splits(conn, account, store, food):
     approve_pending(conn, result.statement_id)
     commit_statement(conn, result.statement_id, idempotency_key="k")
 
+    totals = conn.execute("SELECT category_id, net_expense_minor, tx_count FROM monthly_category_rollups")
+    assert [tuple(row) for row in totals] == [(food, 3_000, 1)]
     tx = conn.execute("SELECT * FROM transactions WHERE id = ?", (prov,)).fetchone()
     assert (tx["statement_id"], tx["review_status"], tx["notes"], tx["version"]) == (
         result.statement_id, "USER_APPROVED", "dinner", 2,

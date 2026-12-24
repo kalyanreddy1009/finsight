@@ -3,7 +3,8 @@
 -- ============================================================================
 -- monthly_category_rollups (0001) is written when an entry is posted. The trigger below runs on the
 -- DRAFT -> POSTED update that every posting path ends with. Posted entries are frozen, so a row changes
--- only when a new entry posts. The rules match app/finance/category_rollups.py, which checks the table.
+-- only when a new entry posts. No app code deletes entries. The schema lets a provisional one be deleted,
+-- so code that ever does that must also lower the row here. The rules match app/finance/category_rollups.py, which checks the table.
 --   * An expense line is a line on an EXPENSE account that is a category's ledger account. A split
 --     expense books only the owner's share there, so only that share counts.
 --   * A REFUND, and a REVERSAL of a REFUND, adds minus its signed sum to refund_credit_minor.
