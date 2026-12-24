@@ -857,6 +857,9 @@ class LedgerService:
             return "NONE"
         if category["default_tax_section"] != "NONE":
             return category["default_tax_section"]
+        if tx.review_status == "SUPERSEDED":
+            # A reversal row only ever takes its category default; it is never text-tagged.
+            return "NONE"
         merchant_name = None
         if meta.merchant_id is not None:
             merchant = self.conn.execute(

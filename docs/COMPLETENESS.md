@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 86 | 39 | 44 | 13 |
+| SPEC (architecture spec §1-§13) | 87 | 38 | 44 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -39,7 +39,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.1 | Per-account AES-256-GCM encrypted PDF password rule | Partial | backend/app/ingestion/password_vault.py:17; backend/app/database/migrations/0001_initial.sql:50; backend/tests/test_password_vault.py::test_encrypted_password_round_trips_through_vault | Vault and column exist. No API writes `encrypted_pdf_password`; `backend/app/finance/queries.py:28` excludes it from reads. |
 | SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Not done | `grep -rn "open_and_unlock_pdf\|PDFPasswordVault" backend/app` finds only backend/app/ingestion/password_vault.py | No caller. PDFs are rejected with NO_PARSER (backend/app/ingestion/pipeline.py:475). |
 | SPEC-2.1.3 | P2P split routes friend shares to a receivable; settlement links an incoming credit | Done | backend/app/finance/ledger_service.py:197; backend/app/finance/ledger_service.py:424; backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | Settlement is a user-initiated link (backend/app/api/v1/splits.py:20), not automatic UPI matching. |
-| SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Partial | backend/app/finance/plan_queries.py:377; backend/tests/test_api_plan.py::test_new_expense_takes_the_default_tax_section_of_its_category | Only the category default and manual tags exist. No rule-based auto-tagging was found. |
+| SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Done | backend/app/finance/tax_rules.py; backend/tests/test_tax_rules.py | New expenses only. Clear phrases only; general medical and school charges are not tagged. |
 | SPEC-2.1.5 | One-tap financial-year tax summary export | Partial | backend/app/api/v1/tax.py (`tax_summary_export`); backend/app/finance/tax_export.py | The API returns the CSV. The web app has no export button yet. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
 | SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md:28 lists it as not built. |
@@ -320,7 +320,6 @@ Backend
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
 - SPEC-11.14: idempotency on AI routes.
-- SPEC-2.1.4: automatic tax tagging.
 - SPEC-5.1.2: device public-key registration.
 - SPEC-4.1.2: rate limiting beyond login.
 

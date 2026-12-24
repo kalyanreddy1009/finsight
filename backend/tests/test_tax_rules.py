@@ -4,11 +4,14 @@ from datetime import date
 
 import pytest
 
-from app.finance import chart
+from app.finance import chart, plan_queries
 from app.finance.ledger_service import LedgerService
 from app.finance.tax_rules import suggest_section
+from app.ingestion import card_emi
 
 DAY = date(2026, 11, 12)
+YEAR_START = date(2026, 1, 1)
+YEAR_END = date(2026, 12, 31)
 
 
 @pytest.mark.parametrize(
@@ -18,39 +21,45 @@ DAY = date(2026, 11, 12)
         ("MEDICLAIM renewal", "80D"),
         ("medical-insurance", "80D"),
         ("STAR  HEALTH", "80D"),
+        ("star health", "80D"),
+        ("STAR HEALTH AND ALLIED INSURANCE", "80D"),
         ("Niva Bupa", "80D"),
-        ("care_health policy", "80D"),
+        ("care_health", "80D"),
+        ("CARE HEALTH INSURANCE LTD", "80D"),
         ("Aditya Birla Health", "80D"),
+        ("ADITYA BIRLA HEALTH INSURANCE", "80D"),
         ("preventive health checkup", "80D"),
         ("Preventive Health Check-Up", "80D"),
         ("NPS", "80CCD"),
         ("nps-contribution", "80CCD"),
+        ("NPS CONTRIBUTION TIER 1", "80CCD"),
+        ("NPS TRUST", "80CCD"),
+        ("ENPS", "80CCD"),
         ("National Pension System", "80CCD"),
         ("PPF", "80C"),
+        ("PPF deposit", "80C"),
         ("public provident fund", "80C"),
         ("ELSS", "80C"),
-        ("Tax Saver FD", "80C"),
         ("Sukanya Samriddhi", "80C"),
         ("life insurance", "80C"),
         ("term insurance", "80C"),
+        ("MAX LIFE INSURANCE", "80C"),
+        ("max life", "80C"),
         ("LIC PREMIUM", "80C"),
         ("lic-premium", "80C"),
         ("lic  premium", "80C"),
         ("LIC OF INDIA", "80C"),
         ("SBI Life", "80C"),
         ("HDFC Life", "80C"),
-        ("Max Life", "80C"),
         ("ICICI Pru Life", "80C"),
         ("ICICI Prudential Life", "80C"),
         ("tuition fee", "80C"),
-        ("Tuition Fees", "80C"),
-        ("school fee", "80C"),
-        ("School-Fees", "80C"),
+        ("TUITION FEE Q2", "80C"),
+        ("Tuition-Fees", "80C"),
         ("house rent", "HRA"),
         ("Home Rent", "HRA"),
         ("flat rent", "HRA"),
-        ("ROOM RENT", "HRA"),
-        ("monthly rent", "HRA"),
+        ("HOUSE RENT MARCH", "HRA"),
         ("rent", "HRA"),
         ("RENT", "HRA"),
         ("Rent!", "HRA"),
@@ -71,10 +80,51 @@ def test_positive_phrase_gets_its_section(text: str, section: str) -> None:
         "CURRENT BILL",
         "MOTOR INSURANCE",
         "INSURANCE",
+        "NPS SCHOOL FEE TERM 2",
+        "NATIONAL PUBLIC SCHOOL NPS-BUS FEE",
+        "NPS FUELS",
+        "NPS TOLL PLAZA",
+        "NPS SURVEY TOOL",
+        "ECS RETURN CHARGES HDFC LIFE",
+        "NACH RTN CHG SBI LIFE",
+        "GST ON EMI INTEREST HDFC LIFE",
+        "PROCESSING FEE HDFC LIFE",
+        "LIC OF INDIA LOAN INTEREST",
+        "SBI LIFE LOAN REPAYMENT",
+        "STAR HEALTH CARE PHARMACY",
+        "CITY CARE HEALTH CLINIC",
+        "NEW STAR HEALTH CLUB GYM",
+        "MAX LIFE CARE HOSPITAL",
+        "APOLLO HOSPITAL ROOM RENT CHARGES",
+        "MONTHLY RENT FURNITURE",
+        "MONTHLY RENT LAPTOP",
+        "FLAT RENT DEPOSIT",
+        "LONG TERM INSURANCE TWO WHEELER",
+        "SHORT TERM INSURANCE TRAVEL",
+        "MEDICAL INSURANCE TRAVEL",
+        "PET HEALTH INSURANCE",
+        "DRIVING SCHOOL FEE",
+        "MUSIC TUITION FEE",
+        "SCHOOL FEE BUS TRANSPORT",
     ],
 )
 def test_near_miss_text_is_not_tagged(text: str) -> None:
     assert suggest_section([text]) == "NONE"
+
+
+def test_one_blocked_word_in_any_text_blocks_the_whole_call() -> None:
+    assert suggest_section(["PPF", "interest"]) == "NONE"
+    assert suggest_section(["star health", "pharmacy"]) == "NONE"
+
+
+def test_deposit_does_not_block_a_clear_80c_phrase() -> None:
+    assert suggest_section(["PPF deposit"]) == "80C"
+
+
+def test_deposit_furniture_or_appliance_suppresses_an_hra_match() -> None:
+    assert suggest_section(["house rent", "deposit"]) == "NONE"
+    assert suggest_section(["rent", "appliance"]) == "NONE"
+    assert suggest_section(["rent", "furniture"]) == "NONE"
 
 
 def test_80d_wins_over_80c_when_they_appear_in_different_texts() -> None:
@@ -82,8 +132,8 @@ def test_80d_wins_over_80c_when_they_appear_in_different_texts() -> None:
 
 
 def test_section_order_is_80d_then_80ccd_then_80c_then_hra() -> None:
-    assert suggest_section(["monthly rent", "PPF", "NPS"]) == "80CCD"
-    assert suggest_section(["monthly rent", "PPF"]) == "80C"
+    assert suggest_section(["house rent", "PPF", "NPS"]) == "80CCD"
+    assert suggest_section(["house rent", "PPF"]) == "80C"
 
 
 def test_phrase_split_across_two_texts_does_not_match() -> None:
@@ -133,6 +183,10 @@ def tax_of(conn: sqlite3.Connection, tx_id: str) -> str:
     return conn.execute("SELECT tax_section FROM transactions WHERE id = ?", (tx_id,)).fetchone()[0]
 
 
+def entry_of(conn: sqlite3.Connection, tx_id: str) -> str:
+    return conn.execute("SELECT journal_entry_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()[0]
+
+
 def record(
     ledger: LedgerService,
     accounts: tuple[str, str],
@@ -155,6 +209,14 @@ def test_expense_is_tagged_from_its_description(
 ) -> None:
     dining = make_category(conn, "Dining")
     tx = record(ledger, accounts, dining, "k1", description="PPF deposit")
+    assert tax_of(conn, tx) == "80C"
+
+
+def test_expense_is_tagged_from_its_clean_description_alone(
+    conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
+) -> None:
+    dining = make_category(conn, "Dining")
+    tx = record(ledger, accounts, dining, "k1", description="UPI/4471/payment", clean_description="PPF")
     assert tax_of(conn, tx) == "80C"
 
 
@@ -191,6 +253,25 @@ def test_unmatched_expense_is_none(
     assert tax_of(conn, tx) == "NONE"
 
 
+def test_emi_interest_row_naming_a_life_insurer_stays_none(
+    conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
+) -> None:
+    card = chart.create_account(
+        conn, name="Card", account_class="LIABILITY", account_subtype="CREDIT_CARD", credit_limit_minor=10**7
+    )
+    tx = card_emi.post_emi_row(
+        conn,
+        ledger,
+        card_id=card,
+        kind=card_emi.EMI_INTEREST,
+        amount_minor=4_000,
+        tx_date=DAY,
+        key="emi1",
+        meta={"description": "EMI INTEREST HDFC LIFE"},
+    )
+    assert tax_of(conn, tx) == "NONE"
+
+
 def test_income_with_tax_text_is_none(
     conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
 ) -> None:
@@ -220,11 +301,10 @@ def test_transfer_with_tax_text_is_none(
     assert tax_of(conn, tx) == "NONE"
 
 
-def test_reversal_row_takes_the_category_default_as_before(
+def test_reversal_row_takes_only_the_category_default(
     conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
 ) -> None:
-    # Before this change a reversal row got its category's default_tax_section, and nothing else.
-    # The reversal carries no description or merchant, so a text rule cannot tag it.
+    # A reversal row (SUPERSEDED) takes its category's default section and is never text-tagged.
     dining = make_category(conn, "Dining")
     insurance = make_category(conn, "Insurance", tax="80D")
     tagged = record(ledger, accounts, dining, "k1", description="PPF deposit")
@@ -240,8 +320,29 @@ def test_reversal_row_takes_the_category_default_as_before(
     assert tax_of(conn, rev_plain) == "80D"
 
 
-def entry_of(conn: sqlite3.Connection, tx_id: str) -> str:
-    return conn.execute("SELECT journal_entry_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()[0]
+def test_reversing_an_expense_in_a_rent_category_gives_a_none_reversal_row(
+    conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
+) -> None:
+    rent = make_category(conn, "Rent")
+    original = record(ledger, accounts, rent, "k1", description="March")
+    assert tax_of(conn, original) == "HRA"
+    reversal = ledger.reverse_entry(
+        journal_entry_id=entry_of(conn, original), entry_date=DAY, idempotency_key="r1"
+    )
+    assert tax_of(conn, reversal) == "NONE"
+
+
+def test_reversed_auto_tagged_expense_is_absent_from_totals_and_items(
+    conn: sqlite3.Connection, ledger: LedgerService, accounts: tuple[str, str]
+) -> None:
+    dining = make_category(conn, "Dining")
+    tx = record(ledger, accounts, dining, "k1", description="PPF deposit")
+    assert plan_queries.tax_section_totals(conn, YEAR_START, YEAR_END) == [
+        {"tax_section": "80C", "total_minor": 50_000, "transaction_count": 1}
+    ]
+    ledger.reverse_entry(journal_entry_id=entry_of(conn, tx), entry_date=DAY, idempotency_key="r1")
+    assert plan_queries.tax_section_totals(conn, YEAR_START, YEAR_END) == []
+    assert plan_queries.tax_items(conn, YEAR_START, YEAR_END) == []
 
 
 def test_replay_keeps_a_tag_the_user_set_to_none(
