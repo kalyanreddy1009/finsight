@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 98 | 31 | 40 | 13 |
+| SPEC (architecture spec §1-§13) | 99 | 30 | 40 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -202,7 +202,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.7 | Receipt or statement link viewer | Not done | `grep -rn -i "receipt" web/src` finds nothing | |
 | SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
 | SPEC-10.1.9 | Billing-cycle grace-period countdown | Not done | `grep -rn -i "grace\|countdown" web/src` finds nothing | |
-| SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Partial | web/src/pages/plan/BillList.tsx:141 | Price-creep badge exists. No calendar view. |
+| SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Done | backend/app/finance/bill_calendar.py; backend/app/api/v1/recurring.py (`bill_calendar`); web/src/pages/plan/BillCalendar.tsx; web/src/pages/plan/PriceCreepBadge.tsx; backend/tests/test_api_bill_calendar.py; web/src/pages/plan/BillCalendar.test.tsx | Current month to 12 months ahead. Past months are not shown: the calendar lists dues, not payment history. |
 | SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Not done | no portfolio screen (see SPEC-2.1.7) | |
 | SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
 | SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
@@ -328,7 +328,6 @@ Web
 - UIV3-4.5: "Overspent" state in the income line.
 - SPEC-10.1.4: statement upload accepts CSV only.
 - SPEC-10.1.7 / SPEC-10.1.9 / SPEC-10.1.11: receipt viewer, grace countdown, portfolio screen.
-- SPEC-10.1.10: renewal calendar view.
 - UIV3-9.3: screen checks at four widths.
 
 Security

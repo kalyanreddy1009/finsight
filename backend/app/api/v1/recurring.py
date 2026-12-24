@@ -2,13 +2,15 @@
 
 import sqlite3
 from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.api.deps import ClockDep, Conn, DeviceId
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import RecurringAdvanceIn, RecurringIn, RecurringPatchIn
+from app.finance import bill_calendar as renewals
 from app.finance import plan_queries as plan
 from app.finance import recurring_detector as detector
 
@@ -30,6 +32,29 @@ def _require_rule(conn: sqlite3.Connection, rule_id: str, today: date) -> plan.R
 @router.get("")
 async def list_recurring(conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
     return ok(plan.list_recurring(conn, clock().date()))
+
+
+MONTHS_PER_YEAR = 12
+CalendarMonth = Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+
+
+def _requested_month(month: str | None, today: date) -> date:
+    """The first day of the month asked for, defaulting to the clock's month."""
+    if month is None:
+        return today.replace(day=1)
+    year, number = (int(part) for part in month.split("-"))
+    distance = (year - today.year) * MONTHS_PER_YEAR + number - today.month
+    if distance < 0:
+        raise ApiError(422, "VALIDATION_ERROR", "Choose this month or a later one.")
+    if distance > renewals.MONTHS_AHEAD:
+        raise ApiError(422, "VALIDATION_ERROR", "Choose a month within the next 12 months.")
+    return date(year, number, 1)
+
+
+@router.get("/calendar")
+async def bill_calendar(conn: Conn, clock: ClockDep, _: DeviceId, month: CalendarMonth = None) -> dict:
+    today = clock().date()
+    return ok(renewals.read_calendar(conn, _requested_month(month, today), today))
 
 
 @router.post("", status_code=201)

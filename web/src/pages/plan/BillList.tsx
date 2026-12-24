@@ -5,6 +5,7 @@ import { Money } from "../../components/Money";
 import { formatMinor } from "../../lib/money";
 import { groupBills } from "./billForm";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { PriceCreepBadge } from "./PriceCreepBadge";
 import { daysUntil, formatPlanDate, formatShortDate, frequencyLabel } from "./planFormat";
 
 export interface BillListActions {
@@ -52,19 +53,6 @@ export function BillList({ rules, busyId, confirmId, actions }: BillListProps) {
   );
 }
 
-const BPS_PER_PERCENT = 100;
-const ONE_DECIMAL_BELOW_PERCENT = 10;
-
-// 1200 bps reads "12%"; 550 bps reads "5.5%"; 501 bps reads "5.1%". Below 10%, one decimal rounded up
-// to the tenth, so the label never reads lower than the real rise. No trailing ".0" (500 bps reads "5%").
-function riseLabel(bps: number): string {
-  const percent = bps / BPS_PER_PERCENT;
-  if (percent < ONE_DECIMAL_BELOW_PERCENT) {
-    return `${Math.ceil(bps / 10) / 10}%`;
-  }
-  return `${Math.round(percent)}%`;
-}
-
 // Absent or null fields (older backend) mean the earlier charge is unknown.
 function lastChargeText(rule: RecurringRule): string | null {
   const charge = rule.latest_charge_minor ?? null;
@@ -75,7 +63,6 @@ function lastChargeText(rule: RecurringRule): string | null {
 }
 
 interface PriceCreep {
-  badge: string;
   lastCharged: string | null;
 }
 
@@ -84,11 +71,7 @@ function priceCreepFor(rule: RecurringRule): PriceCreep | null {
   if (rule.is_price_creep !== true) {
     return null;
   }
-  const bps = rule.price_change_bps ?? null;
-  return {
-    badge: bps === null ? "Price up" : `Up ${riseLabel(bps)}`,
-    lastCharged: lastChargeText(rule),
-  };
+  return { lastCharged: lastChargeText(rule) };
 }
 
 function dueLabel(rule: RecurringRule, overdue: boolean, soon: boolean): string {
@@ -97,14 +80,6 @@ function dueLabel(rule: RecurringRule, overdue: boolean, soon: boolean): string 
     return `${base}, overdue`;
   }
   return soon ? `${base}, due soon` : base;
-}
-
-function UpArrowIcon() {
-  return (
-    <svg className="plan-creep-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M12 19V5M6 11l6-6 6 6" />
-    </svg>
-  );
 }
 
 interface BillRowProps {
@@ -133,12 +108,7 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
         <p className="caption plan-bill-meta">
           {overdue ? <span className="plan-overdue" aria-hidden="true">Overdue</span> : null}
           <span>{meta}</span>
-          {creep ? (
-            <span className="plan-creep">
-              <UpArrowIcon />
-              {creep.badge}
-            </span>
-          ) : null}
+          {creep ? <PriceCreepBadge priceChangeBps={rule.price_change_bps ?? null} /> : null}
           {rule.is_mandatory ? null : <span className="plan-tag">Optional</span>}
         </p>
       </div>

@@ -94,3 +94,36 @@ export async function listRecurringSuggestions(): Promise<RecurringSuggestion[]>
 export async function dismissRecurringSuggestion(merchantId: string): Promise<void> {
   await request<unknown>("POST", `/recurring/suggestions/${encodeURIComponent(merchantId)}/dismiss`);
 }
+
+// One due date of a bill. A weekly bill appears once per week, so an occurrence is keyed by rule_id and due_date.
+export interface BillOccurrence {
+  rule_id: string;
+  merchant_name: string;
+  amount_minor: number;
+  frequency: RecurringFrequency;
+  // YYYY-MM-DD.
+  due_date: string;
+  is_overdue: boolean;
+  is_mandatory: boolean;
+  is_price_creep: boolean;
+  // Integer basis points, e.g. 1200 is +12%.
+  price_change_bps: number | null;
+}
+
+// Bills due in one month, plus bills from earlier that are still overdue. Items are already sorted by the backend.
+export interface BillCalendarResponse {
+  // YYYY-MM.
+  month: string;
+  // YYYY-MM-DD, the server's local today.
+  today: string;
+  total_minor: number;
+  items: BillOccurrence[];
+  overdue_items: BillOccurrence[];
+}
+
+// month is YYYY-MM. Omitted, the server returns the current month.
+export async function getBillCalendar(month?: string): Promise<BillCalendarResponse> {
+  const path = month === undefined ? "/recurring/calendar" : `/recurring/calendar?month=${encodeURIComponent(month)}`;
+  const { data } = await request<BillCalendarResponse>("GET", path);
+  return data;
+}

@@ -5,10 +5,12 @@ import {
   advanceRecurring,
   createRecurring,
   deleteRecurring,
+  getBillCalendar,
   listRecurring,
   listRecurringSuggestions,
   updateRecurring,
   type RecurringRule,
+  type RecurringSuggestion,
 } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
@@ -24,6 +26,7 @@ vi.mock("../../api/recurring", () => ({
   updateRecurring: vi.fn(),
   advanceRecurring: vi.fn(),
   deleteRecurring: vi.fn(),
+  getBillCalendar: vi.fn(),
 }));
 
 const categories: Category[] = [
@@ -391,5 +394,82 @@ describe("BillsSection overdue bills", () => {
     expect(rowOf("Soon Phone").querySelector(".plan-bill-meta")?.textContent).not.toContain("Overdue");
     expect(within(rowOf("Later Rent")).getByText("Due 20 Jan 2027")).toBeTruthy();
     expect(rowOf("Later Rent").querySelector(".plan-bill-meta")?.textContent).not.toContain("Overdue");
+  });
+});
+
+describe("BillsSection bill views", () => {
+  const suggestion: RecurringSuggestion = {
+    merchant_id: "m-spotify",
+    merchant_name: "Spotify",
+    category_id: "food",
+    category_name: "Food",
+    expected_amount_minor: 11900,
+    frequency: "MONTHLY",
+    occurrences: 3,
+    last_charge_date: "2026-11-02",
+    next_expected_date: "2026-12-02",
+  };
+  const emptyMonth = { month: "2026-12", today: "2026-12-24", total_minor: 0, items: [], overdue_items: [] };
+
+  function viewSwitch(): HTMLElement {
+    return screen.getByRole("group", { name: "Bills view" });
+  }
+
+  it("shows the List and Calendar switch only when there are bills", async () => {
+    vi.mocked(listRecurring).mockResolvedValue([]);
+    render(<BillsSection categories={categories} />);
+
+    expect(await screen.findByText("No recurring bills yet. Add a bill to see what is due next.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Bills view" })).toBeNull();
+  });
+
+  it("starts on the list with the List button pressed", async () => {
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    render(<BillsSection categories={categories} />);
+
+    await screen.findByText("Netflix");
+    expect(within(viewSwitch()).getByRole("button", { name: "List" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(viewSwitch()).getByRole("button", { name: "Calendar" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getAllByRole("button", { name: "Mark paid" }).length).toBeGreaterThan(0);
+  });
+
+  it("switches to the calendar, which loads the current month and hides the list and suggestions", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([suggestion]);
+    vi.mocked(getBillCalendar).mockResolvedValue(emptyMonth);
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Netflix");
+    expect(screen.getByText("Spotify")).toBeTruthy();
+
+    await user.click(within(viewSwitch()).getByRole("button", { name: "Calendar" }));
+
+    expect(within(viewSwitch()).getByRole("button", { name: "Calendar" }).getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByText(/^No bills due in /)).toBeTruthy();
+    expect(vi.mocked(getBillCalendar).mock.calls).toEqual([[undefined]]);
+    expect(screen.queryAllByRole("button", { name: "Mark paid" })).toHaveLength(0);
+    expect(screen.queryByText("Spotify")).toBeNull();
+
+    await user.click(within(viewSwitch()).getByRole("button", { name: "List" }));
+    expect(screen.getAllByRole("button", { name: "Mark paid" }).length).toBeGreaterThan(0);
+    expect(screen.getByText("Spotify")).toBeTruthy();
+  });
+
+  it("keeps the action error visible in both views", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurring).mockResolvedValue(rules);
+    vi.mocked(advanceRecurring).mockRejectedValue(new Error("boom"));
+    vi.mocked(getBillCalendar).mockResolvedValue(emptyMonth);
+    render(<BillsSection categories={categories} />);
+    await screen.findByText("Netflix");
+    await user.click(within(rowOf("Netflix")).getByRole("button", { name: "Mark paid" }));
+    expect(await screen.findByText("Could not mark this bill as paid. Try again.")).toBeTruthy();
+
+    await user.click(within(viewSwitch()).getByRole("button", { name: "Calendar" }));
+    expect(await screen.findByText(/^No bills due in /)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Could not mark this bill as paid. Try again.");
+
+    await user.click(within(viewSwitch()).getByRole("button", { name: "List" }));
+    expect(screen.getByRole("alert").textContent).toBe("Could not mark this bill as paid. Try again.");
   });
 });

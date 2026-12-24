@@ -322,6 +322,14 @@ def list_recurring(conn: sqlite3.Connection, today: date) -> list[Record]:
     return sorted(records, key=lambda record: (record["next_expected_date"], record["id"]))
 
 
+def list_bill_schedule(conn: sqlite3.Connection, today: date) -> list[Record]:
+    """The list_recurring rows plus expected_day_of_month, which projects the due dates of each bill."""
+    rows = conn.execute(RECURRING_SELECT).fetchall()
+    days = {row["id"]: row["expected_day_of_month"] for row in rows}
+    records = _with_price_creep(conn, rows, today)
+    return [{**record, "expected_day_of_month": days[record["id"]]} for record in records]
+
+
 def get_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Record | None:
     """One bill, read from the full list: a payment can settle only one of a merchant's bills."""
     return next((rule for rule in list_recurring(conn, today) if rule["id"] == rule_id), None)

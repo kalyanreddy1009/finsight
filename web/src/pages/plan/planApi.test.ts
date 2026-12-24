@@ -7,6 +7,7 @@ import {
   createRecurring,
   deleteRecurring,
   dismissRecurringSuggestion,
+  getBillCalendar,
   listRecurring,
   listRecurringSuggestions,
   updateRecurring,
@@ -100,5 +101,17 @@ describe("recurring suggestions api", () => {
   it("encodes a merchant id that contains reserved characters", async () => {
     await dismissRecurringSuggestion("a/b c?d");
     expect(request).toHaveBeenCalledWith("POST", "/recurring/suggestions/a%2Fb%20c%3Fd/dismiss");
+  });
+});
+
+describe("bill calendar api", () => {
+  it("requests the current month without a month parameter", async () => {
+    await getBillCalendar();
+    expect(request).toHaveBeenCalledWith("GET", "/recurring/calendar");
+  });
+
+  it("requests a named month with the month query parameter", async () => {
+    await getBillCalendar("2027-01");
+    expect(request).toHaveBeenCalledWith("GET", "/recurring/calendar?month=2027-01");
   });
 });

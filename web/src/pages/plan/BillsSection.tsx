@@ -5,8 +5,10 @@ import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
 import { useLoader } from "../../hooks/useLoader";
 import { BillDialog } from "./BillDialog";
+import { BillCalendar } from "./BillCalendar";
 import { BillList, type BillListActions } from "./BillList";
 import { BillSuggestions, useBillSuggestions } from "./BillSuggestions";
+import { BillViewSwitch, type BillView } from "./BillViewSwitch";
 import { errorText } from "./planFormat";
 
 interface BillsSectionProps {
@@ -21,13 +23,16 @@ export function BillsSection({ categories }: BillsSectionProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [view, setView] = useState<BillView>("list");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const suggestions = useBillSuggestions({ dialogOpen: dialog !== null, headingRef, scopeRef: panelRef, onError: setActionError });
   const state = loader.state;
   const hasBills = state.status === "ready" && state.data.length > 0;
-  // Suggestions show only under a loaded bills list, empty or not.
-  const suggestionList = state.status === "ready" && suggestions.state.status === "ready" ? suggestions.state.data : [];
+  // The calendar replaces the list only while there are bills to show.
+  const showCalendar = hasBills && view === "calendar";
+  // Suggestions show only under a loaded bills list, empty or not, and only in the list view.
+  const suggestionList = state.status === "ready" && suggestions.state.status === "ready" && !showCalendar ? suggestions.state.data : [];
 
   function replaceBill(updated: RecurringRule) {
     loader.update((rules) => rules.map((rule) => (rule.id === updated.id ? updated : rule)));
@@ -87,6 +92,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
         ) : null}
       </div>
       <div className="panel" ref={panelRef}>
+        {hasBills ? <BillViewSwitch value={view} onChange={setView} /> : null}
         {state.status === "loading" ? (
           <p className="empty-state" role="status">
             Loading bills…
@@ -103,9 +109,10 @@ export function BillsSection({ categories }: BillsSectionProps) {
             </Button>
           </div>
         ) : null}
-        {state.status === "ready" && state.data.length > 0 ? (
+        {state.status === "ready" && state.data.length > 0 && !showCalendar ? (
           <BillList rules={state.data} busyId={busyId} confirmId={confirmId} actions={actions} />
         ) : null}
+        {showCalendar ? <BillCalendar /> : null}
         {suggestionList.length > 0 ? (
           <BillSuggestions
             suggestions={suggestionList}
