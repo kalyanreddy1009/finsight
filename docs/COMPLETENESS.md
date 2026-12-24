@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 88 | 38 | 43 | 13 |
+| SPEC (architecture spec §1-§13) | 89 | 37 | 43 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -109,7 +109,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.8.1 | Budget utilisation per month and category | Done | backend/app/finance/plan_queries.py:204; backend/app/api/v1/budgets.py:29; backend/tests/test_api_plan.py::test_budget_spent_nets_expense_refund_and_reversal | |
 | SPEC-5.8.2 | Discretionary versus mandatory spend ratio | Not done | `grep -rn "is_discretionary" backend/app` finds only the create path (backend/app/api/v1/categories.py:23) | No ratio is computed. |
 | SPEC-5.8.3 | Threshold breach alerts for budgets | Partial | backend/app/finance/insights.py:23; backend/app/finance/insights.py:225 | Highlights fire at a fixed 90%. The per-category `alert_threshold_pct` (backend/app/database/migrations/0001_initial.sql:223) is not used. |
-| SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Partial | backend/app/finance/recurring_detector.py:75; backend/app/finance/recurring_detector.py:87; backend/app/api/v1/recurring.py:79; backend/tests/test_recurring_detector.py::test_detects_monthly_charges | Detector and suggestion API exist (GET /recurring/suggestions, dismiss route). Suggestions are never saved; accepting one uses POST /recurring. No web screen yet. |
+| SPEC-5.9.1 | Automatic periodicity detection of recurring charges | Done | backend/app/finance/recurring_detector.py:75; backend/app/finance/recurring_detector.py:87; backend/app/api/v1/recurring.py:79; web/src/pages/plan/BillSuggestions.tsx; backend/tests/test_recurring_detector.py::test_detects_monthly_charges | Weekly, monthly, quarterly and yearly charges are suggested on the Plan tab and added only through the bill form. Two-monthly and half-yearly bills, and several subscriptions at one merchant, are not detected. |
 | SPEC-5.10.1 | Net-worth history | Partial | backend/app/ingestion/statement_commit.py:311; backend/app/finance/queries.py:321 | Balance snapshots are written at commit. Only the current net worth is served. |
 | SPEC-5.11.1 | Fiscal-year tax report by section | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`, `tax_summary_export`); backend/app/finance/tax_export.py | Itemised by section, as JSON and CSV. |
 | SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py:88; backend/app/api/v1/ai.py:112 | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
@@ -315,7 +315,6 @@ Backend
 - SPEC-7.1.8: stitch continuation lines in descriptions.
 - SPEC-6.2.17 / SPEC-7.1.17: write monthly category rollups.
 - SPEC-5.8.2: discretionary and mandatory spend ratio.
-- SPEC-5.9.1: web screen for recurring-charge suggestions.
 - SPEC-2.1.15: renewal alerts.
 - SPEC-2.2.1: statement-first onboarding.
 - SPEC-8.1.1: reject equal splits as the spec states.
