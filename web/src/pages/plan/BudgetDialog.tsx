@@ -60,10 +60,12 @@ const NO_ERRORS: BudgetFormErrors = { totalError: null, categoryErrors: {} };
 // Mounted only while the dialog is open, so every opening starts from the saved budget.
 function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange }: BudgetFormProps) {
   const expenses = expenseCategoriesOf(categories ?? []);
+  const stored = budget?.categories ?? [];
   const [values, setValues] = useState<BudgetFormValues>(() => budgetFormFor(budget, expenses));
-  const [levels, setLevels] = useState<Record<string, number>>(() =>
-    alertLevelsFor(budget?.categories ?? [], expenses),
-  );
+  const [levels, setLevels] = useState<Record<string, number>>({});
+  // Edits lie over the saved budget, so a category that loads after the dialog opened shows and keeps its line.
+  const limits = { ...budgetFormFor(budget, expenses).categories, ...values.categories };
+  const shownLevels = { ...alertLevelsFor(stored, expenses), ...levels };
   const [errors, setErrors] = useState<BudgetFormErrors>(NO_ERRORS);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -87,7 +89,7 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
     if (categories === null) {
       return;
     }
-    const result = validateBudgetForm(values, expenses, budget?.categories ?? [], levels);
+    const result = validateBudgetForm({ total: values.total, categories: limits }, expenses, stored, shownLevels);
     setErrors({ totalError: result.totalError, categoryErrors: result.categoryErrors });
     setServerError(null);
     if (result.body === null) {
@@ -126,9 +128,9 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
           <CategoryLimitRow
             key={category.id}
             category={category}
-            limit={values.categories[category.id] ?? ""}
+            limit={limits[category.id] ?? ""}
             error={errors.categoryErrors[category.id]}
-            level={levels[category.id] ?? DEFAULT_ALERT_PCT}
+            level={shownLevels[category.id] ?? DEFAULT_ALERT_PCT}
             saving={saving}
             onLimitChange={(text) => setCategoryLimit(category.id, text)}
             onLevelChange={(level) => setCategoryLevel(category.id, level)}

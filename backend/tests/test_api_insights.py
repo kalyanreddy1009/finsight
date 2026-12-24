@@ -327,6 +327,18 @@ def test_each_category_uses_its_own_alert_level(env: ApiEnv) -> None:
     assert [h["title"] for h in budget_highlights(env)] == ["The Food budget is close to its limit"]
 
 
+def test_a_budget_over_its_limit_comes_before_those_near_theirs(env: ApiEnv) -> None:
+    account = bank(env)
+    lines = []
+    for name in ("Food", "Fuel", "Gym", "Rent", "Travel"):
+        spent = 130_000 if name == "Travel" else 55_000
+        category = env.category(name)
+        env.expense(account, category, spent, "2026-11-02")
+        lines.append({"category_id": category, "limit_minor": 100_000, "alert_threshold_pct": 50})
+    put_budget(env, 10_000_000, lines)
+    assert insights(env)["highlights"][0]["title"] == "The Travel budget is over budget"
+
+
 @pytest.mark.parametrize(("spent", "expected"), [(89_000, []), (90_000, ["BUDGET_NEAR"])])
 def test_monthly_total_keeps_the_90_percent_alert(
     env: ApiEnv, spent: int, expected: list[str]

@@ -628,7 +628,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: var(--s-2);
+  gap: var(--s-1) var(--s-2);
 }
 
 .plan-limit-row > .field {

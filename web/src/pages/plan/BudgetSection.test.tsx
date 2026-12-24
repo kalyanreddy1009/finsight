@@ -269,6 +269,34 @@ describe("BudgetSection", () => {
     expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).value).toBe("60");
   });
 
+  it("shows and keeps the line of a category that loads after the dialog opened", async () => {
+    const user = userEvent.setup();
+    const saved: Budget = {
+      ...budget,
+      categories: [
+        { category_id: "food", category_name: "Food", limit_minor: 1000000, alert_threshold_pct: 85, spent_minor: 0 },
+      ],
+    };
+    vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: saved });
+    vi.mocked(saveBudget).mockResolvedValue({ month: "2026-11", budget: saved });
+    const { rerender } = render(<BudgetSection categories={categories.filter((category) => category.id !== "food")} />);
+    await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
+
+    rerender(<BudgetSection categories={categories} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
+    expect((within(dialog).getByLabelText("Food limit (₹)") as HTMLInputElement).value).not.toBe("");
+    expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).value).toBe("85");
+    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await waitFor(() =>
+      expect(saveBudget).toHaveBeenCalledWith("2026-11", {
+        total_limit_minor: 5000000,
+        categories: [{ category_id: "food", limit_minor: 1000000, alert_threshold_pct: 85 }],
+      }),
+    );
+  });
+
   it("explains the alert level under the category limits", async () => {
     const user = userEvent.setup();
     vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });

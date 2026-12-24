@@ -285,8 +285,11 @@ def _bill_highlights(conn: sqlite3.Connection, today: date) -> list[Record]:
 
 
 def _rank(items: list[Record]) -> list[Record]:
-    """Warnings first (stable), capped at MAX_HIGHLIGHTS."""
-    ordered = sorted(items, key=lambda h: 0 if h["severity"] == "warning" else 1)
+    """Budgets already over their limit, then other warnings, then the rest (stable), capped.
+
+    Home shows only the first few, so a budget near its limit must not push out one that is over.
+    """
+    ordered = sorted(items, key=lambda h: (h["kind"] != "BUDGET_OVER", h["severity"] != "warning"))
     return ordered[:MAX_HIGHLIGHTS]
 
 

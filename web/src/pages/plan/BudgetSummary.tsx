@@ -20,6 +20,7 @@ export function BudgetSummary({ budget, monthName, canEdit, onEdit, onRemove }: 
   const overBy = budget.spent_minor - budget.total_limit_minor;
   const over = overBy > 0;
   const percent = usedPercent(budget.spent_minor, budget.total_limit_minor);
+  const status = limitStatusFor(budget.spent_minor, budget.total_limit_minor, WARN_AT_PERCENT);
   return (
     <div className="plan-budget">
       <div className="plan-budget-head">
@@ -40,7 +41,7 @@ export function BudgetSummary({ budget, monthName, canEdit, onEdit, onRemove }: 
           ]}
         />
       </div>
-      <ProgressBar label="Budget used" percent={percent} over={over} warn={percent >= WARN_AT_PERCENT} size="lg" />
+      <ProgressBar label="Budget used" percent={percent} over={over} warn={status === "near"} size="lg" />
       {budget.categories.length > 0 ? (
         <ul className="plan-rows plan-budget-rows">
           {budget.categories.map((category) => (
