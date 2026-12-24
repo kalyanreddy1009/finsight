@@ -222,6 +222,12 @@ class RecurringPatchIn(Body):
     category_id: Id | None = None
 
 
+class RecurringAdvanceIn(Body):
+    """The due date the owner saw when pressing Mark paid."""
+
+    due_date: IsoDate
+
+
 # ------------------------------------------------------------------------ ai
 
 ChatText = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]

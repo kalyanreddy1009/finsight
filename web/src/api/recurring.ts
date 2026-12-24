@@ -61,8 +61,9 @@ export async function updateRecurring(id: string, patch: RecurringPatch): Promis
 }
 
 // Moves the next expected date one period forward and returns the updated rule.
-export async function advanceRecurring(id: string): Promise<RecurringRule> {
-  const { data } = await request<RecurringRule>("POST", `/recurring/${id}/advance`);
+export async function advanceRecurring(id: string, dueDate: string): Promise<RecurringRule> {
+  // The date the owner saw: the server leaves a bill alone that a payment has already moved on.
+  const { data } = await request<RecurringRule>("POST", `/recurring/${id}/advance`, { body: { due_date: dueDate } });
   return data;
 }
 

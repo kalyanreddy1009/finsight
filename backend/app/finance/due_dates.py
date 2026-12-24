@@ -99,10 +99,12 @@ def _settling_rule(
 
 
 def _roll_past(rule: Mapping[str, Any], current: date, charge_day: date) -> date:
-    """Step the due date forward until it is later than the charge day plus the early window."""
-    limit = charge_day + early_window(rule["frequency"])
-    moved = current
-    while moved <= limit:
+    """Step the due date one period, then on until it is after the charge day.
+
+    A late payment is never also an early one for the next period: an extra reminder beats a missed one.
+    """
+    moved = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
+    while moved <= charge_day:
         moved = next_occurrence(moved, rule["frequency"], rule["expected_day_of_month"])
     return moved
 
@@ -127,13 +129,20 @@ def _as_date(value: date | str) -> date:
 def _counted_charges(
     conn: sqlite3.Connection, merchant_ids: list[str], first: date, today: date
 ) -> list[Charge]:
+    """Counted charges of these merchants. Expenses entered by hand carry no merchant, so an unlinked one
+    belongs to a merchant only when its description is exactly the merchant's name."""
     marks = ",".join("?" * len(merchant_ids))
+    counted = f"{price_creep.COUNTED_SQL} AND t.transaction_date >= ? AND t.transaction_date <= ?"
+    columns = "t.amount_minor, t.transaction_date, t.created_at AS created, t.id AS tx_id"
+    # Two branches rather than one OR join, which SQLite cannot index and which took seconds on a full ledger.
     rows = conn.execute(
-        "SELECT t.merchant_id, t.amount_minor, t.transaction_date "  # noqa: S608
-        f"{price_creep.FROM_COUNTED_SQL} WHERE {price_creep.COUNTED_SQL} "
-        f"AND t.merchant_id IN ({marks}) AND t.transaction_date >= ? AND t.transaction_date <= ? "
-        "ORDER BY t.transaction_date, t.created_at, t.id",
-        [*merchant_ids, first.isoformat(), today.isoformat()],
+        f"SELECT t.merchant_id, {columns} {price_creep.FROM_COUNTED_SQL} "  # noqa: S608
+        f"WHERE {counted} AND t.merchant_id IN ({marks}) UNION ALL "
+        f"SELECT m.id, {columns} {price_creep.FROM_COUNTED_SQL} "
+        "JOIN merchants m ON m.canonical_name = t.clean_description COLLATE NOCASE "
+        f"WHERE {counted} AND t.merchant_id IS NULL AND m.id IN ({marks}) "
+        "ORDER BY transaction_date, created, tx_id",
+        [first.isoformat(), today.isoformat(), *merchant_ids] * 2,
     ).fetchall()
     return [
         Charge(row["merchant_id"], date.fromisoformat(row["transaction_date"]), row["amount_minor"])

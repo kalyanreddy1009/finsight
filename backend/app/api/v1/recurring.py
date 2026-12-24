@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from app.api.deps import ClockDep, Conn, DeviceId
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
-from app.api.v1.schemas import RecurringIn, RecurringPatchIn
+from app.api.v1.schemas import RecurringAdvanceIn, RecurringIn, RecurringPatchIn
 from app.finance import plan_queries as plan
 from app.finance import recurring_detector as detector
 
@@ -72,8 +72,10 @@ async def patch_recurring(
 
 
 @router.post("/{rule_id}/advance")
-async def advance_recurring(rule_id: str, conn: Conn, clock: ClockDep, _: DeviceId) -> dict:
-    rule = plan.advance_recurring(conn, rule_id, clock().date())
+async def advance_recurring(
+    rule_id: str, conn: Conn, clock: ClockDep, _: DeviceId, body: RecurringAdvanceIn | None = None
+) -> dict:
+    rule = plan.advance_recurring(conn, rule_id, clock().date(), body.due_date if body else None)
     if rule is None:
         raise not_found("Recurring bill")
     return ok(rule)

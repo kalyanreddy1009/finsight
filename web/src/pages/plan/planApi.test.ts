@@ -64,12 +64,12 @@ describe("recurring api", () => {
     await listRecurring();
     await createRecurring(body);
     await updateRecurring("r1", { is_active: false });
-    await advanceRecurring("r1");
+    await advanceRecurring("r1", "2026-12-01");
     await deleteRecurring("r1");
     expect(request).toHaveBeenNthCalledWith(1, "GET", "/recurring");
     expect(request).toHaveBeenNthCalledWith(2, "POST", "/recurring", { body });
     expect(request).toHaveBeenNthCalledWith(3, "PATCH", "/recurring/r1", { body: { is_active: false } });
-    expect(request).toHaveBeenNthCalledWith(4, "POST", "/recurring/r1/advance");
+    expect(request).toHaveBeenNthCalledWith(4, "POST", "/recurring/r1/advance", { body: { due_date: "2026-12-01" } });
     expect(request).toHaveBeenNthCalledWith(5, "DELETE", "/recurring/r1");
   });
 });

@@ -131,7 +131,7 @@ function BillRow({ rule, busyId, confirmId, actions }: BillRowProps) {
       <div className="plan-bill-main">
         <span className="row-title">{rule.merchant_name}</span>
         <p className="caption plan-bill-meta">
-          {overdue ? <span className="plan-overdue">Overdue</span> : null}
+          {overdue ? <span className="plan-overdue" aria-hidden="true">Overdue</span> : null}
           <span>{meta}</span>
           {creep ? (
             <span className="plan-creep">

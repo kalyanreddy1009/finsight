@@ -348,10 +348,11 @@
 /* Narrow: the amount moves under the name, Mark paid stays visible, the menu stays. */
 @media (max-width: 47.99rem) {
   .plan-bill {
-    grid-template-columns: 3.75rem minmax(0, 1fr) auto;
+    /* Mark paid spans two columns, so its width does not take room from the name above it. */
+    grid-template-columns: 3.75rem minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "chip main menu"
-      "chip amount pay";
+      "chip main main menu"
+      "chip amount pay pay";
     row-gap: var(--s-1);
   }
 
@@ -378,6 +379,15 @@
   .plan-bill > .plan-bill-menu {
     grid-area: menu;
     align-self: start;
+  }
+}
+
+/* Smallest phones: the amount starts under the date chip, so a large one clears Mark paid. */
+@media (max-width: 24rem) {
+  .plan-bill {
+    grid-template-areas:
+      "chip main main menu"
+      "amount amount pay pay";
   }
 }
 

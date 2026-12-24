@@ -231,7 +231,7 @@ describe("BillsSection", () => {
 
     await user.click(within(rowOf("Gym")).getByRole("button", { name: "Mark paid" }));
 
-    expect(advanceRecurring).toHaveBeenCalledWith("gym");
+    expect(advanceRecurring).toHaveBeenCalledWith("gym", "2026-11-18");
     expect(await within(rowOf("Gym")).findByText("18 Dec")).toBeTruthy();
   });
 
@@ -366,10 +366,12 @@ describe("BillsSection overdue bills", () => {
       ruleFixture({ id: "late", merchant_name: "Late Gym", next_expected_date: "2026-12-20" }),
       ruleFixture({ id: "soon", merchant_name: "Soon Phone", next_expected_date: "2026-12-26" }),
       ruleFixture({ id: "later", merchant_name: "Later Rent", next_expected_date: "2027-01-20" }),
+      ruleFixture({ id: "paused", merchant_name: "Paused Club", next_expected_date: "2026-12-01", is_active: false }),
     ]);
     render(<BillsSection categories={categories} />);
 
     await screen.findByText("Late Gym");
+    expect(rowOf("Paused Club").textContent).not.toMatch(/overdue/i);
     const late = rowOf("Late Gym");
     expect(late.querySelector(".plan-bill-meta")?.textContent).toContain("Overdue");
     expect(within(late).getByText("Due 20 Dec 2026, overdue")).toBeTruthy();

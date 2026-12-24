@@ -352,19 +352,23 @@ def stored_day_of_month(conn: sqlite3.Connection, rule_id: str) -> int | None:
     return row["expected_day_of_month"] if row else None
 
 
-def advance_recurring(conn: sqlite3.Connection, rule_id: str, today: date) -> Record | None:
+def advance_recurring(
+    conn: sqlite3.Connection, rule_id: str, today: date, seen_due: date | None = None
+) -> Record | None:
     """Move the due date one period past its effective date; None if the rule is missing.
 
     The stored date becomes one period after the date the owner sees, so a paid but unmarked bill moves on
-    from where it stands. The read and the write share one transaction.
+    from where it stands. When ``seen_due`` is given and the bill has already moved, for example because its
+    payment was imported, nothing changes. The read and the write share one transaction.
     """
     with transaction(conn):
         rule = next((bill for bill in effective_bills(conn, today) if bill["id"] == rule_id), None)
         if rule is None:
             return None
         current = date.fromisoformat(rule["next_expected_date"])
-        following = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
-        _update(conn, "recurring_rules", rule_id, {"next_expected_date": following}, RECURRING_WRITABLE)
+        if seen_due in (None, current):
+            following = next_occurrence(current, rule["frequency"], rule["expected_day_of_month"])
+            _update(conn, "recurring_rules", rule_id, {"next_expected_date": following}, RECURRING_WRITABLE)
     return get_recurring(conn, rule_id, today)
 
 

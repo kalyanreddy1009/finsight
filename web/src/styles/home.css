@@ -285,6 +285,7 @@
 .bill-list {
   display: flex;
   flex-direction: column;
+  gap: var(--s-3);
 }
 
 .bill-row {
@@ -327,6 +328,7 @@
 }
 
 .bill-amount {
+  margin-inline-start: auto;
   color: var(--text);
   white-space: nowrap;
 }

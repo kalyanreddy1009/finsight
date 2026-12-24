@@ -11,10 +11,12 @@ from typing import Any
 
 import pytest
 
+from app.ai.assistant import build_facts
 from app.database.seed import UNCATEGORIZED_EXPENSE_CATEGORY_ID
 from app.finance import bill_reminders
 from app.finance import plan_queries as plan
 from app.finance.due_dates import Charge, effective_bills, settle_due_dates
+from app.mcp import tools
 from tests.api_helpers import API, ApiEnv, build_env, key
 
 TODAY = date(2026, 11, 12)
@@ -64,8 +66,18 @@ def test_late_payment_settles_and_moves_one_period() -> None:
     assert settle_due_dates([rule()], [paid(date(2026, 8, 20))]) == {"r1": date(2026, 9, 10)}
 
 
-def test_payment_two_months_late_moves_past_it_by_as_many_periods_as_needed() -> None:
-    assert settle_due_dates([rule()], [paid(date(2026, 10, 5))]) == {"r1": date(2026, 11, 10)}
+def test_payment_months_late_moves_past_it_by_as_many_periods_as_needed() -> None:
+    assert settle_due_dates([rule()], [paid(date(2026, 10, 12))]) == {"r1": date(2026, 11, 10)}
+
+
+def test_late_payment_does_not_also_count_as_an_early_one_for_the_next_period() -> None:
+    # 6 Sep is inside the early window of 10 Sep, but 10 Aug was still unpaid.
+    assert settle_due_dates([rule()], [paid(date(2026, 9, 6))]) == {"r1": date(2026, 9, 10)}
+
+
+def test_late_weekly_payment_leaves_the_next_week_due() -> None:
+    weekly = rule(frequency="WEEKLY", due=date(2026, 11, 2))
+    assert settle_due_dates([weekly], [paid(date(2026, 11, 7))]) == {"r1": date(2026, 11, 9)}
 
 
 def test_weekly_payment_two_days_early_settles() -> None:
@@ -222,6 +234,19 @@ def test_rent_is_not_settled_by_a_payment_to_another_merchant(env: ApiEnv, bank:
     assert effective_map(env)[rent] == "2026-11-10"
 
 
+@pytest.mark.parametrize(
+    ("description", "due"),
+    [("rent", "2026-12-05"), ("Current account fee", "2026-11-05"), ("Rent deposit", "2026-11-05")],
+)
+def test_hand_entered_expense_settles_only_a_bill_of_exactly_that_name(
+    env: ApiEnv, bank: str, description: str, due: str
+) -> None:
+    rule_id = add_rule(env, "Rent", "2026-11-05")
+    tx = env.expense(bank, UNCATEGORIZED_EXPENSE_CATEGORY_ID, 10_000, "2026-11-06", description=description)
+    assert env.sql("SELECT merchant_id FROM transactions WHERE id = ?", (tx["id"],))[0]["merchant_id"] is None
+    assert effective_map(env) == {rule_id: due}
+
+
 def test_one_charge_query_whatever_the_number_of_bills(env: ApiEnv, bank: str) -> None:
     for index in range(4):
         add_rule(env, f"Bill {index}", f"2026-11-{10 + index:02d}")
@@ -304,6 +329,27 @@ def test_marking_the_unpaid_bill_ignores_a_payment_that_settled_its_sibling(env:
     unpaid = next(rule_id for rule_id, due in listed.items() if due == "2026-11-05")
     advanced = env.client.post(f"{API}/recurring/{unpaid}/advance").json()["data"]
     assert advanced["next_expected_date"] == "2026-12-05"
+
+
+def test_mark_paid_does_nothing_when_a_payment_already_moved_the_bill(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-10")
+    pay(env, bank, merchant_of(env, rule_id), "2026-11-10")
+    url = f"{API}/recurring/{rule_id}/advance"
+    stale = env.client.post(url, json={"due_date": "2026-11-10"})
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["data"]["next_expected_date"] == "2026-12-10"
+    current = env.client.post(url, json={"due_date": "2026-12-10"})
+    assert current.json()["data"]["next_expected_date"] == "2027-01-10"
+
+
+def test_payment_dated_today_settles_everywhere_the_bill_is_shown(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Gym", TODAY.isoformat())
+    pay(env, bank, merchant_of(env, rule_id), TODAY.isoformat())
+    highlights = env.client.get(f"{API}/insights/summary").json()["data"]["highlights"]
+    assert not [item for item in highlights if "Gym" in item["detail"]]
+    with env.db() as conn:
+        assert tools.bills(conn, TODAY)["items"][0]["next_expected_date"] == "2026-12-12"
+        assert build_facts(conn, TODAY)["recurring_bills"][0]["next_due_date"] == "2026-12-12"
 
 
 @pytest.mark.parametrize(

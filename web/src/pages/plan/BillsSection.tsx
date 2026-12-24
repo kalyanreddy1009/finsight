@@ -51,7 +51,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
     onMarkPaid: (rule) =>
       void perform(
         rule.id,
-        async () => replaceBill(await advanceRecurring(rule.id)),
+        async () => replaceBill(await advanceRecurring(rule.id, rule.next_expected_date)),
         "Could not mark this bill as paid. Try again.",
       ),
     onToggleActive: (rule) =>
