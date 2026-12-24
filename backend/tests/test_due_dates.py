@@ -3,6 +3,9 @@
 Pure settling rules are tested directly; database and API tests cover the read path and the roll-forward.
 """
 
+import json
+import shutil
+import sqlite3
 import uuid
 from collections.abc import Iterator
 from datetime import date
@@ -12,6 +15,7 @@ from typing import Any
 import pytest
 
 from app.ai.assistant import build_facts
+from app.database.migrate import MIGRATIONS_DIR, apply_migrations
 from app.database.seed import UNCATEGORIZED_EXPENSE_CATEGORY_ID
 from app.finance import bill_reminders
 from app.finance import plan_queries as plan
@@ -20,6 +24,7 @@ from app.mcp import tools
 from tests.api_helpers import API, ApiEnv, build_env, key
 
 TODAY = date(2026, 11, 12)
+RECORDED = "2026-01-01T00:00:00.000Z"
 
 
 def rule(
@@ -40,11 +45,12 @@ def rule(
         "next_expected_date": due,
         "expected_day_of_month": day,
         "is_active": active,
+        "payments_seen_until": None,
     }
 
 
 def paid(day: date, *, merchant: str = "m1", amount: int = 10_000) -> Charge:
-    return Charge(merchant, day, amount)
+    return Charge(merchant, day, amount, RECORDED)
 
 
 # ------------------------------------------------------------ pure settling
@@ -161,6 +167,16 @@ def test_paused_rule_keeps_its_stored_date_even_with_a_payment() -> None:
 
 def test_rule_without_payments_keeps_its_stored_date() -> None:
     assert settle_due_dates([rule()], []) == {"r1": date(2026, 8, 10)}
+
+
+def test_payment_recorded_no_later_than_the_last_edit_does_not_settle_the_bill() -> None:
+    edited = {**rule(), "payments_seen_until": "2026-08-01T10:00:00.000Z"}
+    earlier = Charge("m1", date(2026, 8, 10), 10_000, "2026-08-01T09:59:59.999Z")
+    same_moment = Charge("m1", date(2026, 8, 10), 10_000, "2026-08-01T10:00:00.000Z")
+    later = Charge("m1", date(2026, 8, 10), 10_000, "2026-08-01T10:00:00.001Z")
+    assert settle_due_dates([edited], [earlier]) == {"r1": date(2026, 8, 10)}
+    assert settle_due_dates([edited], [same_moment]) == {"r1": date(2026, 8, 10)}
+    assert settle_due_dates([edited], [later]) == {"r1": date(2026, 9, 10)}
 
 
 # ------------------------------------------------------------ database and API
@@ -366,3 +382,167 @@ def test_editing_a_paid_bill_keeps_the_due_date_the_owner_saw(
     with env.db() as conn:
         day = conn.execute("SELECT expected_day_of_month FROM recurring_rules").fetchone()[0]
     assert day == 31
+
+
+def listed_dates(env: ApiEnv) -> dict[str, str]:
+    listed = env.client.get(f"{API}/recurring").json()["data"]
+    return {item["id"]: item["next_expected_date"] for item in listed}
+
+
+def recorded_after_now(env: ApiEnv, tx_id: str) -> None:
+    """Record a payment after every edit made so far; stamps come from the database clock."""
+    env.sql(
+        "UPDATE transactions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day') WHERE id = ?",
+        (tx_id,),
+    )
+
+
+def rule_rows(env: ApiEnv) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in env.sql("SELECT * FROM recurring_rules ORDER BY id")]
+
+
+def test_wrong_match_is_undone_by_setting_the_due_date_again(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Insurance", "2026-12-01", frequency="YEARLY")
+    merchant = merchant_of(env, rule_id)
+    pay(env, bank, merchant, "2026-11-29")
+    env.clock.advance(days=20)
+    # The access token lasts 15 minutes of fake time, so the session is renewed after the clock moves.
+    renewed = env.client.post(f"{API}/auth/refresh", headers={"X-Requested-With": "finsight"})
+    assert renewed.status_code == 200, renewed.text
+    env.client.headers["Authorization"] = f"Bearer {renewed.json()['data']['access_token']}"
+    assert listed_dates(env)[rule_id] == "2027-12-01"
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json={"next_expected_date": "2026-12-01"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["data"]["next_expected_date"] == "2026-12-01"
+    assert listed_dates(env)[rule_id] == "2026-12-01"
+    later = pay(env, bank, merchant, "2026-11-30")
+    recorded_after_now(env, later)
+    assert listed_dates(env)[rule_id] == "2027-12-01"
+
+
+@pytest.mark.parametrize("action", ["mark_paid", "edit_paid", "mark_unpaid"])
+def test_acting_on_one_of_two_bills_at_one_merchant_leaves_the_other_date_unchanged(
+    env: ApiEnv, bank: str, action: str
+) -> None:
+    listed = two_policies_one_payment(env, bank)
+    paid_id = next(rule_id for rule_id, due in listed.items() if due == "2026-12-05")
+    unpaid_id = next(rule_id for rule_id, due in listed.items() if due == "2026-11-05")
+    acted, other = (unpaid_id, paid_id) if action == "mark_unpaid" else (paid_id, unpaid_id)
+    if action == "edit_paid":
+        response = env.client.patch(f"{API}/recurring/{acted}", json={"expected_amount_minor": 10_000})
+    else:
+        response = env.client.post(f"{API}/recurring/{acted}/advance")
+    assert response.status_code == 200, response.text
+    assert listed_dates(env)[other] == listed[other]
+
+
+def test_payment_dated_before_an_edit_but_recorded_after_it_still_settles(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-05")
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json={"expected_amount_minor": 10_000})
+    assert edited.status_code == 200, edited.text
+    statement = pay(env, bank, merchant_of(env, rule_id), "2026-11-05")
+    recorded_after_now(env, statement)
+    assert listed_dates(env)[rule_id] == "2026-12-05"
+
+
+def test_stale_mark_paid_writes_no_recurring_row(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-10")
+    pay(env, bank, merchant_of(env, rule_id), "2026-11-10")
+    before = rule_rows(env)
+    stale = env.client.post(f"{API}/recurring/{rule_id}/advance", json={"due_date": "2026-11-10"})
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["data"]["next_expected_date"] == "2026-12-10"
+    assert rule_rows(env) == before
+
+
+def test_payment_made_while_paused_counts_once_the_bill_resumes(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-05")
+    merchant = merchant_of(env, rule_id)
+    paused = env.client.patch(f"{API}/recurring/{rule_id}", json={"is_active": False})
+    assert paused.status_code == 200, paused.text
+    pause_stamp = env.sql("SELECT payments_seen_until FROM recurring_rules WHERE id = ?", (rule_id,))[0][0]
+    assert pause_stamp is not None
+    statement = pay(env, bank, merchant, "2026-11-05")
+    recorded_after_now(env, statement)
+    resumed = env.client.patch(f"{API}/recurring/{rule_id}", json={"is_active": True})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["data"]["next_expected_date"] == "2026-12-05"
+    # Resuming must not restamp the paused bill, or payments made while it was paused would stop counting.
+    stamp_after_resume = env.sql(
+        "SELECT payments_seen_until FROM recurring_rules WHERE id = ?", (rule_id,)
+    )[0][0]
+    assert stamp_after_resume == pause_stamp
+    assert listed_dates(env)[rule_id] == "2026-12-05"
+
+
+def test_changing_a_weekly_bill_to_monthly_keeps_the_date_shown(env: ApiEnv, bank: str) -> None:
+    rule_id = add_rule(env, "Cleaner", "2026-11-09", frequency="WEEKLY")
+    pay(env, bank, merchant_of(env, rule_id), "2026-11-08")
+    assert listed_dates(env)[rule_id] == "2026-11-16"
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json={"frequency": "MONTHLY"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["data"]["next_expected_date"] == "2026-11-16"
+    assert listed_dates(env)[rule_id] == "2026-11-16"
+
+
+def test_changing_only_the_category_leaves_payments_seen_until_unset(env: ApiEnv) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-05")
+    category_id = env.category("Fitness")
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json={"category_id": category_id})
+    assert edited.status_code == 200, edited.text
+    stamp = env.sql("SELECT payments_seen_until FROM recurring_rules WHERE id = ?", (rule_id,))[0][0]
+    assert stamp is None
+
+
+def test_payments_seen_until_is_shown_in_no_output(env: ApiEnv) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-05")
+    edited = env.client.patch(f"{API}/recurring/{rule_id}", json={"expected_amount_minor": 10_000})
+    assert edited.status_code == 200, edited.text
+    stamp = env.sql("SELECT payments_seen_until FROM recurring_rules WHERE id = ?", (rule_id,))[0][0]
+    assert stamp is not None
+    listing = env.client.get(f"{API}/recurring").text
+    dashboard = env.client.get(f"{API}/dashboard/summary").text
+    with env.db() as conn:
+        mcp = json.dumps(tools.bills(conn, TODAY))
+        facts = json.dumps(build_facts(conn, TODAY))
+    assert "Gym" in listing and "Gym" in mcp
+    for output in (listing, dashboard, mcp, facts):
+        assert "payments_seen_until" not in output
+
+
+def test_migration_0014_keeps_the_dates_of_existing_bills(tmp_path: Path) -> None:
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    for path in MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0014":
+            shutil.copy(path, migrations / path.name)
+    conn = sqlite3.connect(tmp_path / "old.db")
+    apply_migrations(conn, migrations)
+    conn.execute("INSERT INTO merchants (id, canonical_name) VALUES ('m1', 'Gym')")
+    conn.execute(
+        "INSERT INTO recurring_rules (id, merchant_id, category_id, expected_amount_minor, "
+        "moving_avg_amount_minor, frequency, expected_day_of_month, next_expected_date, is_mandatory, "
+        "is_active) VALUES ('r1', 'm1', 'c1', 10000, 10000, 'MONTHLY', 10, '2026-08-10', 1, 1)"
+    )
+    conn.commit()
+    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0014_bill_payments_seen"]
+    rows = conn.execute("SELECT next_expected_date, payments_seen_until FROM recurring_rules").fetchall()
+    conn.close()
+    assert rows == [("2026-08-10", None)]
+
+
+def test_failed_patch_rolls_back_the_settling_it_made(
+    env: ApiEnv, bank: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rule_id = add_rule(env, "Gym", "2026-11-10")
+    pay(env, bank, merchant_of(env, rule_id), "2026-11-10")
+    before = rule_rows(env)
+
+    def fail(*args: Any, **kwargs: Any) -> bool:
+        raise sqlite3.OperationalError("simulated write failure")
+
+    monkeypatch.setattr(plan, "_update", fail)
+    with env.db() as conn, pytest.raises(sqlite3.OperationalError):
+        plan.update_recurring(conn, rule_id, {"expected_amount_minor": 10_000}, TODAY)
+    assert rule_rows(env) == before
+

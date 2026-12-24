@@ -24,7 +24,8 @@ AMOUNT_RATIO = 2
 RULE_SQL = (
     "SELECT r.id, r.merchant_id, m.canonical_name AS merchant_name, r.category_id, "
     "r.expected_amount_minor, r.frequency, r.next_expected_date, r.expected_day_of_month, "
-    "r.is_mandatory, r.is_active FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id"
+    "r.is_mandatory, r.is_active, r.payments_seen_until "
+    "FROM recurring_rules r JOIN merchants m ON m.id = r.merchant_id"
 )
 BILL_FIELDS = (
     "id",
@@ -42,6 +43,7 @@ class Charge(NamedTuple):
     merchant_id: str
     day: date
     amount_minor: int
+    recorded_at: str
 
 
 # ------------------------------------------------------------- date maths
@@ -84,6 +86,7 @@ def _settling_rule(
         for rule in rules
         if rule["is_active"]
         and rule["merchant_id"] == charge.merchant_id
+        and (rule["payments_seen_until"] is None or charge.recorded_at > rule["payments_seen_until"])
         and due[rule["id"]] - early_window(rule["frequency"]) <= charge.day
         and _amount_fits(rule["expected_amount_minor"], charge.amount_minor)
     ]
@@ -134,7 +137,7 @@ def _counted_charges(
     belongs to a merchant only when its description is exactly the merchant's name."""
     marks = ",".join("?" * len(merchant_ids))
     counted = f"{price_creep.COUNTED_SQL} AND t.transaction_date >= ? AND t.transaction_date <= ?"
-    columns = "t.amount_minor, t.transaction_date, t.created_at AS created, t.id AS tx_id"
+    columns = "t.amount_minor, t.transaction_date, t.created_at AS recorded_at, t.id AS tx_id"
     # Two branches instead of one OR join, and the names read once: SQLite is far slower otherwise.
     rows = conn.execute(
         "WITH wanted AS MATERIALIZED (SELECT id, canonical_name AS name FROM merchants "  # noqa: S608
@@ -144,11 +147,16 @@ def _counted_charges(
         f"SELECT w.id, {columns} {price_creep.FROM_COUNTED_SQL} "
         "JOIN wanted w ON w.name = t.clean_description COLLATE NOCASE "
         f"WHERE {counted} AND t.merchant_id IS NULL "
-        "ORDER BY transaction_date, created, tx_id",
+        "ORDER BY transaction_date, recorded_at, tx_id",
         [*merchant_ids, *[first.isoformat(), today.isoformat()] * 2],
     ).fetchall()
     return [
-        Charge(row["merchant_id"], date.fromisoformat(row["transaction_date"]), row["amount_minor"])
+        Charge(
+            row["merchant_id"],
+            date.fromisoformat(row["transaction_date"]),
+            row["amount_minor"],
+            row["recorded_at"],
+        )
         for row in rows
     ]
 
@@ -172,7 +180,7 @@ def effective_bills(conn: sqlite3.Connection, today: date) -> list[Record]:
     due = effective_due_dates(conn, rules, today)
     bills = [
         {
-            **rule,
+            **{name: value for name, value in rule.items() if name != "payments_seen_until"},
             "next_expected_date": due[rule["id"]].isoformat(),
             "is_mandatory": bool(rule["is_mandatory"]),
             "is_active": bool(rule["is_active"]),

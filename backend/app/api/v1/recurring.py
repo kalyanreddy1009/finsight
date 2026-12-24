@@ -14,9 +14,6 @@ from app.finance import recurring_detector as detector
 
 router = APIRouter(prefix="/recurring", tags=["recurring"])
 
-# Fields that decide which payments settle a bill (see due_dates.py).
-SETTLING_FIELDS = frozenset({"expected_amount_minor", "frequency", "is_active"})
-
 
 def _check_category(conn: sqlite3.Connection, category_id: str) -> None:
     if category_id not in plan.expense_category_ids(conn, [category_id]):
@@ -53,7 +50,7 @@ async def patch_recurring(
     rule_id: str, body: RecurringPatchIn, conn: Conn, clock: ClockDep, _: DeviceId
 ) -> dict:
     today = clock().date()
-    rule = _require_rule(conn, rule_id, today)
+    _require_rule(conn, rule_id, today)
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if not changes:
         raise ApiError(422, "VALIDATION_ERROR", "Provide at least one recurring bill field to change.")
@@ -61,13 +58,7 @@ async def patch_recurring(
         raise ApiError(422, "VALIDATION_ERROR", "Recurring bill fields cannot be null.")
     if "category_id" in changes:
         _check_category(conn, changes["category_id"])
-    if "next_expected_date" in changes:
-        stored_day = plan.stored_day_of_month(conn, rule_id)
-        changes["expected_day_of_month"] = plan.rescheduled_day(stored_day, changes["next_expected_date"])
-    elif SETTLING_FIELDS & changes.keys():
-        # Keep the date the owner saw: old payments must not be judged again by the new amount or frequency.
-        changes["next_expected_date"] = date.fromisoformat(rule["next_expected_date"])
-    plan.update_recurring(conn, rule_id, changes)
+    plan.update_recurring(conn, rule_id, changes, today)
     return ok(plan.get_recurring(conn, rule_id, today))
 
 
