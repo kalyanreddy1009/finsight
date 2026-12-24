@@ -1,16 +1,19 @@
 import type { Account } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Money } from "../../components/Money";
-import { AccountRow } from "./AccountRow";
-import { groupAccounts, groupTotal } from "./accountOptions";
+import { AccountRow, type AccountRowActions } from "./AccountRow";
+import { closedAccounts, groupAccounts, groupTotal } from "./accountOptions";
 
 interface AccountsSectionProps {
   accounts: readonly Account[];
   onAdd: () => void;
+  actions: AccountRowActions;
+  busyId: string | null;
 }
 
 // One block per account group: its title with the group total on the right, then one panel of rows.
-export function AccountsSection({ accounts, onAdd }: AccountsSectionProps) {
+// Closed accounts follow in a block of their own, with no total.
+export function AccountsSection({ accounts, onAdd, actions, busyId }: AccountsSectionProps) {
   if (accounts.length === 0) {
     return (
       <section className="accounts-block" aria-label="Accounts">
@@ -24,6 +27,10 @@ export function AccountsSection({ accounts, onAdd }: AccountsSectionProps) {
       </section>
     );
   }
+  const renderRow = (account: Account) => (
+    <AccountRow key={account.id} account={account} busy={busyId === account.id} actions={actions} />
+  );
+  const closed = closedAccounts(accounts);
   return (
     <>
       {groupAccounts(accounts).map((group, index) => {
@@ -40,14 +47,20 @@ export function AccountsSection({ accounts, onAdd }: AccountsSectionProps) {
                 {total.owed ? " owed" : null}
               </p>
             </div>
-            <ul className="panel accounts-rows">
-              {group.accounts.map((account) => (
-                <AccountRow key={account.id} account={account} />
-              ))}
-            </ul>
+            <ul className="panel accounts-rows">{group.accounts.map(renderRow)}</ul>
           </section>
         );
       })}
+      {closed.length > 0 ? (
+        <section className="accounts-block" aria-labelledby="account-group-closed">
+          <div className="accounts-block-head">
+            <h2 id="account-group-closed" className="section-title">
+              Closed
+            </h2>
+          </div>
+          <ul className="panel accounts-rows">{closed.map(renderRow)}</ul>
+        </section>
+      ) : null}
     </>
   );
 }

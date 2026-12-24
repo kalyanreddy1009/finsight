@@ -67,7 +67,7 @@
 /* Account row: institution chip | name and type | balance, with the card bar under the whole row. */
 .account-row {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  grid-template-columns: 2rem minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: var(--s-3);
   row-gap: var(--s-2);
@@ -113,10 +113,16 @@
   font-weight: 450;
 }
 
+/* The row menu sits in the last column of the first line; its button keeps the 44px target from menu.css. */
+.account-menu {
+  display: inline-flex;
+  align-items: center;
+}
+
 /* Card utilisation: a 4px bar, accent then warning from 30% then negative from 75%. The caption carries the number. */
 .util-track {
   --util-fill: var(--accent);
-  grid-column: 2 / -1;
+  grid-column: 2 / 4;
   height: 4px;
   overflow: hidden;
   border-radius: var(--r-chip);

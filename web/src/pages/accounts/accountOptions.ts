@@ -74,7 +74,7 @@ export interface AccountGroup {
 export function groupAccounts(accounts: readonly Account[]): AccountGroup[] {
   return SUBTYPE_GROUPS.map((group) => ({
     title: group.title,
-    accounts: accounts.filter((account) => group.subtypes.includes(account.account_subtype)),
+    accounts: accounts.filter((account) => account.is_active && group.subtypes.includes(account.account_subtype)),
   })).filter((group) => group.accounts.length > 0);
 }
 
@@ -132,4 +132,9 @@ export function groupTotal(accounts: readonly Account[]): GroupTotal {
 export function institutionInitial(account: Account): string {
   const source = (account.institution ?? "").trim() || account.name.trim();
   return source.charAt(0).toUpperCase() || "?";
+}
+
+// Closed accounts, by name. They get their own section, apart from the groups.
+export function closedAccounts(accounts: readonly Account[]): Account[] {
+  return accounts.filter((account) => !account.is_active).sort((left, right) => left.name.localeCompare(right.name));
 }

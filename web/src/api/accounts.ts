@@ -25,3 +25,22 @@ export async function createAccount(body: AccountCreateBody, idempotencyKey: str
   const { data } = await request<Account>("POST", "/accounts", { body, idempotencyKey });
   return data;
 }
+
+// PATCH /accounts/{id} body. Only the keys that change are sent; null clears a value.
+export interface AccountPatch {
+  name?: string;
+  institution?: string | null;
+  credit_limit_minor?: number | null;
+  billing_day?: number | null;
+  due_day?: number | null;
+  is_active?: boolean;
+}
+
+// The If-Match version makes the server refuse the change if the account changed since it was read.
+export async function updateAccount(id: string, version: number, patch: AccountPatch): Promise<Account> {
+  const { data } = await request<Account>("PATCH", `/accounts/${encodeURIComponent(id)}`, {
+    body: patch,
+    headers: { "If-Match": String(version) },
+  });
+  return data;
+}

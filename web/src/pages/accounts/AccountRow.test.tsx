@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { Account } from "../../api/types";
-import { AccountRow } from "./AccountRow";
+import { AccountRow, type AccountRowActions } from "./AccountRow";
 
 function account(isActive: boolean): Account {
   return {
@@ -24,12 +25,18 @@ function account(isActive: boolean): Account {
   } as Account;
 }
 
-function renderRow(isActive: boolean) {
+function actions(): AccountRowActions {
+  return { onEdit: vi.fn(), onClose: vi.fn(), onReopen: vi.fn() };
+}
+
+function renderRow(isActive: boolean, rowActions: AccountRowActions = actions(), busy = false) {
+  const row = account(isActive);
   render(
     <ul>
-      <AccountRow account={account(isActive)} />
+      <AccountRow account={row} busy={busy} actions={rowActions} />
     </ul>,
   );
+  return { row, rowActions };
 }
 
 describe("AccountRow", () => {
@@ -41,5 +48,41 @@ describe("AccountRow", () => {
   it("shows no Closed label on an active account", () => {
     renderRow(true);
     expect(screen.queryByText("Closed")).toBeNull();
+  });
+
+  it("gives the row an id from the account id", () => {
+    renderRow(true);
+    expect(document.getElementById("account-a1")?.tagName).toBe("LI");
+  });
+
+  it("offers Edit and Close Account for an active account, and passes the account to the action", async () => {
+    const user = userEvent.setup();
+    const { row, rowActions } = renderRow(true);
+
+    await user.click(screen.getByRole("button", { name: "More actions for Old Savings" }));
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Close Account" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Reopen Account" })).toBeNull();
+
+    await user.click(screen.getByRole("menuitem", { name: "Close Account" }));
+    expect(rowActions.onClose).toHaveBeenCalledWith(row);
+    expect(rowActions.onEdit).not.toHaveBeenCalled();
+  });
+
+  it("offers Edit and Reopen Account for a closed account", async () => {
+    const user = userEvent.setup();
+    const { row, rowActions } = renderRow(false);
+
+    await user.click(screen.getByRole("button", { name: "More actions for Old Savings" }));
+    expect(screen.queryByRole("menuitem", { name: "Close Account" })).toBeNull();
+
+    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    expect(rowActions.onReopen).toHaveBeenCalledWith(row);
+  });
+
+  it("disables the menu while the row is busy", () => {
+    renderRow(true, actions(), true);
+
+    expect(screen.getByRole("button", { name: "More actions for Old Savings" }).hasAttribute("disabled")).toBe(true);
   });
 });

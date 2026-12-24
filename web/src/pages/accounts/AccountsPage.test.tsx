@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAccount, listAccounts } from "../../api/accounts";
+import { createAccount, listAccounts, updateAccount } from "../../api/accounts";
 import { ApiError } from "../../api/client";
 import { listSplits, settleSplit, type Split } from "../../api/splits";
 import { getNetWorthHistory } from "../../api/netWorth";
@@ -12,7 +12,7 @@ import { clearLoaderCache } from "../../hooks/loaderCache";
 import { moneyText } from "../plan/testMoney";
 import { AccountsPage } from "./AccountsPage";
 
-vi.mock("../../api/accounts", () => ({ listAccounts: vi.fn(), createAccount: vi.fn() }));
+vi.mock("../../api/accounts", () => ({ listAccounts: vi.fn(), createAccount: vi.fn(), updateAccount: vi.fn() }));
 vi.mock("../../api/splits", () => ({ listSplits: vi.fn(), settleSplit: vi.fn() }));
 vi.mock("../../api/statements", () => ({
   listStatements: vi.fn(),
@@ -369,5 +369,93 @@ describe("net worth section", () => {
     expect(await screen.findByText("No accounts yet")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Net worth" })).toBeNull();
     expect(getNetWorthHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe("edit, close and reopen", () => {
+  const walletAccount = account({
+    id: "w1",
+    name: "Old Wallet",
+    account_subtype: "WALLET",
+    account_class: "ASSET",
+    current_balance_minor: 0,
+  });
+  const dormantAccount = account({
+    id: "d1",
+    name: "Dormant Savings",
+    account_subtype: "BANK_SAVINGS",
+    account_class: "ASSET",
+    current_balance_minor: 0,
+    is_active: false,
+  });
+
+  function sectionOf(heading: string): HTMLElement {
+    return screen.getByRole("heading", { name: heading }).closest("section") as HTMLElement;
+  }
+
+  it("edits an account and shows the saved name in its row", async () => {
+    vi.mocked(updateAccount).mockResolvedValue({ ...bankAccount, name: "Main Savings", version: 2 });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "More actions for HDFC Savings" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog");
+    await user.clear(within(dialog).getByLabelText("Account name"));
+    await user.type(within(dialog).getByLabelText("Account name"), "Main Savings");
+    await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledWith("a1", 1, { name: "Main Savings" }));
+    expect(await screen.findByText("Main Savings")).toBeTruthy();
+  });
+
+  it("closes an account, moves it to Closed, focuses its menu and announces it", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([bankAccount, cardAccount, loanAccount, walletAccount]);
+    vi.mocked(updateAccount).mockResolvedValue({ ...walletAccount, is_active: false, version: 2 });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "More actions for Old Wallet" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close Account" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Close Account" }));
+
+    await waitFor(() => expect(sectionOf("Closed").textContent).toContain("Old Wallet"));
+    expect(updateAccount).toHaveBeenCalledWith("w1", 1, { is_active: false });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "More actions for Old Wallet" })),
+    );
+    expect(screen.getByText("Old Wallet closed.").closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("reopens an account, moves it back to its group and focuses its menu", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([bankAccount, cardAccount, loanAccount, dormantAccount]);
+    vi.mocked(updateAccount).mockResolvedValue({ ...dormantAccount, is_active: true, version: 2 });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "More actions for Dormant Savings" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+
+    await waitFor(() => expect(sectionOf("Bank & cash").textContent).toContain("Dormant Savings"));
+    expect(updateAccount).toHaveBeenCalledWith("d1", 1, { is_active: true });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "More actions for Dormant Savings" })),
+    );
+    expect(screen.getByText("Dormant Savings reopened.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Closed" })).toBeNull();
+  });
+
+  it("shows an alert and leaves the account closed when reopening fails", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([bankAccount, dormantAccount]);
+    vi.mocked(updateAccount).mockRejectedValue(new ApiError(500, "INTERNAL", "Could not reopen the account."));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "More actions for Dormant Savings" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not reopen the account.");
+    expect(sectionOf("Closed").textContent).toContain("Dormant Savings");
   });
 });

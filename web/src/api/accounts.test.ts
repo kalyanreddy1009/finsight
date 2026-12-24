@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { createAccount, listAccounts, type AccountCreateBody } from "./accounts";
+import { createAccount, listAccounts, updateAccount, type AccountCreateBody, type AccountPatch } from "./accounts";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
 
@@ -29,5 +29,18 @@ describe("accounts API", () => {
 
     expect(requestMock).toHaveBeenCalledWith("POST", "/accounts", { body, idempotencyKey: "key-1" });
     expect(created).toEqual({ id: "a2", ...body });
+  });
+
+  it("updates an account with a PATCH that carries the version in If-Match", async () => {
+    const patch: AccountPatch = { name: "Main Savings", institution: null };
+    requestMock.mockResolvedValue({ data: { id: "a 1", name: "Main Savings" }, meta: null });
+
+    const updated = await updateAccount("a 1", 4, patch);
+
+    expect(requestMock).toHaveBeenCalledWith("PATCH", "/accounts/a%201", {
+      body: patch,
+      headers: { "If-Match": "4" },
+    });
+    expect(updated).toEqual({ id: "a 1", name: "Main Savings" });
   });
 });

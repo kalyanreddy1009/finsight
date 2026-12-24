@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Account } from "../../api/types";
-import { activeAccounts, assetAccounts } from "./accountOptions";
+import { activeAccounts, assetAccounts, closedAccounts, groupAccounts } from "./accountOptions";
 
 function account(overrides: Partial<Account>): Account {
   return {
@@ -40,5 +40,22 @@ describe("account picker filters", () => {
 
   it("assetAccounts used for the bank pickers never offers a closed bank account", () => {
     expect(assetAccounts(activeAccounts([open, closedBank, closedCard]))).toEqual([open]);
+  });
+});
+
+describe("account groups", () => {
+  const open = account({ id: "open", name: "HDFC Savings" });
+  const zeta = account({ id: "z", name: "Zeta Wallet", account_subtype: "WALLET", is_active: false });
+  const bravo = account({ id: "b", name: "Bravo Cash", account_subtype: "CASH", is_active: false });
+
+  it("groupAccounts leaves closed accounts out of every group", () => {
+    expect(groupAccounts([open, zeta, bravo]).flatMap((group) => group.accounts)).toEqual([open]);
+  });
+
+  it("closedAccounts lists closed accounts by name and leaves the input order alone", () => {
+    const input = [zeta, open, bravo];
+
+    expect(closedAccounts(input)).toEqual([bravo, zeta]);
+    expect(input.map((item) => item.id)).toEqual(["z", "open", "b"]);
   });
 });

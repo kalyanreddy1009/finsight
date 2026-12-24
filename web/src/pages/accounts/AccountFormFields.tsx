@@ -8,11 +8,13 @@ interface AccountFormFieldsProps {
   values: AccountFormValues;
   errors: AccountFormErrors;
   saving: boolean;
+  // Edit mode hides the type and opening balance, which cannot change after an account is added.
+  editing?: boolean;
   onText: (key: AccountTextField, value: string) => void;
   onSubtype: (subtype: UserAccountSubtype) => void;
 }
 
-export function AccountFormFields({ values, errors, saving, onText, onSubtype }: AccountFormFieldsProps) {
+export function AccountFormFields({ values, errors, saving, editing = false, onText, onSubtype }: AccountFormFieldsProps) {
   const isCard = isCardSubtype(values.subtype);
   const owedLabel = isLiabilitySubtype(values.subtype) ? "Amount Currently Owed" : "Opening balance";
   return (
@@ -27,24 +29,26 @@ export function AccountFormFields({ values, errors, saving, onText, onSubtype }:
         error={errors.name}
         onChange={(event) => onText("name", event.target.value)}
       />
-      <SelectField
-        id="account-type"
-        label="Account type"
-        value={values.subtype}
-        disabled={saving}
-        onChange={(event) => {
-          const next = event.target.value;
-          if (isUserAccountSubtype(next)) {
-            onSubtype(next);
-          }
-        }}
-      >
-        {ACCOUNT_SUBTYPES.map((subtype) => (
-          <option key={subtype} value={subtype}>
-            {SUBTYPE_LABELS[subtype]}
-          </option>
-        ))}
-      </SelectField>
+      {editing ? null : (
+        <SelectField
+          id="account-type"
+          label="Account type"
+          value={values.subtype}
+          disabled={saving}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (isUserAccountSubtype(next)) {
+              onSubtype(next);
+            }
+          }}
+        >
+          {ACCOUNT_SUBTYPES.map((subtype) => (
+            <option key={subtype} value={subtype}>
+              {SUBTYPE_LABELS[subtype]}
+            </option>
+          ))}
+        </SelectField>
+      )}
       <Field
         id="account-institution"
         label="Institution"
@@ -89,26 +93,33 @@ export function AccountFormFields({ values, errors, saving, onText, onSubtype }:
           />
         </>
       ) : null}
-      <Field
-        id="account-opening-balance"
-        label={owedLabel}
-        hint="In rupees. Leave blank if there is no balance yet."
-        inputMode="decimal"
-        value={values.openingBalance}
-        disabled={saving}
-        error={errors.openingBalance}
-        onChange={(event) => onText("openingBalance", event.target.value)}
-      />
-      <Field
-        id="account-opening-date"
-        label="Opening date"
-        type="date"
-        hint="Required when a balance is entered"
-        value={values.openingDate}
-        disabled={saving}
-        error={errors.openingDate}
-        onChange={(event) => onText("openingDate", event.target.value)}
-      />
+      {editing ? null : (
+        <>
+          <Field
+            id="account-opening-balance"
+            label={owedLabel}
+            hint="In rupees. Leave blank if there is no balance yet."
+            inputMode="decimal"
+            value={values.openingBalance}
+            disabled={saving}
+            error={errors.openingBalance}
+            onChange={(event) => onText("openingBalance", event.target.value)}
+          />
+          <Field
+            id="account-opening-date"
+            label="Opening date"
+            type="date"
+            hint="Required when a balance is entered"
+            value={values.openingDate}
+            disabled={saving}
+            error={errors.openingDate}
+            onChange={(event) => onText("openingDate", event.target.value)}
+          />
+        </>
+      )}
+      {editing ? (
+        <p className="field-hint">The account type and opening balance cannot be changed after an account is added.</p>
+      ) : null}
     </>
   );
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_ACCOUNT_FORM, validateAccountForm, type AccountFormValues } from "./accountForm";
+import type { AccountCreateBody } from "../../api/accounts";
+import type { Account } from "../../api/types";
+import { EMPTY_ACCOUNT_FORM, accountFormFor, accountPatchBody, validateAccountForm, type AccountFormValues } from "./accountForm";
 
 const DAY_ERROR = "Enter a day from 1 to 31.";
 
@@ -138,5 +140,136 @@ describe("validateAccountForm", () => {
       ["billingDay", "creditLimit", "dueDay", "name", "openingBalance"].sort(),
     );
     expect(result.body).toBeNull();
+  });
+});
+
+function savedAccount(overrides: Partial<Account> = {}): Account {
+  return {
+    id: "a1",
+    name: "HDFC Savings",
+    account_class: "ASSET",
+    account_subtype: "BANK_SAVINGS",
+    institution: "HDFC",
+    currency: "INR",
+    opening_balance_minor: null,
+    current_balance_minor: 0,
+    credit_limit_minor: null,
+    billing_day: null,
+    due_day: null,
+    is_liquid: true,
+    is_active: true,
+    version: 3,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function savedCard(overrides: Partial<Account> = {}): Account {
+  return savedAccount({
+    name: "Amex Gold",
+    account_class: "LIABILITY",
+    account_subtype: "CREDIT_CARD",
+    institution: "Amex",
+    credit_limit_minor: 5000000,
+    billing_day: 5,
+    due_day: 25,
+    ...overrides,
+  });
+}
+
+// The body the edit form sends after the person changes the prefilled values.
+function editedBody(account: Account, changes: Partial<AccountFormValues>): AccountCreateBody {
+  const result = validateAccountForm({ ...accountFormFor(account), ...changes });
+  if (result.body === null) {
+    throw new Error("The edited form should be valid");
+  }
+  return result.body;
+}
+
+describe("accountFormFor", () => {
+  it("prefills a saved card with its rupee limit and day numbers", () => {
+    expect(accountFormFor(savedCard())).toEqual({
+      name: "Amex Gold",
+      subtype: "CREDIT_CARD",
+      institution: "Amex",
+      creditLimit: "50000.00",
+      billingDay: "5",
+      dueDay: "25",
+      openingBalance: "",
+      openingDate: "",
+    });
+  });
+
+  it("leaves null fields blank and treats a zero limit as no limit", () => {
+    const form = accountFormFor(savedCard({ institution: null, credit_limit_minor: 0, billing_day: null, due_day: null }));
+
+    expect(form).toMatchObject({ institution: "", creditLimit: "", billingDay: "", dueDay: "" });
+  });
+
+  it("never prefills the opening balance or its date", () => {
+    expect(accountFormFor(savedAccount({ opening_balance_minor: 100000 }))).toMatchObject({
+      openingBalance: "",
+      openingDate: "",
+    });
+  });
+});
+
+describe("accountPatchBody", () => {
+  it("is empty when the untouched form is saved", () => {
+    expect(accountPatchBody(savedCard(), editedBody(savedCard(), {}))).toEqual({});
+  });
+
+  it("sends only a changed name", () => {
+    const account = savedAccount();
+
+    expect(accountPatchBody(account, editedBody(account, { name: "Main Savings" }))).toEqual({ name: "Main Savings" });
+  });
+
+  it("sends a null institution when the institution is cleared", () => {
+    const account = savedAccount();
+
+    expect(accountPatchBody(account, editedBody(account, { institution: "   " }))).toEqual({ institution: null });
+  });
+
+  it("treats a saved empty institution as none", () => {
+    const account = savedAccount({ institution: "" });
+
+    expect(accountPatchBody(account, editedBody(account, {}))).toEqual({});
+  });
+
+  it("sends a null credit limit when the limit is cleared", () => {
+    const card = savedCard();
+
+    expect(accountPatchBody(card, editedBody(card, { creditLimit: "" }))).toEqual({ credit_limit_minor: null });
+  });
+
+  it("treats a saved zero limit as no limit", () => {
+    const card = savedCard({ credit_limit_minor: 0 });
+
+    expect(accountPatchBody(card, editedBody(card, {}))).toEqual({});
+  });
+
+  it("sends a changed card limit in paise and a changed day as a number", () => {
+    const card = savedCard();
+
+    expect(accountPatchBody(card, editedBody(card, { creditLimit: "60000", dueDay: "20" }))).toEqual({
+      credit_limit_minor: 6000000,
+      due_day: 20,
+    });
+  });
+
+  it("never sends card fields for a non-card account", () => {
+    const account = savedAccount();
+
+    expect(accountPatchBody(account, editedBody(account, { billingDay: "9", dueDay: "10", creditLimit: "100" }))).toEqual({});
+  });
+
+  it("never sends the account type or opening balance", () => {
+    const account = savedAccount();
+
+    expect(
+      accountPatchBody(account, editedBody(account, { subtype: "CASH", openingBalance: "500", openingDate: "2026-01-01" })),
+    ).toEqual({});
   });
 });

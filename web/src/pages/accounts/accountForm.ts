@@ -1,8 +1,8 @@
-import type { AccountCreateBody } from "../../api/accounts";
-import type { UserAccountSubtype } from "../../api/types";
+import type { AccountCreateBody, AccountPatch } from "../../api/accounts";
+import type { Account, UserAccountSubtype } from "../../api/types";
 import { parseRupeesToMinor } from "../../lib/money";
 import { isCardSubtype } from "./accountOptions";
-import { isIsoDate } from "./format";
+import { isIsoDate, minorToRupeesText } from "./format";
 
 export interface AccountFormValues {
   name: string;
@@ -114,4 +114,46 @@ export function validateAccountForm(values: AccountFormValues): AccountFormResul
     ...(openingMinor === null ? {} : { opening_balance_minor: openingMinor, opening_date: openingDate }),
   };
   return { errors, body };
+}
+
+// The edit form's starting values: the saved account, with blanks where it has no value.
+export function accountFormFor(account: Account): AccountFormValues {
+  return {
+    name: account.name,
+    subtype: account.account_subtype,
+    institution: account.institution ?? "",
+    creditLimit: account.credit_limit_minor ? minorToRupeesText(account.credit_limit_minor) : "",
+    billingDay: account.billing_day === null ? "" : String(account.billing_day),
+    dueDay: account.due_day === null ? "" : String(account.due_day),
+    openingBalance: "",
+    openingDate: "",
+  };
+}
+
+// The fields that changed since the account was saved. A field left out of the body was cleared, so it is sent as null.
+export function accountPatchBody(account: Account, body: AccountCreateBody): AccountPatch {
+  const patch: AccountPatch = {};
+  if (body.name !== account.name) {
+    patch.name = body.name;
+  }
+  const institution = body.institution ?? null;
+  if (institution !== (account.institution || null)) {
+    patch.institution = institution;
+  }
+  if (!isCardSubtype(account.account_subtype)) {
+    return patch;
+  }
+  const creditLimit = body.credit_limit_minor ?? null;
+  if (creditLimit !== (account.credit_limit_minor || null)) {
+    patch.credit_limit_minor = creditLimit;
+  }
+  const billingDay = body.billing_day ?? null;
+  if (billingDay !== account.billing_day) {
+    patch.billing_day = billingDay;
+  }
+  const dueDay = body.due_day ?? null;
+  if (dueDay !== account.due_day) {
+    patch.due_day = dueDay;
+  }
+  return patch;
 }
