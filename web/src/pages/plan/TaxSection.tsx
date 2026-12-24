@@ -1,9 +1,11 @@
-import { useState } from "react";
-import { getTaxSummary, type TaxSummary, type TaxSummarySection } from "../../api/tax";
+import { useEffect, useRef, useState } from "react";
+import { downloadTaxSummary, getTaxSummary, type TaxSummary, type TaxSummarySection } from "../../api/tax";
+import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
 import { SelectField } from "../../components/SelectField";
 import { useLoader } from "../../hooks/useLoader";
 import { Money } from "../../components/Money";
+import { saveBlob } from "../../lib/download";
 import { formatMinor } from "../../lib/money";
 import { taxSectionLabel } from "../transactions/transactionLabels";
 import { ProgressBar } from "./ProgressBar";
@@ -50,10 +52,10 @@ function TaxBody({ fy }: { fy: number }) {
   if (state.status === "error") {
     return <LoadError message="Could not load your tax summary. Check your connection and try again." onRetry={loader.reload} />;
   }
-  return <TaxSummaryView summary={state.data} />;
+  return <TaxSummaryView summary={state.data} fy={fy} />;
 }
 
-function TaxSummaryView({ summary }: { summary: TaxSummary }) {
+function TaxSummaryView({ summary, fy }: { summary: TaxSummary; fy: number }) {
   const sections = summary.sections.filter((section) => section.tax_section !== "NONE");
   if (sections.length === 0) {
     return (
@@ -72,6 +74,7 @@ function TaxSummaryView({ summary }: { summary: TaxSummary }) {
           <span className="caption">Total</span>
           <Money minor={summary.total_minor} className="plan-tax-total-amount" />
         </span>
+        <TaxDownload fy={fy} />
       </div>
       <ul className="plan-rows">
         {sections.map((section) => (
@@ -79,6 +82,61 @@ function TaxSummaryView({ summary }: { summary: TaxSummary }) {
         ))}
       </ul>
     </>
+  );
+}
+
+const DOWNLOAD_ERROR = "Could not download your tax summary. Check your connection and try again.";
+
+// Saves the selected year's CSV. A year change unmounts this (TaxBody is keyed by year), so a download for the old year is dropped.
+function TaxDownload({ fy }: { fy: number }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // A ref, not state, so a second click before the re-render is ignored too.
+  const busyRef = useRef(false);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  async function download() {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const file = await downloadTaxSummary(fy);
+      if (mountedRef.current) {
+        saveBlob(file.blob, file.filename);
+      }
+    } catch {
+      if (mountedRef.current) {
+        setFailed(true);
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <div className="plan-tax-download">
+      <Button className="plan-tax-download-btn" aria-disabled={busy || undefined} onClick={() => void download()}>
+        {busy ? "Preparing…" : "Download CSV"}
+      </Button>
+      {failed ? (
+        <p className="field-error" role="alert">
+          {DOWNLOAD_ERROR}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

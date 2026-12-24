@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 92 | 36 | 41 | 13 |
+| SPEC (architecture spec §1-§13) | 93 | 35 | 41 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -40,7 +40,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Not done | `grep -rn "open_and_unlock_pdf\|PDFPasswordVault" backend/app` finds only backend/app/ingestion/password_vault.py | No caller. PDFs are rejected with NO_PARSER (backend/app/ingestion/pipeline.py:475). |
 | SPEC-2.1.3 | P2P split routes friend shares to a receivable; settlement links an incoming credit | Done | backend/app/finance/ledger_service.py:197; backend/app/finance/ledger_service.py:424; backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | Settlement is a user-initiated link (backend/app/api/v1/splits.py:20), not automatic UPI matching. |
 | SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Done | backend/app/finance/tax_rules.py; backend/tests/test_tax_rules.py | New expenses only. Clear phrases only; general medical and school charges are not tagged. Refunds recorded as refunds reduce the totals; one that arrives through a statement import is booked as income and does not. |
-| SPEC-2.1.5 | One-tap financial-year tax summary export | Partial | backend/app/api/v1/tax.py (`tax_summary_export`); backend/app/finance/tax_export.py | The API returns the CSV. The web app has no export button yet. |
+| SPEC-2.1.5 | One-tap financial-year tax summary export | Done | backend/app/api/v1/tax.py:83 (`tax_summary_export`); backend/app/finance/tax_export.py; web/src/pages/plan/TaxSection.tsx:91 (`TaxDownload`); web/src/api/tax.ts:35; web/src/api/client.ts:226 (`requestFile`); web/src/lib/download.ts:5; web/src/pages/plan/TaxSection.test.tsx (`TaxSection CSV download`) | The Plan tab's Download CSV button fetches the selected year with the in-memory bearer token and saves the file. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
 | SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md:28 lists it as not built. |
 | SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:27; backend/app/finance/xirr_engine.py:81; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md:28). |
@@ -327,7 +327,6 @@ AI
 - SPEC-3.1.9: the default model differs from the spec.
 
 Web
-- SPEC-2.1.5: tax export button.
 - UIV3-2.2 to UIV3-2.6: token values differ from ui-v3-spec.md.
 - UIV3-2.9: panel radius.
 - UIV3-4.5: "Overspent" state in the income line.

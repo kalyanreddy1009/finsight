@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signOut } from "./auth";
 import { clearLoaderCache, readCache, writeCache } from "../hooks/loaderCache";
-import { ApiError, onSignedOut, request, setAccessToken } from "./client";
+import { ApiError, onSignedOut, request, requestFile, setAccessToken } from "./client";
 
 type FetchHandler = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -340,5 +340,146 @@ describe("api client", () => {
 
       expect(readCache("dashboard")).toEqual({ stale: true });
     });
+  });
+});
+
+function csvResponse(disposition?: string): Response {
+  const headers: Record<string, string> = { "Content-Type": "text/csv" };
+  if (disposition !== undefined) {
+    headers["Content-Disposition"] = disposition;
+  }
+  return new Response("a,b\n", { status: 200, headers });
+}
+
+describe("api client file requests", () => {
+  let unsubscribe: (() => void) | null = null;
+
+  beforeEach(() => {
+    setAccessToken(null);
+  });
+
+  afterEach(() => {
+    unsubscribe?.();
+    unsubscribe = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("returns the blob and the filename from Content-Disposition", async () => {
+    mockFetch(() => csvResponse('attachment; filename="finsight-tax-FY2026-27.csv"'));
+
+    const file = await requestFile("/tax/summary/2026/export");
+
+    expect(file.filename).toBe("finsight-tax-FY2026-27.csv");
+    expect(await file.blob.text()).toBe("a,b\n");
+  });
+
+  it("returns a null filename when Content-Disposition is missing", async () => {
+    mockFetch(() => csvResponse());
+
+    const file = await requestFile("/tax/summary/2026/export");
+
+    expect(file.filename).toBeNull();
+  });
+
+  it.each([
+    ['attachment; filename="../x.csv"'],
+    ['attachment; filename="my tax.csv"'],
+    ['attachment; filename=finsight"x.csv'],
+    ['attachment; filename="a"b.csv"'],
+  ])("returns a null filename for an unsafe name in %s", async (disposition) => {
+    mockFetch(() => csvResponse(disposition));
+
+    const file = await requestFile("/tax/summary/2026/export");
+
+    expect(file.filename).toBeNull();
+  });
+
+  it("refreshes once after a 401, retries, and returns the file", async () => {
+    setAccessToken("expired");
+    const fetchMock = mockFetch((url, init) => {
+      if (url === "/api/v1/auth/refresh") {
+        return jsonResponse(200, envelope({ access_token: "fresh", token_type: "Bearer" }));
+      }
+      return authHeader(init) === "Bearer fresh"
+        ? csvResponse()
+        : jsonResponse(401, errorEnvelope("UNAUTHORIZED", "Authentication required."));
+    });
+
+    const file = await requestFile("/tax/summary/2026/export");
+
+    expect(await file.blob.text()).toBe("a,b\n");
+    expect(callsTo(fetchMock, "/auth/refresh")).toHaveLength(1);
+    expect(callsTo(fetchMock, "/tax/summary/2026/export")).toHaveLength(2);
+  });
+
+  it("throws the original 401 and notifies sign-out when the refresh fails", async () => {
+    setAccessToken("expired");
+    const onSignedOutSpy = vi.fn();
+    unsubscribe = onSignedOut(onSignedOutSpy);
+    mockFetch(() => jsonResponse(401, errorEnvelope("UNAUTHORIZED", "Authentication required.")));
+
+    const failure = await requestFile("/tax/summary/2026/export").catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 401, code: "UNAUTHORIZED" });
+    expect(onSignedOutSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [404, "NOT_FOUND"],
+    [422, "VALIDATION_ERROR"],
+  ])("throws the envelope code for a %i response", async (status, code) => {
+    mockFetch(() => jsonResponse(status, errorEnvelope(code, "Rejected.")));
+
+    const failure = await requestFile("/tax/summary/2026/export").catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status, code, message: "Rejected." });
+  });
+
+  it("reports a 200 JSON response as INVALID_RESPONSE", async () => {
+    mockFetch(() => jsonResponse(200, envelope({ sections: [] })));
+
+    const failure = await requestFile("/tax/summary/2026/export").catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 200, code: "INVALID_RESPONSE" });
+  });
+
+  it("reports a 200 HTML response as INVALID_RESPONSE", async () => {
+    mockFetch(() => new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+
+    const failure = await requestFile("/tax/summary/2026/export").catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("reports a network failure as NETWORK_ERROR", async () => {
+    mockFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    const failure = await requestFile("/tax/summary/2026/export").catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 0, code: "NETWORK_ERROR" });
+  });
+
+  it("shares one refresh between two file requests that both get a 401", async () => {
+    setAccessToken("expired");
+    const fetchMock = mockFetch((url, init) => {
+      if (url === "/api/v1/auth/refresh") {
+        return jsonResponse(200, envelope({ access_token: "fresh", token_type: "Bearer" }));
+      }
+      return authHeader(init) === "Bearer fresh"
+        ? csvResponse()
+        : jsonResponse(401, errorEnvelope("UNAUTHORIZED", "Authentication required."));
+    });
+
+    const [first, second] = await Promise.all([
+      requestFile("/tax/summary/2026/export"),
+      requestFile("/tax/summary/2025/export"),
+    ]);
+
+    expect(await first.blob.text()).toBe("a,b\n");
+    expect(await second.blob.text()).toBe("a,b\n");
+    expect(callsTo(fetchMock, "/auth/refresh")).toHaveLength(1);
   });
 });

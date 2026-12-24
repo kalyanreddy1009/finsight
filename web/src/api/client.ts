@@ -14,6 +14,10 @@ const REFRESH_RACE_RETRY_MS = 300;
 const CSRF_HEADERS = { "X-Requested-With": "finsight" } as const;
 const NETWORK_MESSAGE = "FinSight cannot be reached. Check your connection and try again.";
 const GENERIC_MESSAGE = "Something went wrong. Try again.";
+// A file response must not be JSON or HTML: those mean the server sent an error page or envelope.
+const NOT_A_FILE_TYPES: readonly string[] = ["application/json", "text/html"];
+const FILENAME_PARAM = /filename=([^;]*)/i;
+const SAFE_FILENAME = /^[A-Za-z0-9._-]+$/;
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -170,17 +174,15 @@ export function refreshSession(): Promise<void> {
   return inFlightRefresh;
 }
 
-export async function request<T>(
-  method: HttpMethod,
-  path: string,
-  options: RequestOptions = {},
-): Promise<ApiResult<T>> {
+// Sends one request. On a 401 it refreshes once (shared with other callers) and retries once.
+// Returns the final response, whatever its status.
+async function sendWithRefresh(method: HttpMethod, path: string, options: RequestOptions): Promise<Response> {
   const idempotencyKey =
     options.idempotencyKey ?? (options.idempotent === true ? crypto.randomUUID() : null);
   const sentWith = accessToken;
   const response = await send(method, path, options, sentWith, idempotencyKey);
   if (response.status !== UNAUTHORIZED || skipsRefreshRetry(path)) {
-    return afterSave(method, path, await parseEnvelope<T>(response));
+    return response;
   }
 
   const unauthorized = errorFromBody(response.status, await readJson(response), false);
@@ -192,8 +194,48 @@ export async function request<T>(
       throw unauthorized;
     }
   }
-  const retried = await send(method, path, options, accessToken, idempotencyKey);
-  return afterSave(method, path, await parseEnvelope<T>(retried));
+  return send(method, path, options, accessToken, idempotencyKey);
+}
+
+export async function request<T>(
+  method: HttpMethod,
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<T>> {
+  const response = await sendWithRefresh(method, path, options);
+  return afterSave(method, path, await parseEnvelope<T>(response));
+}
+
+export interface DownloadedFile {
+  blob: Blob;
+  // Null when the response names no file, or names one with characters outside SAFE_FILENAME.
+  filename: string | null;
+}
+
+// Reads the name from a Content-Disposition header. Only plain names are accepted, so nothing with a path or quotes reaches a download.
+function filenameFromDisposition(header: string | null): string | null {
+  const match = header === null ? null : FILENAME_PARAM.exec(header);
+  if (match === null) {
+    return null;
+  }
+  const name = (match[1] ?? "").trim().replace(/^"(.*)"$/, "$1");
+  return SAFE_FILENAME.test(name) ? name : null;
+}
+
+// A GET for a file (for example a CSV export). Same auth and refresh handling as request().
+export async function requestFile(path: string): Promise<DownloadedFile> {
+  const response = await sendWithRefresh("GET", path, { headers: { Accept: "*/*" } });
+  if (!response.ok) {
+    throw errorFromBody(response.status, await readJson(response), false);
+  }
+  const contentType = response.headers.get("Content-Type") ?? "";
+  if (NOT_A_FILE_TYPES.some((type) => contentType.includes(type))) {
+    throw new ApiError(response.status, "INVALID_RESPONSE", GENERIC_MESSAGE);
+  }
+  return {
+    blob: await response.blob(),
+    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+  };
 }
 
 // Saved data can change what any page shows (a transaction moves the dashboard, budgets and tax),
