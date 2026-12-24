@@ -375,6 +375,69 @@
   }
 }
 
+/* Suggested bills: name and caption | amount | Add and Dismiss. Narrow: the amount and buttons sit under the name. */
+.plan-suggestions {
+  margin-top: var(--s-4);
+}
+
+.plan-suggestion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--s-3);
+  min-height: 3.5rem;
+  padding: var(--s-2) 0;
+}
+
+.plan-suggestion:first-child {
+  padding-top: 0;
+}
+
+.plan-suggestion:last-child {
+  padding-bottom: 0;
+}
+
+.plan-suggestion-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan-suggestion .row-title {
+  overflow-wrap: anywhere;
+}
+
+.plan-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+
+@media (max-width: 47.99rem) {
+  .plan-suggestion {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main main"
+      "amount actions";
+    row-gap: var(--s-2);
+  }
+
+  .plan-suggestion > .plan-suggestion-main {
+    grid-area: main;
+  }
+
+  .plan-suggestion > .plan-bill-amount {
+    grid-area: amount;
+    text-align: start;
+  }
+
+  .plan-suggestion > .plan-suggestion-actions {
+    grid-area: actions;
+  }
+}
+
 /* Goals: a done check in the positive colour next to the word. */
 .plan-done {
   display: inline-flex;

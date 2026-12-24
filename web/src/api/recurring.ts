@@ -69,3 +69,27 @@ export async function advanceRecurring(id: string): Promise<RecurringRule> {
 export async function deleteRecurring(id: string): Promise<void> {
   await request<unknown>("DELETE", `/recurring/${id}`);
 }
+
+// A repeating charge the backend found, offered as a bill. Already sorted by the backend.
+export interface RecurringSuggestion {
+  merchant_id: string;
+  merchant_name: string;
+  category_id: string;
+  category_name: string;
+  expected_amount_minor: number;
+  frequency: RecurringFrequency;
+  occurrences: number;
+  // YYYY-MM-DD.
+  last_charge_date: string;
+  next_expected_date: string;
+}
+
+export async function listRecurringSuggestions(): Promise<RecurringSuggestion[]> {
+  const { data } = await request<RecurringSuggestion[]>("GET", "/recurring/suggestions");
+  return data;
+}
+
+// Hides a suggestion. Adding one goes through createRecurring instead.
+export async function dismissRecurringSuggestion(merchantId: string): Promise<void> {
+  await request<unknown>("POST", `/recurring/suggestions/${encodeURIComponent(merchantId)}/dismiss`);
+}

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createCategory, listCategories } from "../../api/categories";
 import { getBudget } from "../../api/budgets";
 import { listGoals } from "../../api/goals";
-import { listRecurring } from "../../api/recurring";
+import { listRecurring, listRecurringSuggestions } from "../../api/recurring";
 import { getTaxSummary } from "../../api/tax";
 import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
@@ -15,6 +15,8 @@ vi.mock("../../api/categories", () => ({ listCategories: vi.fn(), createCategory
 vi.mock("../../api/budgets", () => ({ getBudget: vi.fn(), saveBudget: vi.fn(), deleteBudget: vi.fn() }));
 vi.mock("../../api/recurring", () => ({
   listRecurring: vi.fn(),
+  listRecurringSuggestions: vi.fn(),
+  dismissRecurringSuggestion: vi.fn(),
   createRecurring: vi.fn(),
   updateRecurring: vi.fn(),
   advanceRecurring: vi.fn(),
@@ -48,6 +50,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getBudget).mockResolvedValue({ month: "2026-11", budget: null });
   vi.mocked(listRecurring).mockResolvedValue([]);
+  vi.mocked(listRecurringSuggestions).mockResolvedValue([]);
   vi.mocked(listGoals).mockResolvedValue([]);
   vi.mocked(getTaxSummary).mockResolvedValue({ fy: 2026, start_date: "2026-04-01", end_date: "2027-03-31", sections: [], total_minor: 0 });
 });

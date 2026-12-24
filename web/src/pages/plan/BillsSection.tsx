@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { advanceRecurring, deleteRecurring, listRecurring, updateRecurring, type RecurringRule } from "../../api/recurring";
+import { useRef, useState } from "react";
+import { advanceRecurring, deleteRecurring, listRecurring, updateRecurring, type RecurringRule, type RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
 import { LoadError } from "../../components/LoadError";
 import { useLoader } from "../../hooks/useLoader";
 import { BillDialog } from "./BillDialog";
 import { BillList, type BillListActions } from "./BillList";
+import { BillSuggestions, useBillSuggestions } from "./BillSuggestions";
 import { errorText } from "./planFormat";
 
 interface BillsSectionProps {
@@ -15,13 +16,18 @@ interface BillsSectionProps {
 
 export function BillsSection({ categories }: BillsSectionProps) {
   const loader = useLoader(listRecurring, "recurring");
-  // Open dialog: { rule: null } adds a bill, { rule } edits that one.
-  const [dialog, setDialog] = useState<{ rule: RecurringRule | null } | null>(null);
+  // Open dialog: { rule: null } adds a bill, { rule } edits that one, { rule: null, suggestion } adds one from a suggestion.
+  const [dialog, setDialog] = useState<{ rule: RecurringRule | null; suggestion?: RecurringSuggestion } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const suggestions = useBillSuggestions({ dialogOpen: dialog !== null, headingRef, scopeRef: panelRef, onError: setActionError });
   const state = loader.state;
   const hasBills = state.status === "ready" && state.data.length > 0;
+  // Suggestions show only under a loaded bills list, empty or not.
+  const suggestionList = state.status === "ready" && suggestions.state.status === "ready" ? suggestions.state.data : [];
 
   function replaceBill(updated: RecurringRule) {
     loader.update((rules) => rules.map((rule) => (rule.id === updated.id ? updated : rule)));
@@ -71,7 +77,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
   return (
     <section className="plan-block" aria-labelledby="bills-heading">
       <div className="plan-block-head">
-        <h2 id="bills-heading" className="section-title">
+        <h2 id="bills-heading" ref={headingRef} tabIndex={-1} className="section-title">
           Bills
         </h2>
         {hasBills ? (
@@ -80,7 +86,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
           </Button>
         ) : null}
       </div>
-      <div className="panel">
+      <div className="panel" ref={panelRef}>
         {state.status === "loading" ? (
           <p className="empty-state" role="status">
             Loading bills…
@@ -100,6 +106,14 @@ export function BillsSection({ categories }: BillsSectionProps) {
         {state.status === "ready" && state.data.length > 0 ? (
           <BillList rules={state.data} busyId={busyId} confirmId={confirmId} actions={actions} />
         ) : null}
+        {suggestionList.length > 0 ? (
+          <BillSuggestions
+            suggestions={suggestionList}
+            dismissing={suggestions.dismissing}
+            onAdd={(suggestion) => setDialog({ rule: null, suggestion })}
+            onDismiss={(suggestion) => void suggestions.dismiss(suggestion)}
+          />
+        ) : null}
         {actionError ? (
           <p className="field-error" role="alert">
             {actionError}
@@ -109,12 +123,16 @@ export function BillsSection({ categories }: BillsSectionProps) {
       <BillDialog
         open={dialog !== null}
         rule={dialog?.rule ?? null}
+        suggestion={dialog?.suggestion}
         categories={categories}
         onClose={() => setDialog(null)}
         onSaved={(saved) => {
           loader.update((rules) =>
             rules.some((rule) => rule.id === saved.id) ? rules.map((rule) => (rule.id === saved.id ? saved : rule)) : [...rules, saved],
           );
+          if (dialog?.suggestion !== undefined) {
+            suggestions.markAdded(dialog.suggestion);
+          }
           setDialog(null);
         }}
       />

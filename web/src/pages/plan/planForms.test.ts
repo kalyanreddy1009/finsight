@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Budget } from "../../api/budgets";
 import type { Goal } from "../../api/goals";
-import type { RecurringRule } from "../../api/recurring";
+import type { RecurringRule, RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { budgetFormFor, expenseCategoriesOf, validateBudgetForm } from "./budgetForm";
-import { emptyBillForm, groupBills, validateBillForm } from "./billForm";
+import { emptyBillForm, groupBills, initialBillForm, validateBillForm } from "./billForm";
 import { goalCreateBody, goalFormFor, goalPatchBody, LOCKED_OVER_TARGET_ERROR, validateGoalForm } from "./goalForm";
 
 function categoryFixture(id: string, name: string, type: Category["category_type"]): Category {
@@ -176,5 +176,41 @@ describe("goal form", () => {
       status: "PAUSED",
     } as Goal;
     expect(goalFormFor(goal)).toMatchObject({ target: "300000.00", locked: "15000.50", targetDate: "2027-03-31", status: "PAUSED" });
+  });
+});
+
+describe("bill form from a suggestion", () => {
+  const suggestion: RecurringSuggestion = {
+    merchant_id: "m-netflix",
+    merchant_name: "Netflix",
+    category_id: "food",
+    category_name: "Food",
+    expected_amount_minor: 49900,
+    frequency: "QUARTERLY",
+    occurrences: 5,
+    last_charge_date: "2026-12-05",
+    next_expected_date: "2027-03-05",
+  };
+
+  it("prefills merchant, amount in rupees, frequency and next date, with Mandatory off", () => {
+    expect(initialBillForm(null, suggestion, expenses, "2026-12-24")).toEqual({
+      merchant: "Netflix",
+      amount: "499.00",
+      categoryId: "food",
+      frequency: "QUARTERLY",
+      nextDate: "2027-03-05",
+      mandatory: false,
+    });
+  });
+
+  it("leaves the category empty when it is not an expense category", () => {
+    const form = initialBillForm(null, { ...suggestion, category_id: "salary" }, expenses, "2026-12-24");
+    expect(form.categoryId).toBe("");
+    expect(validateBillForm(form).errors.category).toBe("Choose a spending category.");
+  });
+
+  it("leaves an ordinary new bill empty with Mandatory on", () => {
+    expect(initialBillForm(null, undefined, expenses, "2026-12-24")).toEqual(emptyBillForm("", "2026-12-24"));
+    expect(initialBillForm(null, undefined, expenses, "2026-12-24").mandatory).toBe(true);
   });
 });

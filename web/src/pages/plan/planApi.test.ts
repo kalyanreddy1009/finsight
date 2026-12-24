@@ -2,7 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
 import { deleteBudget, getBudget, saveBudget } from "../../api/budgets";
 import { createGoal, deleteGoal, listGoals, updateGoal } from "../../api/goals";
-import { advanceRecurring, createRecurring, deleteRecurring, listRecurring, updateRecurring } from "../../api/recurring";
+import {
+  advanceRecurring,
+  createRecurring,
+  deleteRecurring,
+  dismissRecurringSuggestion,
+  listRecurring,
+  listRecurringSuggestions,
+  updateRecurring,
+} from "../../api/recurring";
 import { getTaxSummary } from "../../api/tax";
 
 vi.mock("../../api/client", () => ({ request: vi.fn() }));
@@ -75,5 +83,22 @@ describe("tax api", () => {
   it("omits the query when no year is given", async () => {
     await getTaxSummary();
     expect(request).toHaveBeenCalledWith("GET", "/tax/summary");
+  });
+});
+
+describe("recurring suggestions api", () => {
+  it("lists the suggestions", async () => {
+    await listRecurringSuggestions();
+    expect(request).toHaveBeenCalledWith("GET", "/recurring/suggestions");
+  });
+
+  it("dismisses a suggestion with POST on its merchant", async () => {
+    await dismissRecurringSuggestion("m-netflix");
+    expect(request).toHaveBeenCalledWith("POST", "/recurring/suggestions/m-netflix/dismiss");
+  });
+
+  it("encodes a merchant id that contains reserved characters", async () => {
+    await dismissRecurringSuggestion("a/b c?d");
+    expect(request).toHaveBeenCalledWith("POST", "/recurring/suggestions/a%2Fb%20c%3Fd/dismiss");
   });
 });

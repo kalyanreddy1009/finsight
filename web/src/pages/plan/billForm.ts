@@ -1,4 +1,5 @@
-import type { RecurringBody, RecurringFrequency, RecurringPatch, RecurringRule } from "../../api/recurring";
+import type { RecurringBody, RecurringFrequency, RecurringPatch, RecurringRule, RecurringSuggestion } from "../../api/recurring";
+import type { Category } from "../../api/types";
 import { parseRupeesToMinor } from "../../lib/money";
 import { isIsoDate, minorToRupeesText } from "../accounts/format";
 
@@ -21,6 +22,33 @@ export interface BillFormResult {
 
 export function emptyBillForm(categoryId: string, today: string): BillFormValues {
   return { merchant: "", amount: "", categoryId, frequency: "MONTHLY", nextDate: today, mandatory: true };
+}
+
+// Prefills a new bill from a suggested charge. Mandatory starts off, so safe-to-spend changes only when the owner turns
+// it on. The category is kept only if it is one of the expense categories; otherwise validation asks for one.
+export function billFormForSuggestion(suggestion: RecurringSuggestion, expenses: readonly Category[]): BillFormValues {
+  const known = expenses.some((category) => category.id === suggestion.category_id);
+  return {
+    merchant: suggestion.merchant_name,
+    amount: minorToRupeesText(suggestion.expected_amount_minor),
+    categoryId: known ? suggestion.category_id : "",
+    frequency: suggestion.frequency,
+    nextDate: suggestion.next_expected_date,
+    mandatory: false,
+  };
+}
+
+// The starting values of the bill dialog: a saved bill, a suggestion, or an empty new bill.
+export function initialBillForm(
+  rule: RecurringRule | null,
+  suggestion: RecurringSuggestion | undefined,
+  expenses: readonly Category[],
+  today: string,
+): BillFormValues {
+  if (rule !== null) {
+    return billFormFor(rule);
+  }
+  return suggestion === undefined ? emptyBillForm("", today) : billFormForSuggestion(suggestion, expenses);
 }
 
 // Prefills the form from a saved bill. Amounts are shown in rupees.

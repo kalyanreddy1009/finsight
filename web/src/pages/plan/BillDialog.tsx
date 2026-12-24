@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { createRecurring, updateRecurring, type RecurringFrequency, type RecurringRule } from "../../api/recurring";
+import { createRecurring, updateRecurring, type RecurringFrequency, type RecurringRule, type RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
@@ -7,19 +7,21 @@ import { Field } from "../../components/Field";
 import { SelectField } from "../../components/SelectField";
 import { todayIso } from "../accounts/format";
 import { expenseCategoriesOf } from "./budgetForm";
-import { billFormFor, billPatchBody, emptyBillForm, validateBillForm, type BillFormErrors, type BillFormValues } from "./billForm";
+import { billPatchBody, initialBillForm, validateBillForm, type BillFormErrors, type BillFormValues } from "./billForm";
 import { FREQUENCY_OPTIONS, errorText } from "./planFormat";
 
 interface BillDialogProps {
   open: boolean;
   // The bill being edited, or null to add a new one.
   rule: RecurringRule | null;
+  // Set when adding a bill from a suggested charge: the form starts from it.
+  suggestion?: RecurringSuggestion;
   categories: readonly Category[] | null;
   onClose: () => void;
   onSaved: (rule: RecurringRule) => void;
 }
 
-export function BillDialog({ open, rule, categories, onClose, onSaved }: BillDialogProps) {
+export function BillDialog({ open, rule, suggestion, categories, onClose, onSaved }: BillDialogProps) {
   // The title keeps the last mode while the dialog closes, so it does not flip to "Add Bill" mid-close.
   const [editing, setEditing] = useState(rule !== null);
   if (open && editing !== (rule !== null)) {
@@ -27,22 +29,31 @@ export function BillDialog({ open, rule, categories, onClose, onSaved }: BillDia
   }
   return (
     <Dialog open={open} title={editing ? "Edit Bill" : "Add Bill"} onClose={onClose}>
-      {open ? <BillForm rule={rule} categories={categories} onCancel={onClose} onSaved={onSaved} /> : null}
+      {open ? <BillForm rule={rule} suggestion={suggestion} categories={categories} onCancel={onClose} onSaved={onSaved} /> : null}
     </Dialog>
   );
 }
 
 interface BillFormProps {
   rule: RecurringRule | null;
+  suggestion: RecurringSuggestion | undefined;
   categories: readonly Category[] | null;
   onCancel: () => void;
   onSaved: (rule: RecurringRule) => void;
 }
 
-// Mounted only while the dialog is open, so every opening starts from the saved bill or an empty form.
-function BillForm({ rule, categories, onCancel, onSaved }: BillFormProps) {
+// The merchant is fixed for a saved bill and for a bill added from a suggestion; each says why.
+function merchantHint(rule: RecurringRule | null, suggestion: RecurringSuggestion | undefined): string | undefined {
+  if (rule !== null) {
+    return "The merchant cannot be changed. Delete the bill and add it again to rename it.";
+  }
+  return suggestion === undefined ? undefined : "This bill is linked to the merchant in your transactions.";
+}
+
+// Mounted only while the dialog is open, so every opening starts from the saved bill, the suggestion, or an empty form.
+function BillForm({ rule, suggestion, categories, onCancel, onSaved }: BillFormProps) {
   const expenses = expenseCategoriesOf(categories ?? []);
-  const [values, setValues] = useState<BillFormValues>(() => (rule === null ? emptyBillForm("", todayIso()) : billFormFor(rule)));
+  const [values, setValues] = useState<BillFormValues>(() => initialBillForm(rule, suggestion, expenses, todayIso()));
   const [errors, setErrors] = useState<BillFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -76,8 +87,8 @@ function BillForm({ rule, categories, onCancel, onSaved }: BillFormProps) {
         label="Merchant"
         autoComplete="off"
         value={values.merchant}
-        disabled={saving || rule !== null}
-        hint={rule === null ? undefined : "The merchant cannot be changed. Delete the bill and add it again to rename it."}
+        disabled={saving || rule !== null || suggestion !== undefined}
+        hint={merchantHint(rule, suggestion)}
         error={errors.merchant}
         onChange={(event) => update({ merchant: event.target.value })}
       />

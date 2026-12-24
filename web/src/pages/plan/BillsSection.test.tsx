@@ -6,6 +6,7 @@ import {
   createRecurring,
   deleteRecurring,
   listRecurring,
+  listRecurringSuggestions,
   updateRecurring,
   type RecurringRule,
 } from "../../api/recurring";
@@ -17,6 +18,8 @@ import { chooseMenuAction, moneyText } from "./testMoney";
 
 vi.mock("../../api/recurring", () => ({
   listRecurring: vi.fn(),
+  listRecurringSuggestions: vi.fn(),
+  dismissRecurringSuggestion: vi.fn(),
   createRecurring: vi.fn(),
   updateRecurring: vi.fn(),
   advanceRecurring: vi.fn(),
@@ -63,6 +66,7 @@ beforeEach(() => {
   clearLoaderCache();
   installDialogStub();
   vi.resetAllMocks();
+  vi.mocked(listRecurringSuggestions).mockResolvedValue([]);
 });
 
 function rowOf(title: string): HTMLElement {
