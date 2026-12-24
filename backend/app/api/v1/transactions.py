@@ -12,6 +12,7 @@ from app.api.v1.schemas import (
     RefundIn,
     ReverseIn,
     ReviewStatus,
+    SplitEditIn,
     SplitShareIn,
     TaxSection,
     TransactionIn,
@@ -30,6 +31,12 @@ MAX_LIMIT = 200
 
 def _split_specs(splits: list[SplitShareIn]) -> list[SplitShareSpec]:
     return [SplitShareSpec(s.counterparty_name, s.counterparty_vpa, s.owed_amount_minor) for s in splits]
+
+
+def _edit_split_specs(splits: list[SplitEditIn]) -> list[SplitShareSpec]:
+    return [
+        SplitShareSpec(s.counterparty_name, s.counterparty_vpa, s.owed_amount_minor, s.id) for s in splits
+    ]
 
 
 def _post(ledger: LedgerService, body: ExpenseIn | IncomeIn | TransferIn | RefundIn, key: str) -> str:
@@ -110,7 +117,7 @@ async def patch_transaction(
     if any(changes.get(name, "") is None for name in ("tax_section", "category_id", "splits")):
         raise ApiError(422, "VALIDATION_ERROR", "tax_section, category_id and splits cannot be null.")
     if "splits" in changes:
-        changes["splits"] = _split_specs(changes["splits"])
+        changes["splits"] = _edit_split_specs(changes["splits"])
     if queries.get_transaction(conn, transaction_id) is None:
         raise not_found("Transaction")
     try:

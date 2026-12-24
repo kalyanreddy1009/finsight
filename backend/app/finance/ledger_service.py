@@ -38,6 +38,7 @@ class SplitShareSpec:
     counterparty_name: str
     counterparty_vpa: str | None
     owed_amount_minor: int
+    split_id: str | None = None  # an existing split of the transaction to update in place
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,29 @@ def _check_splits(splits: list[SplitShareSpec] | None, total_minor: int) -> tupl
     if sum(spec.owed_amount_minor for spec in specs) > total_minor:
         raise ValueError("Reimbursable split sum cannot exceed the total amount.")
     return specs
+
+
+def _split_status(owed_minor: int, settled_minor: int) -> str:
+    if settled_minor == owed_minor:
+        return "SETTLED"
+    return "PARTIAL" if settled_minor > 0 else "OPEN"
+
+
+def _check_split_edits(specs: tuple[SplitShareSpec, ...], existing: dict[str, sqlite3.Row]) -> None:
+    """Reject edits that repeat or invent a split, undercut a repayment, or drop a repaid person."""
+    listed = [spec.split_id for spec in specs if spec.split_id is not None]
+    if len(set(listed)) != len(listed):
+        raise ValueError("Each split can be listed only once.")
+    for spec in specs:
+        if spec.split_id is None:
+            continue
+        row = existing.get(spec.split_id)
+        if row is None:
+            raise ValueError("Unknown split.")
+        if spec.owed_amount_minor < row["settled_amount_minor"]:
+            raise ValueError("The amount owed cannot be less than what was already paid back.")
+    if any(row["settled_amount_minor"] > 0 and sid not in listed for sid, row in existing.items()):
+        raise ValueError("Someone who has already paid you back cannot be removed.")
 
 
 class LedgerService:
@@ -554,15 +578,20 @@ class LedgerService:
     def replace_splits(self, transaction_id: str, splits: list[SplitShareSpec], idempotency_key: str) -> str:
         """Replace the reimbursable splits of an EXPENSE, moving the user's share to match.
 
-        The adjustment is dated by ``_adjustment_date``, so an edit counts in the expense's month. Posts a
-        balanced STANDARD adjustment entry only when the user's share changes, then rewrites the
-        ``reimbursable_splits`` rows. Returns ``transaction_id``. Version checks belong to the caller.
+        ``splits`` is the full new set of people. A spec with a ``split_id`` updates that row in place,
+        keeping its id and repayments; a spec without one is inserted as OPEN; rows not listed are
+        deleted, but never one already repaid. All checks run before any write. The adjustment is dated by
+        ``_adjustment_date``, so an edit counts in the expense's month. Posts a balanced STANDARD
+        adjustment entry only when the user's share changes. Returns ``transaction_id``. Version checks
+        belong to the caller.
         """
         if not isinstance(idempotency_key, str) or not idempotency_key:
             raise ValueError("idempotency_key must be a non-empty string.")
         with transaction(self.conn):
             current = self._splittable(transaction_id)
             specs = _check_splits(splits, current["amount_minor"])
+            existing = self._existing_splits(transaction_id)
+            _check_split_edits(specs, existing)
             new_share = current["amount_minor"] - sum(spec.owed_amount_minor for spec in specs)
             moved = new_share - current["user_share_minor"]
             if moved != 0:
@@ -576,8 +605,7 @@ class LedgerService:
                     transaction_id,
                     lines,
                 )
-            self.conn.execute("DELETE FROM reimbursable_splits WHERE transaction_id = ?", (transaction_id,))
-            self._insert_splits(transaction_id, specs)
+            self._write_splits(transaction_id, specs, existing)
             self.conn.execute(
                 "UPDATE transactions SET user_share_minor = ?, "
                 "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -780,11 +808,6 @@ class LedgerService:
             raise ValueError("A reversed transaction cannot be split.")
         if self._has_live_refund(transaction_id):
             raise ValueError("Reverse the refunds of this transaction first.")
-        if self._exists(
-            "SELECT 1 FROM reimbursable_splits WHERE transaction_id = ? AND settled_amount_minor > 0",
-            transaction_id,
-        ):
-            raise ValueError("Splits that have been settled cannot be changed.")
         return row
 
     def _has_live_refund(self, transaction_id: str) -> bool:
@@ -953,9 +976,38 @@ class LedgerService:
                 ),
             )
 
+    def _existing_splits(self, transaction_id: str) -> dict[str, sqlite3.Row]:
+        rows = self.conn.execute(
+            "SELECT * FROM reimbursable_splits WHERE transaction_id = ?", (transaction_id,)
+        ).fetchall()
+        return {row["id"]: row for row in rows}
+
+    def _write_splits(
+        self, transaction_id: str, specs: tuple[SplitShareSpec, ...], existing: dict[str, sqlite3.Row]
+    ) -> None:
+        """Apply a validated edit: update listed rows in place, insert new people, delete the rest."""
+        listed = {spec.split_id for spec in specs}
+        for split_id in existing.keys() - listed:
+            self.conn.execute("DELETE FROM reimbursable_splits WHERE id = ?", (split_id,))
+        for spec in specs:
+            if spec.split_id is None:
+                self._insert_splits(transaction_id, (spec,))
+                continue
+            self.conn.execute(
+                "UPDATE reimbursable_splits SET counterparty_name = ?, counterparty_vpa = ?, "
+                "owed_amount_minor = ?, status = ? WHERE id = ?",
+                (
+                    spec.counterparty_name,
+                    spec.counterparty_vpa,
+                    spec.owed_amount_minor,
+                    _split_status(spec.owed_amount_minor, existing[spec.split_id]["settled_amount_minor"]),
+                    spec.split_id,
+                ),
+            )
+
     def _apply_settlement(self, split: sqlite3.Row, amount_minor: int, tx_id: str) -> None:
         settled = split["settled_amount_minor"] + amount_minor
-        status = "SETTLED" if settled == split["owed_amount_minor"] else "PARTIAL"
+        status = _split_status(split["owed_amount_minor"], settled)
         self.conn.execute(
             "UPDATE reimbursable_splits SET settled_amount_minor = ?, status = ?, "
             "settlement_transaction_id = ? WHERE id = ?",

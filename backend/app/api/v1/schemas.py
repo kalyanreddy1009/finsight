@@ -107,6 +107,12 @@ class SplitShareIn(Body):
     owed_amount_minor: Minor
 
 
+class SplitEditIn(SplitShareIn):
+    """A split in a PATCH: ``id`` names an existing split of the transaction to update in place."""
+
+    id: Id | None = None
+
+
 class _TransactionBase(Body):
     amount_minor: Minor
     transaction_date: IsoDate
@@ -146,7 +152,7 @@ class TransactionPatchIn(Body):
     notes: Annotated[StrictStr, Field(max_length=2000)] | None = None
     tax_section: TaxSection | None = None
     category_id: Id | None = None
-    splits: Annotated[list[SplitShareIn], Field(max_length=20)] | None = None
+    splits: Annotated[list[SplitEditIn], Field(max_length=20)] | None = None
 
 
 class ReverseIn(Body):

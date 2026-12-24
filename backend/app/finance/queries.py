@@ -339,11 +339,20 @@ def journal_entry_id_of(conn: sqlite3.Connection, transaction_id: str) -> str | 
 # ------------------------------------------------------------------ splits
 
 
-def list_splits(conn: sqlite3.Connection, status: str | None) -> list[Record]:
-    where, params = ("WHERE s.status = ?", (status,)) if status else ("", ())
+def list_splits(
+    conn: sqlite3.Connection, status: str | None, transaction_id: str | None = None
+) -> list[Record]:
+    clauses, params = [], []
+    if status:
+        clauses.append("s.status = ?")
+        params.append(status)
+    if transaction_id is not None:
+        clauses.append("s.transaction_id = ?")
+        params.append(transaction_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
         f"{_SPLIT_SELECT} {where} ORDER BY t.transaction_date DESC, s.id",  # noqa: S608
-        params,
+        tuple(params),
     ).fetchall()
     return [dict(r) for r in rows]
 

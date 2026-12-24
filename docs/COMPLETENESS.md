@@ -198,7 +198,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.3 | Transactions search and filters | Done | backend/app/finance/queries.py:163; backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_filters | Server-side search, not offline. |
 | SPEC-10.1.4 | Statement review and approval queue | Partial | web/src/pages/accounts/StatementReviewView.tsx | Review screen exists. Only CSV uploads are accepted (web/src/pages/accounts/UploadStatementDialog.tsx:60). |
 | SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx | Shows the diff. No cropped PDF row. |
-| SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx | |
+| SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx; web/src/pages/transactions/splitEdit.ts | Used when adding an expense and when editing a saved one. |
 | SPEC-10.1.7 | Receipt or statement link viewer | Not done | `grep -rn -i "receipt" web/src` finds nothing | |
 | SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
 | SPEC-10.1.9 | Billing-cycle grace-period countdown | Not done | `grep -rn -i "grace\|countdown" web/src` finds nothing | |
@@ -222,7 +222,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.6 | `GET /statements/{id}/review` | Done | backend/app/api/v1/statements.py:160 | |
 | SPEC-11.7 | `POST /statements/{id}/commit` with Idempotency-Key | Done | backend/app/api/v1/statements.py:187; backend/tests/test_api_statements.py | |
 | SPEC-11.8 | `GET /transactions` cursor-paginated with filters | Done | backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_pagination_walks_every_row_exactly_once_in_order | |
-| SPEC-11.9 | `PATCH /transactions/{id}` with If-Match version | Done | backend/app/api/v1/transactions.py (`patch_transaction`); backend/app/finance/ledger_service.py (`replace_splits`); backend/tests/test_api_ledger.py::test_patch_category_and_splits_together | Notes, tax section, category and splits. Corrections are dated with the transaction. Splits that add up to the full amount are allowed (owner decision). No web screen for editing splits yet. Known limitation: if a category edit was posted in a later month before migration 0009, reversing that expense on its own date leaves category figures off in both months; month totals stay right. |
+| SPEC-11.9 | `PATCH /transactions/{id}` with If-Match version | Done | backend/app/api/v1/transactions.py (`patch_transaction`); backend/app/finance/ledger_service.py (`replace_splits`); backend/tests/test_api_ledger.py::test_patch_category_and_splits_together | Notes, tax section, category and splits. Corrections are dated with the transaction. Splits that add up to the full amount are allowed (owner decision). The web Edit form adds, corrects and removes people (web/src/pages/transactions/TransactionEditForm.tsx). Splits are edited in place by id: an amount cannot go below what was already repaid, and a person who has repaid cannot be removed. Known limitation: if a category edit was posted in a later month before migration 0009, reversing that expense on its own date leaves category figures off in both months; month totals stay right. |
 | SPEC-11.10 | `POST /splits/{id}/settle` with Idempotency-Key | Done | backend/app/api/v1/splits.py:20; backend/tests/test_api_ledger.py::test_settle_split_flow | |
 | SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
 | SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
@@ -315,7 +315,6 @@ Backend
 - SPEC-7.1.8: stitch continuation lines in descriptions.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 - SPEC-2.2.1: statement-first onboarding.
-- SPEC-8.1.1: reject equal splits as the spec states.
 - SPEC-5.1.2: device public-key registration.
 
 AI

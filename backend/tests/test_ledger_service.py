@@ -1002,8 +1002,12 @@ def test_replace_splits_same_total_different_people_posts_no_entry(world: World)
         ("transfer", "Only expenses can be split."),
         ("reversed", "A reversed transaction cannot be split."),
         ("refunded", "Reverse the refunds of this transaction first."),
-        ("settled", "Splits that have been settled cannot be changed."),
+        ("settled", "Someone who has already paid you back cannot be removed."),
         ("over_total", "Reimbursable split sum cannot exceed the total amount."),
+        ("unknown_id", "Unknown split."),
+        ("other_transaction_id", "Unknown split."),
+        ("duplicate_id", "Each split can be listed only once."),
+        ("below_settled", "The amount owed cannot be less than what was already paid back."),
     ],
 )
 def test_replace_splits_rejections_change_nothing(world: World, case: str, message: str) -> None:
@@ -1034,6 +1038,22 @@ def test_replace_splits_rejections_change_nothing(world: World, case: str, messa
         settle(world, split_ids[0], 10000, "settle")
     elif case == "over_total":
         splits = one_split("Asha", 120001)
+    elif case == "unknown_id":
+        splits = [SplitShareSpec("Asha", None, 10000, "missing")]
+    elif case == "other_transaction_id":
+        other = expense(world, "other", 50000, splits=one_split("Meera", 10000))
+        other_split = world.conn.execute(
+            "SELECT id FROM reimbursable_splits WHERE transaction_id = ?", (other,)
+        ).fetchone()[0]
+        splits = [SplitShareSpec("Asha", None, 10000, other_split)]
+    elif case == "duplicate_id":
+        splits = [SplitShareSpec("Asha", None, 10000, split_ids[0])] * 2
+    elif case == "below_settled":
+        settle(world, split_ids[0], 15000, "settle")
+        splits = [
+            SplitShareSpec("Asha", None, 14999, split_ids[0]),
+            SplitShareSpec("Ravi", None, 40000, split_ids[1]),
+        ]
     before = (
         counts(world.conn),
         balances(world.conn),
@@ -1464,3 +1484,84 @@ def test_split_retry_replays_entry_without_stored_hash(world: World, monkeypatch
     before = counts(world.conn)
     assert _split_retry(world, "orig", one_split("Mira", 80000)) == tx
     assert counts(world.conn) == before
+
+
+# ------------------------------------------------ editing splits in place
+
+
+def split_state(conn: sqlite3.Connection, split_id: str) -> tuple:
+    return tuple(
+        conn.execute(
+            "SELECT owed_amount_minor, settled_amount_minor, status, settlement_transaction_id, created_at "
+            "FROM reimbursable_splits WHERE id = ?",
+            (split_id,),
+        ).fetchone()
+    )
+
+
+def split_ids_by_name(conn: sqlite3.Connection, tx_id: str) -> dict[str, str]:
+    rows = conn.execute(
+        "SELECT counterparty_name, id FROM reimbursable_splits WHERE transaction_id = ?", (tx_id,)
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def test_edit_other_split_after_repayment_keeps_the_repaid_row(world: World) -> None:
+    tx, (asha, ravi) = split_expense(world)
+    settle(world, asha, 15000, "repay")
+    repaid_before = split_state(world.conn, asha)
+    world.svc.replace_splits(
+        tx,
+        [SplitShareSpec("Asha", "asha@upi", 40000, asha), SplitShareSpec("Ravi", None, 30000, ravi)],
+        "edit",
+    )
+    assert split_state(world.conn, asha) == repaid_before
+    assert split_state(world.conn, ravi)[:3] == (30000, 0, "OPEN")
+    assert world.svc.account_balance(world.dining_ledger) == 50000
+    assert world.svc.account_balance(seed.PENDING_REIMBURSEMENTS_ACCOUNT_ID) == 55000
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_lowering_partly_repaid_owed_to_the_settled_amount_marks_it_settled(world: World) -> None:
+    tx, (asha, ravi) = split_expense(world)
+    settle(world, asha, 15000, "repay")
+    world.svc.replace_splits(
+        tx,
+        [SplitShareSpec("Asha", "asha@upi", 15000, asha), SplitShareSpec("Ravi", None, 40000, ravi)],
+        "edit",
+    )
+    assert split_state(world.conn, asha)[:3] == (15000, 15000, "SETTLED")
+    with pytest.raises(ValueError, match="not open for settlement"):
+        settle(world, asha, 1, "more")
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_raising_settled_owed_makes_it_partial_then_the_rest_settles(world: World) -> None:
+    tx, (asha, ravi) = split_expense(world)
+    settle(world, asha, 40000, "repay")
+    world.svc.replace_splits(
+        tx,
+        [SplitShareSpec("Asha", "asha@upi", 50000, asha), SplitShareSpec("Ravi", None, 40000, ravi)],
+        "edit",
+    )
+    assert split_state(world.conn, asha)[:3] == (50000, 40000, "PARTIAL")
+    settle(world, asha, 10000, "rest")
+    assert split_state(world.conn, asha)[:3] == (50000, 50000, "SETTLED")
+    assert world.svc.verify_integrity().is_clean
+
+
+def test_unchanged_rows_keep_their_ids_when_a_person_is_added(world: World) -> None:
+    tx, (asha, ravi) = split_expense(world)
+    world.svc.replace_splits(
+        tx,
+        [
+            SplitShareSpec("Asha", "asha@upi", 40000, asha),
+            SplitShareSpec("Ravi", None, 40000, ravi),
+            SplitShareSpec("Meera", None, 10000),
+        ],
+        "edit",
+    )
+    ids = split_ids_by_name(world.conn, tx)
+    assert (ids["Asha"], ids["Ravi"]) == (asha, ravi)
+    assert len(ids) == 3
+    assert world.svc.verify_integrity().is_clean

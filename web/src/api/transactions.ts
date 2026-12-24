@@ -50,11 +50,19 @@ export interface TransferBody extends TransactionBodyBase {
 
 export type NewTransactionBody = ExpenseBody | IncomeBody | TransferBody;
 
+// One person in a PATCH. id present edits that person in place; a person left out of the list is removed.
+export interface SplitEditBody extends SplitShareBody {
+  id?: string;
+  counterparty_vpa?: string;
+}
+
 // PATCH /transactions/{id} accepts these fields only. null is rejected for category_id and tax_section.
+// splits, when sent, is the full new list of people.
 export interface TransactionPatch {
   notes?: string;
   tax_section?: TaxSection;
   category_id?: string;
+  splits?: SplitEditBody[];
 }
 
 function listPath(params: TransactionListParams): string {

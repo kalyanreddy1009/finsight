@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { listSplits, settleSplit, type SettleBody } from "./splits";
+import { listSplits, listTransactionSplits, settleSplit, type SettleBody } from "./splits";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
 
@@ -25,6 +25,14 @@ describe("splits API", () => {
     await listSplits("PARTIAL");
 
     expect(requestMock).toHaveBeenCalledWith("GET", "/splits?status=PARTIAL");
+  });
+
+  it("lists the splits of one transaction by its encoded id", async () => {
+    requestMock.mockResolvedValue({ data: [], meta: null });
+
+    await listTransactionSplits("tx/1");
+
+    expect(requestMock).toHaveBeenCalledWith("GET", "/splits?transaction_id=tx%2F1");
   });
 
   it("settles a split with an encoded id, the body and the caller's idempotency key", async () => {

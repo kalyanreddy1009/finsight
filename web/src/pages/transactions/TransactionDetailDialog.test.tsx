@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import * as transactionsApi from "../../api/transactions";
+import * as splitsApi from "../../api/splits";
+import type { Split } from "../../api/splits";
 import { TransactionDetailDialog } from "./TransactionDetailDialog";
 import { installDialogStub } from "./testDialog";
 import { makeCategory, makeTransaction } from "./testFixtures";
@@ -13,11 +15,47 @@ vi.mock("../../api/transactions", () => ({
   reverseTransaction: vi.fn(),
 }));
 
+vi.mock("../../api/splits", () => ({
+  listTransactionSplits: vi.fn(),
+}));
+
 const patchTransaction = vi.mocked(transactionsApi.patchTransaction);
 const getTransaction = vi.mocked(transactionsApi.getTransaction);
 const reverseTransaction = vi.mocked(transactionsApi.reverseTransaction);
+const listTransactionSplits = vi.mocked(splitsApi.listTransactionSplits);
 const categories = [makeCategory({ id: "cat-food", name: "Food" }), makeCategory({ id: "cat-fuel", name: "Fuel" })];
 const CONFLICT_TEXT = "This transaction changed elsewhere. Reload to see the latest.";
+const PEOPLE_ERROR_TEXT = "Could not load who you split with. Check your connection and try again.";
+const REPAID_NOTE = "People who have paid you back can't be removed.";
+
+// A split expense of ₹1,000 with Asha (₹300) and Ravi (₹200).
+const SPLIT_TOTAL = 100000;
+const splitExpense = makeTransaction({
+  entry_type: "SPLIT_EXPENSE",
+  amount_minor: SPLIT_TOTAL,
+  user_share_minor: 50000,
+});
+
+function makeSplit(overrides: Partial<Split>): Split {
+  return {
+    id: "s-1",
+    transaction_id: "tx-1",
+    counterparty_name: "Asha",
+    counterparty_vpa: null,
+    owed_amount_minor: 30000,
+    settled_amount_minor: 0,
+    outstanding_minor: 30000,
+    status: "OPEN",
+    settlement_transaction_id: null,
+    created_at: "2026-11-12T10:00:00Z",
+    transaction_date: "2026-11-12",
+    description: null,
+    ...overrides,
+  };
+}
+
+const asha = makeSplit({ id: "s-1", counterparty_name: "Asha", owed_amount_minor: 30000, outstanding_minor: 30000 });
+const ravi = makeSplit({ id: "s-2", counterparty_name: "Ravi", owed_amount_minor: 20000, outstanding_minor: 20000 });
 
 function renderDetail(transaction = makeTransaction()) {
   const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onReversed: vi.fn() };
@@ -34,6 +72,7 @@ describe("TransactionDetailDialog", () => {
     patchTransaction.mockReset();
     getTransaction.mockReset();
     reverseTransaction.mockReset();
+    listTransactionSplits.mockReset();
   });
 
   it("saves changed notes with the row's version and reports the updated row", async () => {
@@ -105,5 +144,181 @@ describe("TransactionDetailDialog", () => {
     expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reverse Transaction" })).toBeNull();
     expect(screen.getByText("This transaction was reversed, so it can no longer be changed.")).toBeTruthy();
+  });
+
+  describe("people in a split", () => {
+    it("loads and shows the people of a split expense", async () => {
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      renderDetail(splitExpense);
+
+      expect(await screen.findByDisplayValue("Asha")).toBeTruthy();
+      expect(screen.getByDisplayValue("300.00")).toBeTruthy();
+      expect(screen.getByDisplayValue("Ravi")).toBeTruthy();
+      expect(listTransactionSplits).toHaveBeenCalledWith("tx-1");
+    });
+
+    it("shows a loading status while the people load", () => {
+      listTransactionSplits.mockReturnValue(new Promise(() => {}));
+      renderDetail(splitExpense);
+
+      expect(screen.getByRole("status").textContent).toBe("Loading who you split with…");
+    });
+
+    it("changes one amount and sends the full list with ids and the row version", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      patchTransaction.mockResolvedValue(splitExpense);
+      renderDetail(splitExpense);
+
+      const owed = await screen.findByLabelText("Person 1 owes (₹)");
+      await user.clear(owed);
+      await user.type(owed, "250");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
+      expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, {
+        splits: [
+          { id: "s-1", counterparty_name: "Asha", owed_amount_minor: 25000 },
+          { id: "s-2", counterparty_name: "Ravi", owed_amount_minor: 20000 },
+        ],
+      });
+    });
+
+    it("adds a person to an unsplit expense without loading the people", async () => {
+      const user = userEvent.setup();
+      patchTransaction.mockResolvedValue(makeTransaction());
+      renderDetail();
+
+      await user.click(screen.getByRole("button", { name: "Add Person" }));
+      await user.type(screen.getByLabelText("Person 1 name"), "Ravi");
+      await user.type(screen.getByLabelText("Person 1 owes (₹)"), "50");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
+      expect(listTransactionSplits).not.toHaveBeenCalled();
+      expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, {
+        splits: [{ counterparty_name: "Ravi", owed_amount_minor: 5000 }],
+      });
+    });
+
+    it("removes a person and sends the rest of the list", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      patchTransaction.mockResolvedValue(splitExpense);
+      renderDetail(splitExpense);
+
+      await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
+      expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, {
+        splits: [{ id: "s-2", counterparty_name: "Ravi", owed_amount_minor: 20000 }],
+      });
+    });
+
+    it("moves focus to Add Person after a person is removed", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      renderDetail(splitExpense);
+
+      await user.click(await screen.findByRole("button", { name: "Remove person 2" }));
+
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Person" }));
+    });
+
+    it("hides Remove for a person who has repaid, shows the paid-back amount and the reason", async () => {
+      listTransactionSplits.mockResolvedValue([
+        makeSplit({ id: "s-1", counterparty_name: "Asha", owed_amount_minor: 30000, settled_amount_minor: 15000 }),
+        ravi,
+      ]);
+      renderDetail(splitExpense);
+
+      expect(await screen.findByText("Paid back ₹150.00")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Remove person 1" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Remove person 2" })).toBeTruthy();
+      expect(screen.getByText(REPAID_NOTE)).toBeTruthy();
+    });
+
+    it("shows the error and sends nothing when an amount drops below what was repaid", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([
+        makeSplit({ id: "s-1", counterparty_name: "Asha", owed_amount_minor: 30000, settled_amount_minor: 15000 }),
+      ]);
+      renderDetail(splitExpense);
+
+      const owed = await screen.findByLabelText("Person 1 owes (₹)");
+      await user.clear(owed);
+      await user.type(owed, "100");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(await screen.findByText("Asha has already paid back ₹150.00. Enter that amount or more.")).toBeTruthy();
+      expect(patchTransaction).not.toHaveBeenCalled();
+    });
+
+    it("shows the error and sends nothing when the people owe more than the total", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockResolvedValue([asha, ravi]);
+      renderDetail(splitExpense);
+
+      const owed = await screen.findByLabelText("Person 1 owes (₹)");
+      await user.clear(owed);
+      await user.type(owed, "1200");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      expect(
+        await screen.findByText("Friends' shares add up to more than the total. Reduce them by ₹400.00."),
+      ).toBeTruthy();
+      expect(patchTransaction).not.toHaveBeenCalled();
+    });
+
+    it("saves notes without sending splits when the people failed to load", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockRejectedValue(new Error("offline"));
+      patchTransaction.mockResolvedValue(splitExpense);
+      renderDetail(splitExpense);
+
+      expect(await screen.findByText(PEOPLE_ERROR_TEXT)).toBeTruthy();
+      await user.type(screen.getByLabelText("Notes"), "Dinner");
+      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
+      expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, { notes: "Dinner" });
+    });
+
+    it("retries loading the people after a failure", async () => {
+      const user = userEvent.setup();
+      listTransactionSplits.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([asha]);
+      renderDetail(splitExpense);
+
+      await user.click(await screen.findByRole("button", { name: "Try Again" }));
+
+      expect(await screen.findByDisplayValue("Asha")).toBeTruthy();
+      expect(listTransactionSplits).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the UPI ID of a saved person as a hint on the name", async () => {
+      listTransactionSplits.mockResolvedValue([makeSplit({ id: "s-1", counterparty_name: "Asha", counterparty_vpa: "asha@upi" })]);
+      renderDetail(splitExpense);
+
+      const name = await screen.findByLabelText("Person 1 name");
+      expect(name.getAttribute("aria-describedby")).toContain("tx-split-name-s-1-hint");
+      expect(screen.getByText("UPI ID: asha@upi")).toBeTruthy();
+    });
+
+    it("disables Add Person at 20 people", async () => {
+      const twenty = Array.from({ length: 20 }, (_, index) => makeSplit({ id: `s-${index}`, counterparty_name: `P${index}`, owed_amount_minor: 100 }));
+      listTransactionSplits.mockResolvedValue(twenty);
+      renderDetail(splitExpense);
+
+      await screen.findByDisplayValue("P0");
+      expect((screen.getByRole("button", { name: "Add Person" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("has no split section for income or transfers", () => {
+      renderDetail(makeTransaction({ transaction_type: "INCOME", direction: "CREDIT" }));
+
+      expect(screen.queryByText("Split with friends")).toBeNull();
+      expect(listTransactionSplits).not.toHaveBeenCalled();
+    });
   });
 });

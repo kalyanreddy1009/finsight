@@ -13,8 +13,13 @@ router = APIRouter(prefix="/splits", tags=["splits"])
 
 
 @router.get("")
-async def list_splits(conn: Conn, _: DeviceId, status: Annotated[SplitStatus | None, Query()] = None) -> dict:
-    return ok(queries.list_splits(conn, status))
+async def list_splits(
+    conn: Conn,
+    _: DeviceId,
+    status: Annotated[SplitStatus | None, Query()] = None,
+    transaction_id: Annotated[str | None, Query(max_length=64)] = None,
+) -> dict:
+    return ok(queries.list_splits(conn, status, transaction_id))
 
 
 @router.post("/{split_id}/settle", status_code=201)

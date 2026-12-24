@@ -40,6 +40,12 @@ export async function listSplits(status?: SplitStatus): Promise<Split[]> {
   return data;
 }
 
+// The people one expense is split with (GET /splits?transaction_id=).
+export async function listTransactionSplits(transactionId: string): Promise<Split[]> {
+  const { data } = await request<Split[]>("GET", `/splits?transaction_id=${encodeURIComponent(transactionId)}`);
+  return data;
+}
+
 export async function settleSplit(splitId: string, body: SettleBody, idempotencyKey: string): Promise<SettleResult> {
   const path = `/splits/${encodeURIComponent(splitId)}/settle`;
   const { data } = await request<SettleResult>("POST", path, { body, idempotencyKey });

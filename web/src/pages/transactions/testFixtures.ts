@@ -4,7 +4,7 @@ export function makeTransaction(overrides: Partial<Transaction> = {}): Transacti
   return {
     id: "tx-1",
     journal_entry_id: "je-1",
-    entry_type: "EXPENSE",
+    entry_type: "STANDARD",
     account_id: "acc-1",
     account_name: "HDFC Savings",
     counterparty_account_id: "cp-1",

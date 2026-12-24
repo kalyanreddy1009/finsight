@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { groupByDate, formatDateHeading, formatDayHeading } from "./groupByDate";
-import { emptyDraft, validateDraft, yourShareMinor, AMOUNT_ERROR, type EntryDraft } from "./transactionForm";
+import {
+  emptyDraft,
+  splitProblem,
+  validateDraft,
+  yourShareMinor,
+  AMOUNT_ERROR,
+  type EntryDraft,
+  type SplitRowDraft,
+} from "./transactionForm";
 import { makeTransaction } from "./testFixtures";
 
 function expenseDraft(overrides: Partial<EntryDraft> = {}): EntryDraft {
@@ -61,6 +69,52 @@ describe("validateDraft", () => {
       kind: "expense",
       splits: [{ counterparty_name: "Asha", owed_amount_minor: 30000 }],
     });
+  });
+
+  it("sends create splits with only the name and the amount", () => {
+    const result = validateDraft(
+      expenseDraft({ splits: [{ id: "a", name: " Asha ", owed: "300", vpa: "asha@upi", settledMinor: 0 }] }),
+    );
+
+    expect(result.body).toMatchObject({ kind: "expense", splits: [{ counterparty_name: "Asha", owed_amount_minor: 30000 }] });
+    expect(result.body).not.toHaveProperty("splits.0.id");
+    expect(result.body).not.toHaveProperty("splits.0.counterparty_vpa");
+  });
+
+  it("blocks more than 20 people", () => {
+    const rows = Array.from({ length: 21 }, (_, index) => ({ id: `r${index}`, name: `Person ${index}`, owed: "1" }));
+
+    expect(splitProblem(rows, 100000)).toBe("You can split with up to 20 people.");
+  });
+
+  it("allows exactly 20 people", () => {
+    const rows = Array.from({ length: 20 }, (_, index) => ({ id: `r${index}`, name: `Person ${index}`, owed: "1" }));
+
+    expect(splitProblem(rows, 100000)).toBeNull();
+  });
+
+  it("blocks an amount below what the person has already paid back", () => {
+    const rows: SplitRowDraft[] = [{ id: "a", name: "Asha", owed: "100", splitId: "s1", settledMinor: 15000 }];
+
+    expect(splitProblem(rows, 100000)).toBe("Asha has already paid back ₹150.00. Enter that amount or more.");
+  });
+
+  it("accepts an amount equal to what the person has paid back", () => {
+    const rows: SplitRowDraft[] = [{ id: "a", name: "Asha", owed: "150", splitId: "s1", settledMinor: 15000 }];
+
+    expect(splitProblem(rows, 100000)).toBeNull();
+  });
+
+  it("does not drop a saved person who was blanked, so the missing name is reported", () => {
+    const rows: SplitRowDraft[] = [{ id: "a", name: "", owed: "", splitId: "s1" }];
+
+    expect(splitProblem(rows, 100000)).toBe("Enter a name for each person you split with.");
+  });
+
+  it("still ignores a blank row that was never saved", () => {
+    const rows: SplitRowDraft[] = [{ id: "a", name: "", owed: "" }];
+
+    expect(splitProblem(rows, 100000)).toBeNull();
   });
 
   it("requires two different accounts for a transfer", () => {

@@ -696,3 +696,79 @@ def test_two_edits_on_a_january_expense_post_into_january_in_either_order(env: A
     response = patch(env, ids["id"], second, version="2")
     assert response.status_code == 200, response.text
     assert category_totals_by_month(env) == {("2026-01", "Travel"): 70_000}
+
+
+# ------------------------------------------- editing splits by id and filtering
+
+
+def settle_split_over_api(env: ApiEnv, bank_id: str, split_id: str, amount: int) -> dict:
+    body = {"bank_account_id": bank_id, "amount_minor": amount}
+    response = env.client.post(f"{API}/splits/{split_id}/settle", json=body, headers=key())
+    assert response.status_code == 201
+    return response.json()["data"]
+
+
+def transaction_version(env: ApiEnv, tx_id: str) -> str:
+    return str(env.client.get(f"{API}/transactions/{tx_id}").json()["data"]["version"])
+
+
+def test_patch_splits_with_id_keeps_the_split_id(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY, splits=ASHA_30K)
+    split_id = env.client.get(f"{API}/splits").json()["data"][0]["id"]
+    body = {"splits": [{"id": split_id, "counterparty_name": "Asha", "owed_amount_minor": 40_000}]}
+    response = patch(env, tx["id"], body, version=transaction_version(env, tx["id"]))
+    assert response.status_code == 200
+    splits = env.client.get(f"{API}/splits").json()["data"]
+    assert [(s["id"], s["counterparty_name"], s["outstanding_minor"]) for s in splits] == [
+        (split_id, "Asha", 40_000)
+    ]
+
+
+def test_patch_splits_after_a_settle_keeps_the_repayment(env: ApiEnv, world: dict[str, str]) -> None:
+    tx = env.expense(world["bank"], world["dining"], 100_000, DAY, splits=ASHA_30K)
+    split_id = env.client.get(f"{API}/splits").json()["data"][0]["id"]
+    settle_split_over_api(env, world["bank"], split_id, 10_000)
+    body = {"splits": [{"id": split_id, "counterparty_name": "Asha", "owed_amount_minor": 20_000}]}
+    response = patch(env, tx["id"], body, version=transaction_version(env, tx["id"]))
+    assert response.status_code == 200
+    split = env.client.get(f"{API}/splits").json()["data"][0]
+    assert (split["id"], split["status"], split["settled_amount_minor"], split["outstanding_minor"]) == (
+        split_id, "PARTIAL", 10_000, 10_000,
+    )  # fmt: skip
+    assert split["settlement_transaction_id"] is not None
+
+
+def test_expense_post_with_split_id_is_422(env: ApiEnv, world: dict[str, str]) -> None:
+    body = {
+        "kind": "expense",
+        "account_id": world["bank"],
+        "category_id": world["dining"],
+        "amount_minor": 90_000,
+        "transaction_date": DAY,
+        "splits": [{"id": "abc", "counterparty_name": "Asha", "owed_amount_minor": 30_000}],
+    }
+    response = env.client.post(f"{API}/transactions", json=body, headers=key())
+    assert response.status_code == 422
+
+
+def test_list_splits_filters_by_transaction_alone_and_with_status(
+    env: ApiEnv, world: dict[str, str]
+) -> None:
+    first = env.expense(world["bank"], world["dining"], 90_000, DAY, splits=ASHA_30K)
+    env.expense(
+        world["bank"], world["dining"], 60_000, DAY,
+        splits=[{"counterparty_name": "Ravi", "owed_amount_minor": 20_000}],
+    )  # fmt: skip
+    rows = env.client.get(f"{API}/splits", params={"transaction_id": first["id"]}).json()["data"]
+    assert [s["counterparty_name"] for s in rows] == ["Asha"]
+    unknown = env.client.get(f"{API}/splits", params={"transaction_id": "missing"}).json()["data"]
+    assert unknown == []
+    settle_split_over_api(env, world["bank"], rows[0]["id"], 30_000)
+    settled = env.client.get(
+        f"{API}/splits", params={"transaction_id": first["id"], "status": "SETTLED"}
+    ).json()["data"]
+    assert [s["counterparty_name"] for s in settled] == ["Asha"]
+    open_here = env.client.get(
+        f"{API}/splits", params={"transaction_id": first["id"], "status": "OPEN"}
+    ).json()["data"]
+    assert open_here == []

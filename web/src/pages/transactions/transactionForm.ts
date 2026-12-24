@@ -7,7 +7,13 @@ export interface SplitRowDraft {
   id: string;
   name: string;
   owed: string;
+  // Set on people already saved on the expense (the split id). Absent on rows added in this form.
+  splitId?: string;
+  vpa?: string;
+  settledMinor?: number;
 }
+
+export const MAX_SPLIT_PEOPLE = 20;
 
 export interface EntryDraft {
   kind: EntryKind;
@@ -63,14 +69,14 @@ export function newSplitRow(): SplitRowDraft {
 }
 
 // Rupee text to positive paise, or null when the text is not a positive amount.
-function parsePositive(text: string): number | null {
+export function parsePositive(text: string): number | null {
   const minor = parseRupeesToMinor(text);
   return minor === null || minor <= 0 ? null : minor;
 }
 
-// A split row counts once it has a name or an amount. Empty rows are ignored.
+// A split row counts once it has a name or an amount, or once it is saved. Blank rows that were never saved are ignored.
 export function activeSplits(rows: SplitRowDraft[]): SplitRowDraft[] {
-  return rows.filter((row) => row.name.trim() !== "" || row.owed.trim() !== "");
+  return rows.filter((row) => row.splitId !== undefined || row.name.trim() !== "" || row.owed.trim() !== "");
 }
 
 export function owedTotalMinor(rows: SplitRowDraft[]): number {
@@ -81,13 +87,22 @@ export function yourShareMinor(totalMinor: number, rows: SplitRowDraft[]): numbe
   return totalMinor - owedTotalMinor(rows);
 }
 
-function splitProblem(rows: SplitRowDraft[], totalMinor: number): string | null {
+// The first problem with the people in a split, or null. Also used on create, where no row has settledMinor.
+export function splitProblem(rows: SplitRowDraft[], totalMinor: number): string | null {
   const inUse = activeSplits(rows);
+  if (inUse.length > MAX_SPLIT_PEOPLE) {
+    return `You can split with up to ${MAX_SPLIT_PEOPLE} people.`;
+  }
   if (inUse.some((row) => row.name.trim() === "")) {
     return "Enter a name for each person you split with.";
   }
   if (inUse.some((row) => parsePositive(row.owed) === null)) {
     return "Enter what each person owes, in rupees.";
+  }
+  const underPaid = inUse.find((row) => row.settledMinor !== undefined && (parsePositive(row.owed) ?? 0) < row.settledMinor);
+  if (underPaid !== undefined) {
+    const settled = formatMinor(underPaid.settledMinor ?? 0);
+    return `${underPaid.name.trim()} has already paid back ${settled}. Enter that amount or more.`;
   }
   const over = owedTotalMinor(inUse) - totalMinor;
   return over > 0 ? `Friends' shares add up to more than the total. Reduce them by ${formatMinor(over)}.` : null;

@@ -497,16 +497,22 @@
   padding: 0;
 }
 
+/* Fields start at the top so a hint under one input does not move the others. Remove sits level with the inputs:
+   it is offset by the label line and its gap. */
 .tx-split-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--s-2);
 }
 
 .tx-split-row > .field {
   flex: 1 1 9rem;
   min-width: 0;
+}
+
+.tx-split-row > .btn {
+  margin-block-start: calc(1.125rem + var(--s-2));
 }
 
 .tx-share {
