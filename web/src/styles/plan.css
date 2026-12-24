@@ -417,7 +417,7 @@
 
 @media (max-width: 47.99rem) {
   .plan-suggestion {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
       "main main"
       "amount actions";

@@ -7,6 +7,7 @@ import {
   dismissRecurringSuggestion,
   listRecurring,
   listRecurringSuggestions,
+  updateRecurring,
   type RecurringRule,
   type RecurringSuggestion,
 } from "../../api/recurring";
@@ -14,7 +15,7 @@ import type { Category } from "../../api/types";
 import { clearLoaderCache } from "../../hooks/loaderCache";
 import { installDialogStub } from "../transactions/testDialog";
 import { BillsSection } from "./BillsSection";
-import { moneyText } from "./testMoney";
+import { chooseMenuAction, moneyText } from "./testMoney";
 
 vi.mock("../../api/recurring", () => ({
   listRecurring: vi.fn(),
@@ -309,29 +310,117 @@ describe("BillSuggestions: Dismiss", () => {
     expect(suggestedHeading()).toBeNull();
   });
 
-  it("keeps the row and shows the error when the dismiss fails", async () => {
+  it("keeps the row, shows the error and leaves focus on its Dismiss when the dismiss fails", async () => {
     const user = userEvent.setup();
     vi.mocked(dismissRecurringSuggestion).mockRejectedValue(new Error("offline"));
     render(<BillsSection categories={categories} />);
-    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    const dismiss = await screen.findByRole("button", { name: "Dismiss Netflix" });
+    await user.click(dismiss);
 
     expect(await screen.findByText(DISMISS_ERROR)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe(DISMISS_ERROR);
     expect(screen.getByRole("button", { name: "Add Netflix" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Dismiss Netflix" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(dismiss.hasAttribute("aria-disabled")).toBe(false);
+    expect((dismiss as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(dismiss);
   });
 
-  it("disables the row while the dismiss runs and sends nothing on a second click", async () => {
-    vi.mocked(dismissRecurringSuggestion).mockReturnValue(new Promise(() => {}));
+  it("clears the old error when a retry succeeds", async () => {
+    const user = userEvent.setup();
+    vi.mocked(dismissRecurringSuggestion).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    expect(await screen.findByText(DISMISS_ERROR)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss Netflix" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(dismissRecurringSuggestion).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the row busy with aria-disabled and sends nothing on a second click", async () => {
+    const pending = deferred<void>();
+    vi.mocked(dismissRecurringSuggestion).mockReturnValue(pending.promise);
     render(<BillsSection categories={categories} />);
     const dismiss = await screen.findByRole("button", { name: "Dismiss Netflix" });
 
     fireEvent.click(dismiss);
     fireEvent.click(dismiss);
 
-    await waitFor(() => expect((screen.getByRole("button", { name: "Dismiss Netflix" }) as HTMLButtonElement).disabled).toBe(true));
-    expect((screen.getByRole("button", { name: "Add Netflix" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(dismiss.getAttribute("aria-disabled")).toBe("true"));
+    expect(screen.getByRole("button", { name: "Add Netflix" }).getAttribute("aria-disabled")).toBe("true");
+    expect((dismiss as HTMLButtonElement).disabled).toBe(false);
     expect(dismissRecurringSuggestion).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve();
+    });
+  });
+
+  it("makes only its own row busy while two dismissals run, and never drops focus to the body", async () => {
+    const user = userEvent.setup();
+    const first = deferred<void>();
+    const second = deferred<void>();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([netflix, gym, insurance]);
+    vi.mocked(dismissRecurringSuggestion).mockImplementation((id) => (id === "m-netflix" ? first.promise : second.promise));
+    render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    await user.click(screen.getByRole("button", { name: "Dismiss Gym" }));
+
+    expect(screen.getByRole("button", { name: "Dismiss Gym" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Add Insurance" }).hasAttribute("aria-disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Dismiss Insurance" }).hasAttribute("aria-disabled")).toBe(false);
+
+    await act(async () => {
+      first.resolve();
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Dismiss Gym" }).getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      second.reject(new Error("offline"));
+    });
+    expect(await screen.findByText(DISMISS_ERROR)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dismiss Gym" }).hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Dismiss Gym" }));
+  });
+
+  it("does not move focus when a slow dismiss resolves after focus went elsewhere", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([netflix, gym]);
+    vi.mocked(dismissRecurringSuggestion).mockReturnValue(pending.promise);
+    render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    const addBill = screen.getByRole("button", { name: "Add bill" });
+    act(() => addBill.focus());
+
+    await act(async () => {
+      pending.resolve();
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(document.activeElement).toBe(addBill);
+  });
+
+  it("does not move focus when a dismiss resolves while the bill dialog is open, and Cancel returns focus to that row's Add", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([netflix, gym, insurance]);
+    vi.mocked(dismissRecurringSuggestion).mockReturnValue(pending.promise);
+    render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    await user.click(screen.getByRole("button", { name: "Add Insurance" }));
+    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+
+    await act(async () => {
+      pending.resolve();
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Add Bill" })).toBe(dialog);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Insurance" }));
   });
 });
 
@@ -399,3 +488,136 @@ describe("BillSuggestions: accessible names", () => {
     expect(section.getAttribute("aria-labelledby")).toBe(heading.id);
   });
 });
+
+describe("BillSuggestions: a saved bill removes its suggestion", () => {
+  it("removes the suggestion after an edit saves the same merchant", async () => {
+    const user = userEvent.setup();
+    const saved = ruleFixture({ id: "netflix", merchant_name: "Netflix" });
+    vi.mocked(listRecurring).mockResolvedValue([saved]);
+    vi.mocked(updateRecurring).mockResolvedValue(saved);
+    render(<BillsSection categories={categories} />);
+    const billRow = (await screen.findByRole("button", { name: "More actions for Netflix" })).closest("li") as HTMLElement;
+    await chooseMenuAction(user, billRow, "Netflix", "Edit");
+    await user.click(within(screen.getByRole("dialog", { name: "Edit Bill" })).getByRole("button", { name: "Save Bill" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(suggestedHeading()).toBeNull();
+  });
+
+  it("removes the suggestion after an ordinary Add saves the same merchant, without moving focus", async () => {
+    const user = userEvent.setup();
+    vi.mocked(createRecurring).mockResolvedValue(ruleFixture({ id: "typed", merchant_name: "Netflix", merchant_id: "m-netflix", is_mandatory: false }));
+    render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Add bill" }));
+    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    await user.type(within(dialog).getByLabelText("Merchant"), "Netflix");
+    await user.type(within(dialog).getByLabelText("Amount (₹)"), "499");
+    await user.selectOptions(within(dialog).getByLabelText("Category"), "food");
+    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add bill" }));
+  });
+});
+
+describe("BillSuggestions: remounting", () => {
+  it("keeps a dismissed row gone after the section remounts", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([netflix, gym]);
+    vi.mocked(dismissRecurringSuggestion).mockResolvedValue(undefined);
+    const first = render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    first.unmount();
+
+    vi.mocked(listRecurringSuggestions).mockReturnValue(new Promise(() => {}));
+    render(<BillsSection categories={categories} />);
+    expect(await screen.findByRole("button", { name: "Add Gym" })).toBeTruthy();
+    await settle();
+    expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull();
+  });
+
+  it("keeps a dismissed row gone when a stale reload finishes after another write cleared the cache", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([netflix, gym]);
+    vi.mocked(dismissRecurringSuggestion).mockResolvedValue(undefined);
+    const first = render(<BillsSection categories={categories} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
+    first.unmount();
+
+    const stale = deferred<RecurringSuggestion[]>();
+    vi.mocked(listRecurringSuggestions).mockReturnValueOnce(stale.promise).mockResolvedValue([gym]);
+    render(<BillsSection categories={categories} />);
+    act(() => clearLoaderCache());
+    await act(async () => {
+      stale.resolve([netflix, gym]);
+    });
+    await settle();
+    expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add Gym" })).toBeTruthy();
+  });
+});
+
+describe("BillSuggestions: categories that load after the form opens", () => {
+  const rent: Category = {
+    id: "rent",
+    name: "Rent",
+    parent_category_id: null,
+    category_type: "EXPENSE",
+    default_tax_section: "NONE",
+    is_discretionary: true,
+    is_sensitive_private: false,
+    is_system_category: false,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+
+  it("applies the suggested category once the categories load", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<BillsSection categories={null} />);
+    await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
+    const select = within(screen.getByRole("dialog", { name: "Add Bill" })).getByLabelText("Category") as HTMLSelectElement;
+    expect(select.value).toBe("");
+
+    rerender(<BillsSection categories={categories} />);
+    await waitFor(() => expect(select.value).toBe("food"));
+  });
+
+  it("keeps the category the owner picked when the categories load", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<BillsSection categories={null} />);
+    await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
+    rerender(<BillsSection categories={[...categories, rent]} />);
+    const select = within(screen.getByRole("dialog", { name: "Add Bill" })).getByLabelText("Category") as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("food"));
+
+    await user.selectOptions(select, "rent");
+    rerender(<BillsSection categories={[...categories, rent]} />);
+    expect(select.value).toBe("rent");
+  });
+
+  it("leaves the category empty when the suggested category is not an expense", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listRecurringSuggestions).mockResolvedValue([suggestionFixture({ merchant_id: "m-pay", merchant_name: "Payroll", category_id: "salary" })]);
+    const { rerender } = render(<BillsSection categories={null} />);
+    await user.click(await screen.findByRole("button", { name: "Add Payroll" }));
+    rerender(<BillsSection categories={categories} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("");
+    await settle();
+    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    expect(await within(dialog).findByText("Choose a spending category.")).toBeTruthy();
+    expect(createRecurring).not.toHaveBeenCalled();
+  });
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((resolveValue, rejectValue) => {
+    resolve = resolveValue;
+    reject = rejectValue;
+  });
+  return { promise, resolve, reject };
+}

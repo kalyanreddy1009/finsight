@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { createRecurring, updateRecurring, type RecurringFrequency, type RecurringRule, type RecurringSuggestion } from "../../api/recurring";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
@@ -42,6 +42,23 @@ interface BillFormProps {
   onSaved: (rule: RecurringRule) => void;
 }
 
+// A suggested category that arrives before the categories load is applied once they have loaded. It is applied only
+// while the category is still empty, so a category the owner picked is never overwritten.
+function useSuggestedCategory(
+  categories: readonly Category[] | null,
+  suggestion: RecurringSuggestion | undefined,
+  setValues: Dispatch<SetStateAction<BillFormValues>>,
+) {
+  const [waitingId, setWaitingId] = useState<string | undefined>(() => (categories === null ? suggestion?.category_id : undefined));
+  if (categories !== null && waitingId !== undefined) {
+    // Applied during render, once, so the form never waits on an effect to show the suggested category.
+    setWaitingId(undefined);
+    if (expenseCategoriesOf(categories).some((category) => category.id === waitingId)) {
+      setValues((previous) => (previous.categoryId === "" ? { ...previous, categoryId: waitingId } : previous));
+    }
+  }
+}
+
 // The merchant is fixed for a saved bill and for a bill added from a suggestion; each says why.
 function merchantHint(rule: RecurringRule | null, suggestion: RecurringSuggestion | undefined): string | undefined {
   if (rule !== null) {
@@ -54,6 +71,7 @@ function merchantHint(rule: RecurringRule | null, suggestion: RecurringSuggestio
 function BillForm({ rule, suggestion, categories, onCancel, onSaved }: BillFormProps) {
   const expenses = expenseCategoriesOf(categories ?? []);
   const [values, setValues] = useState<BillFormValues>(() => initialBillForm(rule, suggestion, expenses, todayIso()));
+  useSuggestedCategory(categories, suggestion, setValues);
   const [errors, setErrors] = useState<BillFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

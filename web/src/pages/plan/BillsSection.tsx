@@ -130,9 +130,7 @@ export function BillsSection({ categories }: BillsSectionProps) {
           loader.update((rules) =>
             rules.some((rule) => rule.id === saved.id) ? rules.map((rule) => (rule.id === saved.id ? saved : rule)) : [...rules, saved],
           );
-          if (dialog?.suggestion !== undefined) {
-            suggestions.markAdded(dialog.suggestion);
-          }
+          suggestions.markSaved(saved.merchant_id, dialog?.suggestion?.merchant_id);
           setDialog(null);
         }}
       />
