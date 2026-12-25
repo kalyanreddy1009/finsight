@@ -2,16 +2,14 @@
 
 from datetime import date
 
+import fitz
 import pytest
 
 from app.ingestion.base_parser import StatementParseError
 from app.ingestion.parsers import BANK_PDF_PARSERS
-from app.ingestion.password_vault import PDFPasswordVault
 from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
 
-MASTER_KEY = bytes(range(32))
-OTHER_KEY = bytes(range(1, 33))
 START, END = date(2026, 1, 1), date(2026, 1, 31)
 PASSWORD = "Statement-Pass 2026"
 FILENAME = "statement.pdf"
@@ -24,10 +22,6 @@ def _pdf(bank: str = "HDFC", password: str | None = None, seed: int = 3) -> byte
         bank=bank, rows=rows, opening_minor=1_000_000, start=START, end=END, password=password
     )
     return make_statement_pdf(spec)
-
-
-def _vault() -> PDFPasswordVault:
-    return PDFPasswordVault(MASTER_KEY)
 
 
 def _parse(content: bytes) -> tuple:
@@ -48,7 +42,7 @@ def _with_broken_xref(content: bytes) -> bytes:
 
 def test_plain_pdf_is_returned_unchanged() -> None:
     content = _pdf()
-    unlocker = StatementUnlocker(_vault(), typed=None, saved_hex=None)
+    unlocker = StatementUnlocker(None, False)
 
     assert unlocker(content) is content
 
@@ -56,7 +50,7 @@ def test_plain_pdf_is_returned_unchanged() -> None:
 def test_non_pdf_bytes_are_returned_unchanged() -> None:
     content = b"date,description,debit,credit,balance\n"
 
-    assert StatementUnlocker(_vault(), typed=PASSWORD, saved_hex=None)(content) is content
+    assert StatementUnlocker(PASSWORD, False)(content) is content
     assert needs_password(content) is False
 
 
@@ -64,7 +58,7 @@ def test_non_pdf_bytes_are_returned_unchanged() -> None:
 def test_typed_password_gives_the_same_rows_as_the_plain_file(bank: str) -> None:
     locked = _pdf(bank, password=PASSWORD)
 
-    unlocked = StatementUnlocker(_vault(), typed=PASSWORD, saved_hex=None)(locked)
+    unlocked = StatementUnlocker(PASSWORD, False)(locked)
 
     assert needs_password(locked) is True
     assert needs_password(unlocked) is False
@@ -72,10 +66,9 @@ def test_typed_password_gives_the_same_rows_as_the_plain_file(bank: str) -> None
 
 
 def test_saved_password_gives_the_same_rows_as_the_plain_file() -> None:
-    vault = _vault()
     locked = _pdf("ICICI", password=PASSWORD)
 
-    unlocked = StatementUnlocker(vault, typed=None, saved_hex=vault.encrypt_password_rule(PASSWORD))(locked)
+    unlocked = StatementUnlocker(PASSWORD, True)(locked)
 
     assert _parse(unlocked) == _parse(_pdf("ICICI"))
 
@@ -84,7 +77,7 @@ def test_locked_file_without_any_password_is_refused() -> None:
     locked = _pdf(password=PASSWORD)
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed=None, saved_hex=None)(locked)
+        StatementUnlocker(None, False)(locked)
 
     assert _code(refused.value) == "PDF_PASSWORD_REQUIRED"
 
@@ -93,41 +86,33 @@ def test_wrong_typed_password_is_refused() -> None:
     locked = _pdf(password=PASSWORD)
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed="not-the-password", saved_hex=None)(locked)
+        StatementUnlocker("not-the-password", False)(locked)
 
     assert _code(refused.value) == "PDF_PASSWORD_WRONG"
 
 
 def test_wrong_saved_password_is_refused() -> None:
-    vault = _vault()
     locked = _pdf(password=PASSWORD)
-    saved = vault.encrypt_password_rule("not-the-password")
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(vault, typed=None, saved_hex=saved)(locked)
+        StatementUnlocker("not-the-password", True)(locked)
 
     assert _code(refused.value) == "PDF_SAVED_PASSWORD_WRONG"
 
 
-def test_saved_password_encrypted_under_another_key_is_refused() -> None:
+def test_saved_password_that_cannot_be_decrypted_is_refused_for_a_locked_file() -> None:
     locked = _pdf(password=PASSWORD)
-    saved = PDFPasswordVault(OTHER_KEY).encrypt_password_rule(PASSWORD)
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed=None, saved_hex=saved)(locked)
+        StatementUnlocker(None, True)(locked)
 
     assert _code(refused.value) == "PDF_SAVED_PASSWORD_WRONG"
 
 
-def test_typed_password_wins_over_saved_and_does_not_fall_back() -> None:
-    vault = _vault()
-    locked = _pdf(password=PASSWORD)
-    saved = vault.encrypt_password_rule(PASSWORD)
+def test_unlocked_file_passes_through_when_the_saved_password_cannot_be_decrypted() -> None:
+    content = _pdf()
 
-    with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(vault, typed="not-the-password", saved_hex=saved)(locked)
-
-    assert _code(refused.value) == "PDF_PASSWORD_WRONG"
+    assert StatementUnlocker(None, True)(content) is content
 
 
 @pytest.mark.parametrize("password", ["Pässwörd-ñ 7", "trailing space "])
@@ -135,11 +120,11 @@ def test_password_is_used_exactly_as_typed(password: str) -> None:
     locked = _pdf(password=password)
     near_miss = password.rstrip() if password.endswith(" ") else password + " "
 
-    unlocked = StatementUnlocker(_vault(), typed=password, saved_hex=None)(locked)
+    unlocked = StatementUnlocker(password, False)(locked)
 
     assert _parse(unlocked) == _parse(_pdf())
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed=near_miss, saved_hex=None)(locked)
+        StatementUnlocker(near_miss, False)(locked)
     assert _code(refused.value) == "PDF_PASSWORD_WRONG"
 
 
@@ -148,14 +133,14 @@ def test_truncated_locked_file_never_yields_rows() -> None:
     truncated = locked[: len(locked) // 2]
 
     with pytest.raises(StatementParseError):
-        _parse(StatementUnlocker(_vault(), typed=PASSWORD, saved_hex=None)(truncated))
+        _parse(StatementUnlocker(PASSWORD, False)(truncated))
 
 
 def test_damaged_locked_file_is_not_silently_repaired() -> None:
     damaged = _with_broken_xref(_pdf(password=PASSWORD))
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed=PASSWORD, saved_hex=None)(damaged)
+        StatementUnlocker(PASSWORD, False)(damaged)
 
     assert _code(refused.value) == "PDF_UNREADABLE"
 
@@ -163,17 +148,16 @@ def test_damaged_locked_file_is_not_silently_repaired() -> None:
 def test_error_messages_never_contain_the_password() -> None:
     canary = "Canary-z9Q-leak"
     locked = _pdf(password=PASSWORD)
-    saved = PDFPasswordVault(OTHER_KEY).encrypt_password_rule(canary)
     attempts = [
-        StatementUnlocker(_vault(), typed=canary, saved_hex=None),
-        StatementUnlocker(_vault(), typed=None, saved_hex=saved),
-        StatementUnlocker(_vault(), typed=None, saved_hex=None),
+        StatementUnlocker(canary, False),
+        StatementUnlocker(canary, True),
+        StatementUnlocker(None, False),
     ]
 
     for unlocker in attempts:
         with pytest.raises(StatementParseError) as refused:
             unlocker(locked)
-        assert canary not in repr(refused.value)
+        assert canary not in repr(refused.value) + repr(unlocker)
         assert refused.value.__cause__ is None
         assert refused.value.__context__ is None or refused.value.__suppress_context__
 
@@ -183,6 +167,19 @@ def test_password_with_a_nul_character_is_refused() -> None:
     locked = _pdf(password=PASSWORD)
 
     with pytest.raises(StatementParseError) as refused:
-        StatementUnlocker(_vault(), typed=PASSWORD + "\0junk", saved_hex=None)(locked)
+        StatementUnlocker(PASSWORD + "\0junk", False)(locked)
 
     assert _code(refused.value) == "PDF_PASSWORD_WRONG"
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_aes_256_file_is_unlocked(saved: bool) -> None:
+    with fitz.open() as doc:
+        doc.new_page().insert_text((72, 72), "Opening balance 1000.00")
+        locked = doc.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=PASSWORD, owner_pw="owner")
+
+    unlocked = StatementUnlocker(PASSWORD, saved)(locked)
+
+    with fitz.open(stream=unlocked, filetype="pdf") as doc:
+        assert doc.is_encrypted is False
+        assert "Opening balance" in doc[0].get_text()

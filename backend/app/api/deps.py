@@ -18,6 +18,7 @@ from app.core import security
 from app.core.config import Settings
 from app.core.replay_cache import ReplayCache
 from app.database.session import connect
+from app.ingestion.pdf_reader import PdfReader
 
 Clock = Callable[[], datetime]
 
@@ -45,6 +46,11 @@ async def get_conn(
         conn.close()
 
 
+def get_pdf_reader(request: Request) -> PdfReader:
+    return request.app.state.pdf_reader
+
+
+PdfReaderDep = Annotated[PdfReader, Depends(get_pdf_reader)]
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]

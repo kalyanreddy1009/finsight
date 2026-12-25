@@ -5,7 +5,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -71,6 +71,19 @@ class IngestResult:
     duplicate_count: int
     mismatch_count: int
     reconciliation_diff_minor: int
+
+
+@dataclass(frozen=True)
+class CheckedUpload:
+    """An upload that passed every check that needs no parsing."""
+
+    account_id: str
+    filename: str
+    content: bytes = field(repr=False)
+    statement_kind: str
+    opening_outstanding_minor: int | None
+    closing_outstanding_minor: int | None
+    sha256_hex: str
 
 
 @dataclass(frozen=True)
@@ -459,6 +472,81 @@ def _count(staged: Sequence[_StagedRow], status: str) -> int:
     return sum(1 for r in staged if r.status == status)
 
 
+def _check(conn: sqlite3.Connection, upload: CheckedUpload) -> str:
+    """Refuses what can be refused without opening the file; returns the account subtype."""
+    _validate_upload(conn, upload.account_id, upload.content, upload.statement_kind)
+    subtype = _account_subtype(conn, upload.account_id)
+    _validate_outstanding(subtype, upload.opening_outstanding_minor, upload.closing_outstanding_minor)
+    if (existing := _existing_statement_id(conn, upload.sha256_hex)) is not None:
+        raise DuplicateStatementError(existing)
+    return subtype
+
+
+def check_statement_upload(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    filename: str,
+    content: bytes,
+    statement_kind: str,
+    opening_outstanding_minor: int | None = None,
+    closing_outstanding_minor: int | None = None,
+) -> CheckedUpload:
+    upload = CheckedUpload(
+        account_id,
+        filename,
+        content,
+        statement_kind,
+        opening_outstanding_minor,
+        closing_outstanding_minor,
+        hashlib.sha256(content).hexdigest(),
+    )
+    _check(conn, upload)
+    return upload
+
+
+def store_parsed_statement(
+    conn: sqlite3.Connection,
+    upload: CheckedUpload,
+    parsed: ParsedStatement,
+    *,
+    document_store: Any,
+    verify_layout: Callable[[str | None, str], None],
+) -> IngestResult:
+    # Checked again: parsing may have taken a while, and the account or the imports may have changed.
+    subtype = _check(conn, upload)
+    account_id, sha = upload.account_id, upload.sha256_hex
+    verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
+    parsed, balance_source = _card_balances(
+        subtype, parsed, upload.opening_outstanding_minor, upload.closing_outstanding_minor
+    )
+    result = IndianBankingNormalizer.normalize_and_verify_rows(
+        account_id, parsed.opening_balance_minor, parsed.closing_balance_minor, list(parsed.rows)
+    )
+    diff = result.final_computed_balance_minor - parsed.closing_balance_minor
+    reconciled = not result.mismatches and diff == 0
+    staged = _stage_rows(conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED")
+    statement_id = str(uuid.uuid4())
+    try:
+        with transaction(conn):
+            path = document_store.save(upload.content, sha)
+            _insert_statement(
+                conn, (statement_id, account_id), upload.statement_kind, upload.filename, (sha, path), parsed,
+                result.final_computed_balance_minor, balance_source,
+            )  # fmt: skip
+            _insert_rows(conn, statement_id, staged)
+            _insert_mismatches(conn, statement_id, parsed, result)
+            _audit(conn, statement_id, {"rows": len(staged), "kind": upload.statement_kind})
+    except sqlite3.IntegrityError:
+        if (existing := _existing_statement_id(conn, sha)) is not None:
+            raise DuplicateStatementError(existing) from None
+        raise
+    return IngestResult(
+        statement_id, "REVIEW_REQUIRED", len(staged), _count(staged, "AUTO_APPROVED"),
+        _count(staged, "PENDING_REVIEW"), _count(staged, "DUPLICATE"), len(result.mismatches), diff,
+    )  # fmt: skip
+
+
 def ingest_statement(
     conn: sqlite3.Connection,
     *,
@@ -473,47 +561,24 @@ def ingest_statement(
     closing_outstanding_minor: int | None = None,
     unlock: Callable[[bytes], bytes] | None = None,
 ) -> IngestResult:
-    _validate_upload(conn, account_id, content, statement_kind)
-    subtype = _account_subtype(conn, account_id)
-    _validate_outstanding(subtype, opening_outstanding_minor, closing_outstanding_minor)
-    sha = hashlib.sha256(content).hexdigest()
-    if (existing := _existing_statement_id(conn, sha)) is not None:
-        raise DuplicateStatementError(existing)
+    upload = check_statement_upload(
+        conn,
+        account_id=account_id,
+        filename=filename,
+        content=content,
+        statement_kind=statement_kind,
+        opening_outstanding_minor=opening_outstanding_minor,
+        closing_outstanding_minor=closing_outstanding_minor,
+    )
     # Only the readable copy is parsed; the original bytes are what gets stored.
     readable = content if unlock is None else unlock(content)
     parser = next((p for p in parsers if p.can_parse(readable, filename)), None)
     if parser is None:
         raise StatementRejectedError("NO_PARSER: no parser recognises this statement")
     parsed = parser.parse(readable, filename)
-    verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
-    parsed, balance_source = _card_balances(
-        subtype, parsed, opening_outstanding_minor, closing_outstanding_minor
+    return store_parsed_statement(
+        conn, upload, parsed, document_store=document_store, verify_layout=verify_layout
     )
-    result = IndianBankingNormalizer.normalize_and_verify_rows(
-        account_id, parsed.opening_balance_minor, parsed.closing_balance_minor, list(parsed.rows)
-    )
-    diff = result.final_computed_balance_minor - parsed.closing_balance_minor
-    reconciled = not result.mismatches and diff == 0
-    staged = _stage_rows(conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED")
-    statement_id = str(uuid.uuid4())
-    try:
-        with transaction(conn):
-            path = document_store.save(content, sha)
-            _insert_statement(
-                conn, (statement_id, account_id), statement_kind, filename, (sha, path), parsed,
-                result.final_computed_balance_minor, balance_source,
-            )  # fmt: skip
-            _insert_rows(conn, statement_id, staged)
-            _insert_mismatches(conn, statement_id, parsed, result)
-            _audit(conn, statement_id, {"rows": len(staged), "kind": statement_kind})
-    except sqlite3.IntegrityError:
-        if (existing := _existing_statement_id(conn, sha)) is not None:
-            raise DuplicateStatementError(existing) from None
-        raise
-    return IngestResult(
-        statement_id, "REVIEW_REQUIRED", len(staged), _count(staged, "AUTO_APPROVED"),
-        _count(staged, "PENDING_REVIEW"), _count(staged, "DUPLICATE"), len(result.mismatches), diff,
-    )  # fmt: skip
 
 
 # ------------------------------------------------------------------ review API

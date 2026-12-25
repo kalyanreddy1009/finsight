@@ -3,7 +3,8 @@
 import os
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -11,7 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Form, Query, Response, UploadFile
 from pydantic import SecretStr
 
-from app.api.deps import Conn, DeviceId, IdempotencyKey, SettingsDep
+from app.api.deps import Conn, DeviceId, IdempotencyKey, PdfReaderDep, SettingsDep
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import Body, Id
@@ -22,9 +23,9 @@ from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
 from app.ingestion.document_store import KEY_BYTES, DocumentStore
 from app.ingestion.drift_guard import LayoutDriftError, verify_layout
-from app.ingestion.parsers import BANK_PDF_PARSERS
-from app.ingestion.password_vault import PDFPasswordVault
-from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
+from app.ingestion.password_vault import PDFPasswordVault, StatementSecurityAndDriftError
+from app.ingestion.pdf_protocol import ReadRequest
+from app.ingestion.pdf_reader import PdfReader, PdfReaderBusyError
 
 router = APIRouter(prefix="/statements", tags=["statements"])
 
@@ -38,11 +39,8 @@ MAX_SUFFIX_CHARS = 10
 UploadKind = Literal["BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF"]
 RowStatus = Literal["USER_APPROVED", "REJECTED", "PENDING_REVIEW"]
 ProcessingStatus = Literal["UPLOADED", "PARSING", "REVIEW_REQUIRED", "APPROVED", "FAILED"]
-# Card and CAS PDFs have no parser yet, so they are refused with NO_PARSER.
-_PARSERS: dict[str, tuple[StatementParser, ...]] = {
-    "CSV": (GenericCsvParser(),),
-    pipeline.BANK_PDF_KIND: BANK_PDF_PARSERS,
-}
+# Bank PDFs are read by the PDF worker process. Card and CAS PDFs have no parser yet (NO_PARSER).
+_PARSERS: dict[str, tuple[StatementParser, ...]] = {"CSV": (GenericCsvParser(),)}
 _CODE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 _REJECTION_STATUS = {"FILE_TOO_LARGE": 413, "ACCOUNT_NOT_FOUND": 404}
 _LIST_SQL = (
@@ -116,30 +114,11 @@ def _coded_error(exc: Exception) -> ApiError:
     return ApiError(_REJECTION_STATUS.get(code, 422), code, text)
 
 
-def _ingest(
-    conn: sqlite3.Connection,
-    store: DocumentStore,
-    account_id: str,
-    filename: str,
-    content: bytes,
-    kind: str,
-    outstanding: tuple[int | None, int | None] = (None, None),
-    unlock: Callable[[bytes], bytes] | None = None,
-) -> pipeline.IngestResult:
+@contextmanager
+def _api_errors() -> Iterator[None]:
+    """Turns the refusals of an upload into ApiErrors."""
     try:
-        return pipeline.ingest_statement(
-            conn,
-            account_id=account_id,
-            filename=filename,
-            content=content,
-            statement_kind=kind,
-            parsers=_PARSERS.get(kind, ()),
-            document_store=store,
-            verify_layout=verify_layout,
-            opening_outstanding_minor=outstanding[0],
-            closing_outstanding_minor=outstanding[1],
-            unlock=unlock,
-        )
+        yield
     except pipeline.DuplicateStatementError as duplicate:
         raise ApiError(
             409,
@@ -147,8 +126,48 @@ def _ingest(
             "This statement was already imported.",
             meta={"statement_id": duplicate.statement_id},
         ) from None
+    except PdfReaderBusyError:
+        message = "Other statements are still being read. Try again in a minute."
+        raise ApiError(503, "PDF_READER_BUSY", message) from None
     except (pipeline.StatementRejectedError, StatementParseError, LayoutDriftError) as rejected:
         raise _coded_error(rejected) from None
+
+
+def _password_for(
+    vault: PDFPasswordVault, typed: str | None, saved_hex: str | None
+) -> tuple[str | None, bool]:
+    """The password to try and whether it is the saved one. The master key stays in this process."""
+    if typed is not None or saved_hex is None:
+        return typed, False
+    try:
+        return vault.decrypt_password_rule(saved_hex), True
+    except StatementSecurityAndDriftError:
+        return None, True  # only matters if the file turns out to be locked
+
+
+async def _import_bank_pdf(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    store: DocumentStore,
+    reader: PdfReader,
+    upload: dict[str, Any],
+    typed: str | None,
+    remember: bool,
+) -> dict[str, Any]:
+    vault = PDFPasswordVault(_master_key(settings))
+    saved_hex = pdf_passwords.get_encrypted(conn, upload["account_id"])
+    checked = pipeline.check_statement_upload(conn, **upload)
+    password, is_saved = _password_for(vault, typed, saved_hex)
+    # No transaction is open here: other requests use the database while the worker reads.
+    read = await reader.read(ReadRequest(checked.content, checked.filename, password, is_saved))
+    result = pipeline.store_parsed_statement(
+        conn, checked, read.parsed, document_store=store, verify_layout=verify_layout
+    )
+    saved_now = False
+    if remember and typed is not None and read.was_locked:
+        sealed = vault.encrypt_password_rule(typed)
+        saved_now = pdf_passwords.save_encrypted(conn, upload["account_id"], sealed)
+    return {**asdict(result), "pdf_password_saved": saved_now}
 
 
 @router.get("")
@@ -169,6 +188,7 @@ async def upload_statement(
     statement_kind: Annotated[UploadKind, Form()],
     conn: Conn,
     settings: SettingsDep,
+    reader: PdfReaderDep,
     _: DeviceId,
     # Credit cards only: what was owed at the start/end of the statement, in paise.
     opening_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
@@ -181,20 +201,27 @@ async def upload_statement(
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise ApiError(413, "FILE_TOO_LARGE", "Statement files are limited to 25 MB.")
-    outstanding = (opening_outstanding_minor, closing_outstanding_minor)
-    typed = _typed_password(pdf_password)
-    vault, unlock = None, None
-    if statement_kind == pipeline.BANK_PDF_KIND:
-        vault = PDFPasswordVault(_master_key(settings))
-        saved = pdf_passwords.get_encrypted(conn, account_id)
-        unlock = StatementUnlocker(vault, typed, saved)
-    result = _ingest(
-        conn, store, account_id, _safe_file_name(file.filename), content, statement_kind, outstanding, unlock
-    )
-    saved_now = False
-    if remember_pdf_password and typed is not None and vault is not None and needs_password(content):
-        saved_now = pdf_passwords.save_encrypted(conn, account_id, vault.encrypt_password_rule(typed))
-    return ok({**asdict(result), "pdf_password_saved": saved_now})
+    upload = {
+        "account_id": account_id,
+        "filename": _safe_file_name(file.filename),
+        "content": content,
+        "statement_kind": statement_kind,
+        "opening_outstanding_minor": opening_outstanding_minor,
+        "closing_outstanding_minor": closing_outstanding_minor,
+    }
+    with _api_errors():
+        if statement_kind == pipeline.BANK_PDF_KIND:
+            typed = _typed_password(pdf_password)
+            data = await _import_bank_pdf(conn, settings, store, reader, upload, typed, remember_pdf_password)
+            return ok(data)
+        result = pipeline.ingest_statement(
+            conn,
+            **upload,
+            parsers=_PARSERS.get(statement_kind, ()),
+            document_store=store,
+            verify_layout=verify_layout,
+        )
+    return ok({**asdict(result), "pdf_password_saved": False})
 
 
 @router.get("/{statement_id}/review")

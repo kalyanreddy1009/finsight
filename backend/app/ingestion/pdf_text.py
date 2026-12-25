@@ -95,6 +95,13 @@ def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
     return PdfPage(number, page.rect.width, page.rect.height, lines, share), len(words)
 
 
+def library_failure(exc: Exception, otherwise: str) -> StatementParseError:
+    """Running out of memory is not damage, and must not be reported as such."""
+    if "alloc" in str(exc):
+        return StatementParseError("PDF_TOO_COMPLEX: the file needs too much memory to read safely")
+    return StatementParseError(otherwise)
+
+
 def check_document(doc: fitz.Document, max_pages: int = MAX_PAGES) -> None:
     # A repaired file may have silently lost pages or rows.
     if doc.is_repaired:
@@ -145,7 +152,7 @@ def _open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
             if doc.is_repaired:
                 raise StatementParseError("PDF_UNREADABLE: the file is damaged")
     except FITZ_ERRORS as exc:
-        raise StatementParseError("PDF_UNREADABLE: the file is not a readable PDF") from exc
+        raise library_failure(exc, "PDF_UNREADABLE: the file is not a readable PDF") from exc
 
 
 def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, ...]:
@@ -159,6 +166,9 @@ def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, 
             if total > MAX_DOCUMENT_WORDS:
                 raise StatementParseError("PDF_TOO_COMPLEX: the file has too many words")
             pages.append(page)
+        # MuPDF may carry on after a failed allocation and leave text out.
+        if "alloc" in take_warnings():
+            raise StatementParseError("PDF_TOO_COMPLEX: the file needs too much memory to read safely")
     return tuple(pages)
 
 

@@ -1,8 +1,7 @@
-"""PDF password vault: encrypted stored passwords and protected statement unlocking."""
+"""PDF password vault: encrypted stored statement passwords."""
 
 import os
 
-import fitz  # PyMuPDF
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -11,11 +10,11 @@ AESGCM_NONCE_BYTES = 12
 
 
 class StatementSecurityAndDriftError(Exception):
-    """Raised when PDF decryption fails or bank column layout drifts."""
+    """Raised when a stored password cannot be decrypted or bank column layout drifts."""
 
 
 class PDFPasswordVault:
-    """Decrypts stored account PDF passwords and unlocks protected Indian bank statements."""
+    """Encrypts and decrypts the stored PDF password of an account."""
 
     def __init__(self, master_aes_key: bytes):
         if len(master_aes_key) != AES_256_KEY_BYTES:
@@ -38,24 +37,3 @@ class PDFPasswordVault:
             raise StatementSecurityAndDriftError(
                 "PASSWORD_RULE_DECRYPTION_FAILED: stored password rule could not be decrypted."
             ) from None
-
-    def open_and_unlock_pdf(
-        self, pdf_bytes: bytes, encrypted_password_hex: str | None, fallback_candidates: list[str]
-    ) -> fitz.Document:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        if not doc.is_encrypted:
-            return doc
-
-        passwords_to_try: list[str] = []
-        if encrypted_password_hex:
-            passwords_to_try.append(self.decrypt_password_rule(encrypted_password_hex))
-        passwords_to_try.extend(fallback_candidates)
-
-        for candidate in passwords_to_try:
-            if doc.authenticate(candidate) > 0:
-                return doc
-
-        doc.close()
-        raise StatementSecurityAndDriftError(
-            "PDF_DECRYPTION_FAILED: No configured password unlocked the statement."
-        )

@@ -1,0 +1,249 @@
+"""Reading bank PDFs in a separate process. Every test here starts real processes."""
+
+import logging
+import os
+import subprocess
+import sys
+import textwrap
+from datetime import date
+from functools import cache
+from pathlib import Path
+
+import anyio
+import pytest
+
+from app.ingestion.base_parser import StatementParseError
+from app.ingestion.parsers import BANK_PDF_PARSERS
+from app.ingestion.pdf_protocol import ReadRequest, ReadResult
+from app.ingestion.pdf_reader import WORKER_PATH, PdfReader, PdfReaderBusyError, ReaderLimits
+from app.ingestion.pdf_unlock import StatementUnlocker
+from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
+
+BACKEND = Path(__file__).resolve().parents[1]
+START, END = date(2026, 1, 1), date(2026, 1, 31)
+PASSWORD = "Statement-Pass 2026"
+BANKS = ("SBI", "HDFC", "ICICI", "AXIS")
+MIB = 1024 * 1024
+
+
+@cache
+def _pdf(bank: str = "HDFC", password: str | None = None, rows: int = 6) -> bytes:
+    spec = StatementSpec(
+        bank=bank,
+        rows=sample_rows(rows, START, seed=3),
+        opening_minor=1_000_000,
+        start=START,
+        end=END,
+        password=password,
+    )
+    return make_statement_pdf(spec)
+
+
+def _request(content: bytes, password: str | None = None, saved: bool = False) -> ReadRequest:
+    return ReadRequest(content, "statement.pdf", password, saved)
+
+
+def _read(request: ReadRequest, reader: PdfReader | None = None) -> ReadResult:
+    return anyio.run((reader or PdfReader()).read, request)
+
+
+def _in_process(content: bytes, password: str | None = None) -> object:
+    readable = StatementUnlocker(password, False)(content)
+    parser = next(p for p in BANK_PDF_PARSERS if p.can_parse(readable, "statement.pdf"))
+    return parser.parse(readable, "statement.pdf")
+
+
+def fake_worker(folder: Path, body: str) -> Path:
+    """A stand-in worker script that first records its own process id next to itself."""
+    script = folder / "fake_worker.py"
+    prelude = (
+        "import os, runpy, sys, time\nfrom pathlib import Path\n"
+        "here = Path(__file__).parent\n(here / 'pid').write_text(str(os.getpid()))\n"
+    )
+    script.write_text(prelude + textwrap.dedent(body), encoding="utf-8")
+    return script
+
+
+def gated_worker(folder: Path) -> Path:
+    """Runs the real worker once the file 'release' appears next to it."""
+    body = f"""
+    while not (here / "release").exists():
+        time.sleep(0.02)
+    runpy.run_path({str(WORKER_PATH)!r}, run_name="__main__")
+    """
+    return fake_worker(folder, body)
+
+
+def _is_gone(pid: int) -> bool:
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return True
+    try:
+        return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 5000) == 0
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+@pytest.mark.parametrize("bank", BANKS)
+def test_worker_result_equals_the_in_process_parse(bank: str) -> None:
+    result = _read(_request(_pdf(bank)))
+
+    assert result.parsed == _in_process(_pdf(bank))
+    assert result.was_locked is False
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_locked_file_opens_with_the_password(saved: bool) -> None:
+    result = _read(_request(_pdf(password=PASSWORD), PASSWORD, saved))
+
+    assert result.parsed == _in_process(_pdf())
+    assert result.was_locked is True
+
+
+@pytest.mark.parametrize(
+    ("content", "password", "saved", "code"),
+    [
+        (_pdf(password=PASSWORD), None, False, "PDF_PASSWORD_REQUIRED"),
+        (_pdf(password=PASSWORD), "wrong", False, "PDF_PASSWORD_WRONG"),
+        (_pdf(password=PASSWORD), "wrong", True, "PDF_SAVED_PASSWORD_WRONG"),
+        (_pdf(password=PASSWORD), None, True, "PDF_SAVED_PASSWORD_WRONG"),
+        (b"%PDF-1.7\nnot really a pdf", None, False, "PDF_UNREADABLE"),
+        (b"date,description\n", None, False, "NO_PARSER"),
+    ],
+)
+def test_refusals_pass_through(content: bytes, password: str | None, saved: bool, code: str) -> None:
+    with pytest.raises(StatementParseError) as refused:
+        _read(_request(content, password, saved))
+
+    assert str(refused.value).startswith(f"{code}: ")
+
+
+def test_child_gets_no_secret_in_its_environment_or_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FINSIGHT_MASTER_KEY", "ab" * 32)
+    monkeypatch.setenv("FINSIGHT_DB_KEY", "db-secret")
+    script = fake_worker(
+        tmp_path,
+        f"""
+        (here / "seen").write_text(repr((sys.argv, dict(os.environ))), encoding="utf-8")
+        runpy.run_path({str(WORKER_PATH)!r}, run_name="__main__")
+        """,
+    )
+
+    result = _read(_request(_pdf(password=PASSWORD), PASSWORD), PdfReader(worker_path=script))
+
+    seen = (tmp_path / "seen").read_text(encoding="utf-8")
+    assert result.was_locked is True
+    assert "FINSIGHT_" not in seen
+    assert PASSWORD not in seen
+
+
+ABNORMAL = {
+    "crash": ("sys.exit(3)", "PDF_READER_FAILED"),
+    "empty reply": ("sys.stdin.buffer.read()", "PDF_READER_FAILED"),
+    "garbage": ("sys.stdin.buffer.read()\nprint('hello')", "PDF_READER_FAILED"),
+    "oversized": (
+        "sys.stdin.buffer.read()\nsys.stdout.write('x' * 5000)\nsys.stdout.flush()\ntime.sleep(60)",
+        "PDF_READER_FAILED",
+    ),
+    "timeout": ("sys.stdin.buffer.read()\ntime.sleep(60)", "PDF_READ_TIMEOUT"),
+    "never reads": ("time.sleep(60)", "PDF_READ_TIMEOUT"),
+}
+
+
+@pytest.mark.parametrize(("body", "code"), ABNORMAL.values(), ids=ABNORMAL.keys())
+def test_abnormal_end_is_refused_logged_and_leaves_no_process(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str, code: str
+) -> None:
+    limits = ReaderLimits(wall_seconds=4, max_reply_bytes=1000)
+    reader = PdfReader(limits, worker_path=fake_worker(tmp_path, body))
+    content = b"%PDF-" + b"secret-content " * 200_000
+
+    with (
+        caplog.at_level(logging.WARNING, "finsight.ingestion"),
+        pytest.raises(StatementParseError) as refused,
+    ):
+        _read(_request(content, "secret-password"), reader)
+
+    assert str(refused.value).startswith(f"{code}: ")
+    assert _is_gone(int((tmp_path / "pid").read_text()))
+    assert len([r for r in caplog.records if r.name == "finsight.ingestion"]) == 1
+    assert "secret" not in caplog.text + str(refused.value)
+    assert "statement.pdf" not in caplog.text
+
+
+def test_reaching_the_memory_limit_is_refused() -> None:
+    reader = PdfReader(ReaderLimits(memory_bytes=56 * MIB))
+
+    with pytest.raises(StatementParseError, match="^(PDF_TOO_COMPLEX|PDF_READER_FAILED): "):
+        _read(_request(_pdf(rows=1000)), reader)
+
+
+def test_under_memory_pressure_the_result_is_identical_or_refused() -> None:
+    content = _pdf(rows=1000)
+    correct = _in_process(content)
+    outcomes = []
+
+    for megabytes in (40, 56, 64, 72, 96, 128, 200, 1024):
+        try:
+            result = _read(_request(content), PdfReader(ReaderLimits(memory_bytes=megabytes * MIB)))
+        except StatementParseError as refused:
+            assert str(refused).startswith(("PDF_TOO_COMPLEX: ", "PDF_READER_FAILED: ")), str(refused)
+            outcomes.append("refused")
+        else:
+            assert result.parsed == correct
+            outcomes.append("identical")
+
+    assert {"identical", "refused"} <= set(outcomes)
+
+
+def test_more_than_the_waiting_requests_are_turned_away(tmp_path: Path) -> None:
+    reader = PdfReader(ReaderLimits(concurrent=1, waiting=1), worker_path=gated_worker(tmp_path))
+    done: list[ReadResult] = []
+
+    async def read() -> None:
+        done.append(await reader.read(_request(_pdf())))
+
+    async def scenario() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(read)
+            group.start_soon(read)
+            await anyio.sleep(0.1)
+            with pytest.raises(PdfReaderBusyError):
+                await reader.read(_request(_pdf()))
+            (tmp_path / "release").touch()
+
+    anyio.run(scenario)
+
+    assert len(done) == 2
+
+
+def test_the_server_never_loads_the_pdf_library(tmp_path: Path) -> None:
+    code = (
+        "import sys\nfrom pathlib import Path\n"
+        "from app.main import create_app\nfrom tests.api_helpers import make_settings\n"
+        "create_app(make_settings(Path(sys.argv[1])))\n"
+        "print([m for m in ('fitz', 'pymupdf') if m in sys.modules])\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.stdout.strip() == "[]", result.stderr

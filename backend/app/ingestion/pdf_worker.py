@@ -1,0 +1,75 @@
+"""Reads one bank PDF in its own limited process, then exits.
+
+Run as a script: ``pdf_worker.py <memory_bytes> <cpu_seconds>``, the request on stdin, the reply on
+stdout. Any unexpected failure ends with a non-zero exit and no output.
+"""
+
+import os
+import sys
+from pathlib import Path
+from typing import BinaryIO
+
+_TOO_COMPLEX = "PDF_TOO_COMPLEX: the file needs too much memory to read safely"
+# When memory runs out MuPDF can return a page with text missing and say nothing, so a read that came
+# close to the limit is not trusted.
+_SAFE_SHARE_PERCENT = 75
+
+
+def _private_stdout() -> BinaryIO:
+    """Keeps the reply channel to ourselves: library prints go nowhere."""
+    reply = os.fdopen(os.dup(1), "wb")
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, 1)
+    return reply
+
+
+def _reply(memory_bytes: int) -> bytes:
+    from app.ingestion.base_parser import StatementParseError
+    from app.ingestion.parsers import BANK_PDF_PARSERS
+    from app.ingestion.pdf_limits import peak_memory_bytes
+    from app.ingestion.pdf_protocol import (
+        ReadResult,
+        decode_request,
+        encode_error,
+        encode_result,
+    )
+    from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
+
+    try:
+        try:
+            request = decode_request(sys.stdin.buffer.read())
+            was_locked = needs_password(request.content)
+            unlock = StatementUnlocker(request.password, request.password_is_saved)
+            readable = unlock(request.content)
+            parser = next((p for p in BANK_PDF_PARSERS if p.can_parse(readable, request.filename)), None)
+            if parser is None:
+                raise StatementParseError("NO_PARSER: no parser recognises this statement")
+            reply = encode_result(ReadResult(parser.parse(readable, request.filename), was_locked))
+        except StatementParseError as refused:
+            detail = str(refused)
+            if detail.startswith(("PDF_PASSWORD_", "PDF_SAVED_PASSWORD_")):
+                return encode_error(detail)
+            reply = encode_error(detail)
+        if peak_memory_bytes() * 100 > memory_bytes * _SAFE_SHARE_PERCENT:
+            return encode_error(_TOO_COMPLEX)
+        return reply
+    except MemoryError:
+        return encode_error(_TOO_COMPLEX)
+
+
+def main(memory_bytes: int, cpu_seconds: int) -> None:
+    # -I leaves every project folder off the path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from app.ingestion.pdf_limits import apply_limits
+
+    apply_limits(memory_bytes, cpu_seconds)
+    channel = _private_stdout()
+    channel.write(_reply(memory_bytes))
+    channel.close()
+
+
+if __name__ == "__main__":
+    try:
+        main(int(sys.argv[1]), int(sys.argv[2]))
+    except BaseException:  # nothing may reach the output; the exit code reports the failure
+        os._exit(1)

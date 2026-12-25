@@ -3,13 +3,18 @@
 Error messages never contain the password, the stored rule or any cause details.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import fitz  # PyMuPDF
 
 from app.ingestion.base_parser import StatementParseError
-from app.ingestion.password_vault import PDFPasswordVault, StatementSecurityAndDriftError
-from app.ingestion.pdf_text import FITZ_ERRORS, check_document, check_page_data, take_warnings
+from app.ingestion.pdf_text import (
+    FITZ_ERRORS,
+    check_document,
+    check_page_data,
+    library_failure,
+    take_warnings,
+)
 
 PDF_MAGIC = b"%PDF-"
 _REQUIRED = "PDF_PASSWORD_REQUIRED: the file needs a password to open"
@@ -40,36 +45,43 @@ def _rewrite_unencrypted(doc: fitz.Document) -> bytes:
     return rewritten
 
 
+def _open(content: bytes, password: str) -> fitz.Document | None:
+    """The opened document, or None when the password does not open it."""
+    doc = fitz.open(stream=content, filetype="pdf")
+    if doc.is_encrypted and not doc.authenticate(password) > 0:
+        doc.close()
+        return None
+    return doc
+
+
 @dataclass(frozen=True)
 class StatementUnlocker:
-    """Turns a locked bank PDF into an unencrypted copy; unlocked or non-PDF bytes pass through."""
+    """Turns a locked bank PDF into an unencrypted copy; unlocked or non-PDF bytes pass through.
 
-    vault: PDFPasswordVault
-    typed: str | None
-    saved_hex: str | None
+    ``password_is_saved`` without a password means the saved one could not be decrypted.
+    """
+
+    password: str | None = field(repr=False)
+    password_is_saved: bool
 
     def __call__(self, content: bytes) -> bytes:
         if not needs_password(content):
             return content
-        if self.typed is None and self.saved_hex is None:
-            raise StatementParseError(_REQUIRED)
+        wrong = _SAVED_WRONG if self.password_is_saved else _WRONG
+        if self.password is None:
+            raise StatementParseError(_SAVED_WRONG if self.password_is_saved else _REQUIRED)
         # MuPDF stops reading a password at NUL, so the rest would be saved without being checked.
-        if self.typed is not None and "\0" in self.typed:
+        if not self.password_is_saved and "\0" in self.password:
             raise StatementParseError(_WRONG)
         try:
-            doc = self._open(content)
-        except StatementSecurityAndDriftError:
-            raise StatementParseError(_WRONG if self.typed is not None else _SAVED_WRONG) from None
-        except FITZ_ERRORS:
-            raise StatementParseError(_UNREADABLE) from None
+            doc = _open(content, self.password)
+        except FITZ_ERRORS as exc:
+            raise library_failure(exc, _UNREADABLE) from None
+        if doc is None:
+            raise StatementParseError(wrong)
         try:
             return _rewrite_unencrypted(doc)
-        except FITZ_ERRORS:
-            raise StatementParseError(_UNREADABLE) from None
+        except FITZ_ERRORS as exc:
+            raise library_failure(exc, _UNREADABLE) from None
         finally:
             doc.close()
-
-    def _open(self, content: bytes) -> fitz.Document:
-        if self.typed is not None:
-            return self.vault.open_and_unlock_pdf(content, None, [self.typed])
-        return self.vault.open_and_unlock_pdf(content, self.saved_hex, [])

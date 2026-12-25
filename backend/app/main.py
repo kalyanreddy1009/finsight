@@ -12,6 +12,7 @@ from app.core.replay_cache import ReplayCache
 from app.database.migrate import apply_migrations
 from app.database.seed import seed_merchant_library, seed_system_accounts
 from app.database.session import connect
+from app.ingestion.pdf_reader import PdfReader
 
 _CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _CORS_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key", "If-Match", "X-Requested-With"]
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.login_throttle = security.LoginThrottle(clock=lambda: app.state.clock().timestamp())
     app.state.rate_limiter = security.RateLimiter()
     app.state.ai_replays = ReplayCache()
+    app.state.pdf_reader = PdfReader()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

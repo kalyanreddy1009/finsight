@@ -1,17 +1,22 @@
 """Uploading bank statement PDFs through the API."""
 
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import anyio
 import fitz
+import httpx
 import pytest
 
 from app.ingestion.document_store import DocumentStore
+from app.ingestion.password_vault import PDFPasswordVault
+from app.ingestion.pdf_reader import PdfReader, ReaderLimits
 from tests.api_helpers import API, ApiEnv, build_env, key
 from tests.pdf_damage import compress, cut_page_data
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
+from tests.test_pdf_reader import gated_worker
 
 START, END = date(2026, 1, 1), date(2026, 1, 31)
 CSV = b"date,description,debit,credit,balance\n02/01/2026,Salary,,5000.00,15000.00\n"
@@ -361,3 +366,125 @@ def test_editing_an_open_account_keeps_its_password(env: ApiEnv) -> None:
 
     assert renamed.status_code == 200, renamed.text
     assert _pdf_password_status(env, account_id).json()["data"] == {"saved": True}
+
+
+def _save_under_another_key(env: ApiEnv, account_id: str) -> None:
+    sealed = PDFPasswordVault(bytes(range(32))).encrypt_password_rule(PASSWORD)
+    with env.db() as conn:
+        conn.execute("UPDATE accounts SET encrypted_pdf_password = ? WHERE id = ?", (sealed, account_id))
+
+
+def test_saved_password_that_cannot_be_decrypted(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    _save_under_another_key(env, account_id)
+
+    locked = _upload(env, account_id, _locked())
+    plain = _upload(env, account_id, _pdf())
+
+    assert locked.status_code == 422, locked.text
+    assert locked.json()["error"]["code"] == "PDF_SAVED_PASSWORD_WRONG"
+    assert plain.status_code == 201, plain.text
+
+
+Probe = Callable[[httpx.AsyncClient], Awaitable[None]]
+
+
+def _during_a_slow_read(
+    env: ApiEnv, folder: Path, account_id: str, probe: Probe, content: bytes | None = None
+) -> httpx.Response:
+    """Uploads a locked file with a held-back worker, runs the probe, then lets the worker go."""
+    env.app.state.pdf_reader = PdfReader(ReaderLimits(concurrent=1, waiting=0), gated_worker(folder))
+    uploads: list[httpx.Response] = []
+    content = content or _locked()
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=env.app)
+        headers = {"Authorization": f"Bearer {env.token}"}
+        async with httpx.AsyncClient(
+            transport=transport, base_url="https://testserver", headers=headers
+        ) as c:
+
+            async def upload() -> None:
+                form = {
+                    "account_id": account_id,
+                    "statement_kind": "BANK_PDF",
+                    "pdf_password": PASSWORD,
+                    "remember_pdf_password": "true",
+                }
+                files = {"file": ("statement.pdf", content, "application/pdf")}
+                uploads.append(await c.post(f"{API}/statements/upload", data=form, files=files))
+
+            async with anyio.create_task_group() as group:
+                group.start_soon(upload)
+                with anyio.fail_after(30):
+                    while not (folder / "pid").exists():
+                        await anyio.sleep(0.02)
+                await probe(c)
+                assert uploads == []
+                (folder / "release").touch()
+
+    anyio.run(scenario)
+    return uploads[0]
+
+
+def test_other_requests_are_answered_while_a_pdf_is_read(env: ApiEnv, tmp_path: Path) -> None:
+    async def probe(client: httpx.AsyncClient) -> None:
+        with anyio.fail_after(30):
+            assert (await client.get(f"{API}/statements")).status_code == 200
+
+    response = _during_a_slow_read(env, tmp_path, env.account("HDFC"), probe)
+
+    assert response.status_code == 201, response.text
+
+
+def test_account_closed_during_the_read_stores_nothing(env: ApiEnv, tmp_path: Path) -> None:
+    account_id = env.account("HDFC")
+
+    async def probe(client: httpx.AsyncClient) -> None:
+        url = f"{API}/accounts/{account_id}"
+        closed = await client.patch(url, json={"is_active": False}, headers={"If-Match": '"1"'})
+        assert closed.status_code == 200, closed.text
+
+    response = _during_a_slow_read(env, tmp_path, account_id, probe)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "ACCOUNT_INACTIVE"
+    assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 0
+    assert _saved_column(env, account_id) is None
+
+
+def test_file_imported_during_the_read_is_a_duplicate(env: ApiEnv, tmp_path: Path) -> None:
+    account_id, other = env.account("HDFC"), env.account("Other HDFC")
+    real_reader = env.app.state.pdf_reader
+
+    async def probe(client: httpx.AsyncClient) -> None:
+        slow, env.app.state.pdf_reader = env.app.state.pdf_reader, real_reader
+        files = {"file": ("statement.pdf", locked, "application/pdf")}
+        form = {"account_id": other, "statement_kind": "BANK_PDF", "pdf_password": PASSWORD}
+        first = await client.post(f"{API}/statements/upload", data=form, files=files)
+        env.app.state.pdf_reader = slow
+        assert first.status_code == 201, first.text
+
+    # AES locking draws random bytes, so both uploads must send the very same file.
+    locked = _locked()
+    response = _during_a_slow_read(env, tmp_path, account_id, probe, locked)
+
+    assert response.status_code == 409, response.text
+    assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 1
+    assert _saved_column(env, account_id) is None
+
+
+def test_too_many_pdf_reads_are_turned_away(env: ApiEnv, tmp_path: Path) -> None:
+    account_id, other = env.account("HDFC"), env.account("Other HDFC")
+
+    async def probe(client: httpx.AsyncClient) -> None:
+        files = {"file": ("statement.pdf", _pdf(), "application/pdf")}
+        form = {"account_id": other, "statement_kind": "BANK_PDF"}
+        busy = await client.post(f"{API}/statements/upload", data=form, files=files)
+        assert busy.status_code == 503, busy.text
+        assert busy.json()["error"]["code"] == "PDF_READER_BUSY"
+        assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 0
+
+    response = _during_a_slow_read(env, tmp_path, account_id, probe)
+
+    assert response.status_code == 201, response.text

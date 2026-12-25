@@ -1,0 +1,186 @@
+"""Messages between the server and the PDF worker process.
+
+The reply comes from a process that has just read an untrusted file, so it is checked field by field.
+"""
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from typing import Any
+
+from app.ingestion.base_parser import ParsedStatement, StatementParseError
+from app.ingestion.csv_parser import MAX_DATA_ROWS
+from app.ingestion.normalizer import RawParsedRow
+
+PARSER_NAMES = frozenset({"sbi_pdf", "hdfc_pdf", "icici_pdf", "axis_pdf"})
+MAX_ROWS = MAX_DATA_ROWS
+MAX_PAGE_NUMBER = 100
+MAX_MINOR = 10**15
+MAX_DESCRIPTION_CHARS = 20_000
+MAX_FIELD_CHARS = 128
+MAX_ERROR_CHARS = 300
+
+_ERROR = re.compile(r"(PDF_[A-Z_]+|NO_PARSER): [^\r\n]*")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class BadReplyError(StatementParseError):
+    """The worker's reply is not one a healthy worker can send."""
+
+    def __init__(self) -> None:
+        super().__init__("PDF_READER_FAILED: the file could not be read safely")
+
+
+@dataclass(frozen=True)
+class ReadRequest:
+    """``password_is_saved`` without a password means the saved one could not be decrypted."""
+
+    content: bytes = field(repr=False)
+    filename: str
+    password: str | None = field(repr=False)
+    password_is_saved: bool
+
+
+@dataclass(frozen=True)
+class ReadResult:
+    parsed: ParsedStatement
+    was_locked: bool
+
+
+def encode_request(request: ReadRequest) -> bytes:
+    """One JSON header line, then the raw file."""
+    header = {
+        "filename": request.filename,
+        "password": request.password,
+        "password_is_saved": request.password_is_saved,
+    }
+    return json.dumps(header).encode("ascii") + b"\n" + request.content
+
+
+def decode_request(data: bytes) -> ReadRequest:
+    line, _, content = data.partition(b"\n")
+    header = json.loads(line)
+    return ReadRequest(content, header["filename"], header["password"], header["password_is_saved"])
+
+
+def encode_result(result: ReadResult) -> bytes:
+    body = {"parsed": asdict(result.parsed), "was_locked": result.was_locked}
+    return json.dumps({"result": body}, default=date.isoformat).encode("ascii")
+
+
+def encode_error(detail: str) -> bytes:
+    return json.dumps({"error": detail}).encode("ascii")
+
+
+def _require(condition: bool) -> None:
+    if not condition:
+        raise BadReplyError()
+
+
+def _text(value: Any, limit: int = MAX_FIELD_CHARS) -> str:
+    _require(isinstance(value, str) and len(value) <= limit)
+    try:
+        value.encode("utf-8")  # a lone surrogate cannot be stored
+    except UnicodeEncodeError:
+        raise BadReplyError() from None
+    return value
+
+
+def _optional_text(value: Any) -> str | None:
+    return None if value is None else _text(value)
+
+
+def _integer(value: Any, low: int = -MAX_MINOR, high: int = MAX_MINOR) -> int:
+    _require(type(value) is int and low <= value <= high)
+    return value
+
+
+def _optional_integer(value: Any) -> int | None:
+    return None if value is None else _integer(value)
+
+
+def _date(value: Any) -> date:
+    _require(isinstance(value, str) and _ISO_DATE.fullmatch(value) is not None)
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise BadReplyError() from None
+
+
+def _object(value: Any, checks: dict[str, Callable[[Any], Any]]) -> dict[str, Any]:
+    """An object with exactly these keys, each value checked."""
+    _require(isinstance(value, dict) and value.keys() == checks.keys())
+    return {name: check(value[name]) for name, check in checks.items()}
+
+
+_ROW_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "row_index": lambda v: _integer(v, 0, MAX_ROWS),
+    "page_number": lambda v: _integer(v, 1, MAX_PAGE_NUMBER),
+    "tx_date": _date,
+    "raw_description": lambda v: _text(v, MAX_DESCRIPTION_CHARS),
+    "debit_minor": lambda v: _integer(v, 0),
+    "credit_minor": lambda v: _integer(v, 0),
+    "stated_running_balance_minor": _optional_integer,
+}
+
+
+def _rows(value: Any) -> tuple[RawParsedRow, ...]:
+    _require(isinstance(value, list) and 0 < len(value) <= MAX_ROWS)
+    rows = tuple(RawParsedRow(**_object(item, _ROW_CHECKS)) for item in value)
+    for index, row in enumerate(rows):
+        _require(row.row_index == index)
+        _require((row.debit_minor > 0) != (row.credit_minor > 0))
+    return rows
+
+
+def _parser_name(value: Any) -> str:
+    _require(isinstance(value, str) and value in PARSER_NAMES)
+    return value
+
+
+_PARSED_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "parser_name": _parser_name,
+    "parser_version": _text,
+    "institution": _optional_text,
+    "account_number_masked": _optional_text,
+    "statement_start_date": _date,
+    "statement_end_date": _date,
+    "opening_balance_minor": _integer,
+    "closing_balance_minor": _integer,
+    "layout_fingerprint": _text,
+    "rows": _rows,
+}
+
+
+def _boolean(value: Any) -> bool:
+    _require(type(value) is bool)
+    return value
+
+
+_RESULT_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "parsed": lambda v: ParsedStatement(**_object(v, _PARSED_CHECKS)),
+    "was_locked": _boolean,
+}
+
+
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    _require(len(result) == len(pairs))
+    return result
+
+
+def decode_reply(data: bytes) -> ReadResult:
+    """The result, or StatementParseError: the worker's refusal, or BadReplyError."""
+    try:
+        message = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError):
+        raise BadReplyError() from None
+    _require(isinstance(message, dict) and len(message) == 1)
+    if "error" in message:
+        detail = _text(message["error"], MAX_ERROR_CHARS)
+        _require(_ERROR.fullmatch(detail) is not None)
+        raise StatementParseError(detail)
+    _require("result" in message)
+    return ReadResult(**_object(message["result"], _RESULT_CHECKS))

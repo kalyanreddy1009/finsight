@@ -7,18 +7,17 @@ import fitz
 import pytest
 
 from app.ingestion.base_parser import StatementParseError
-from app.ingestion.password_vault import PDFPasswordVault
 from app.ingestion.pdf_text import check_page_data, extract_pages
 from app.ingestion.pdf_unlock import StatementUnlocker, _rewrite_unencrypted
 from tests.pdf_damage import compress, cut_page_data, page_data_length
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
-from tests.test_pdf_unlock import BANKS, MASTER_KEY, PASSWORD, _parse, _pdf
+from tests.test_pdf_unlock import BANKS, PASSWORD, _parse, _pdf
 
 STEP = 16
 
 
 def _unlock(content: bytes) -> bytes:
-    return StatementUnlocker(PDFPasswordVault(MASTER_KEY), typed=PASSWORD, saved_hex=None)(content)
+    return StatementUnlocker(PASSWORD, False)(content)
 
 
 def _cuts(content: bytes) -> range:

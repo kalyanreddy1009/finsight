@@ -134,3 +134,30 @@ def test_a_failure_inside_the_pdf_library_is_reported_as_unreadable(monkeypatch:
 
     with pytest.raises(StatementParseError, match="^PDF_UNREADABLE"):
         extract_pages(content)
+
+
+@pytest.mark.parametrize("step", ["get_text", "get_contents"])
+def test_an_allocation_failure_is_not_reported_as_damage(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    content = _pdf(SENTENCE)
+
+    def starve(*_: object, **__: object) -> None:
+        raise RuntimeError("code=1: malloc (4096 bytes) failed")
+
+    monkeypatch.setattr(fitz.Page, step, starve)
+
+    with pytest.raises(StatementParseError, match="^PDF_TOO_COMPLEX"):
+        extract_pages(content)
+
+
+def test_an_allocation_warning_refuses_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    content = _pdf(SENTENCE)
+    original = fitz.Page.get_text
+
+    def starved(page: fitz.Page, *args: object, **kwargs: object) -> object:
+        fitz.mupdf.fz_warn("calloc (64 x 8 bytes) failed")
+        return original(page, *args, **kwargs)
+
+    monkeypatch.setattr(fitz.Page, "get_text", starved)
+
+    with pytest.raises(StatementParseError, match="^PDF_TOO_COMPLEX"):
+        extract_pages(content)
