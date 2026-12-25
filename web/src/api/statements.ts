@@ -76,6 +76,7 @@ export interface UploadResult {
   duplicate_count: number;
   mismatch_count: number;
   reconciliation_diff_minor: number;
+  pdf_password_saved: boolean;
 }
 
 // POST /statements/{id}/commit (CommitResult)
@@ -93,12 +94,29 @@ export interface RowPatch {
   suggested_category_id?: string;
 }
 
+// Optional PDF password for a locked bank statement. Sent only when typed; remember only when ticked.
+export interface UploadOptions {
+  password?: string;
+  remember?: boolean;
+}
+
 // Multipart upload through request(), so the Bearer token and 401 refresh retry apply.
-export async function uploadStatement(file: File, accountId: string, kind: StatementKind): Promise<UploadResult> {
+export async function uploadStatement(
+  file: File,
+  accountId: string,
+  kind: StatementKind,
+  options?: UploadOptions,
+): Promise<UploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
   form.append("account_id", accountId);
   form.append("statement_kind", kind);
+  if (options?.password !== undefined && options.password !== "") {
+    form.append("pdf_password", options.password);
+  }
+  if (options?.remember === true) {
+    form.append("remember_pdf_password", "true");
+  }
   const { data } = await request<UploadResult>("POST", "/statements/upload", { body: form });
   return data;
 }

@@ -3,23 +3,28 @@
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Form, Query, Response, UploadFile
+from pydantic import SecretStr
 
 from app.api.deps import Conn, DeviceId, IdempotencyKey, SettingsDep
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
+from app.finance import pdf_passwords
 from app.ingestion import pipeline, statement_commit
 from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
-from app.ingestion.document_store import DocumentStore
+from app.ingestion.document_store import KEY_BYTES, DocumentStore
 from app.ingestion.drift_guard import LayoutDriftError, verify_layout
 from app.ingestion.parsers import BANK_PDF_PARSERS
+from app.ingestion.password_vault import PDFPasswordVault
+from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
 
 router = APIRouter(prefix="/statements", tags=["statements"])
 
@@ -28,6 +33,7 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 MAX_OUTSTANDING_MINOR = pipeline.MAX_OUTSTANDING_MINOR
 MAX_NAME_CHARS = 200
+MAX_PDF_PASSWORD_CHARS = 128
 MAX_SUFFIX_CHARS = 10
 UploadKind = Literal["BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF"]
 RowStatus = Literal["USER_APPROVED", "REJECTED", "PENDING_REVIEW"]
@@ -66,12 +72,26 @@ def _list_statements(
     return [dict(row) for row in conn.execute(_LIST_SQL, params).fetchall()]
 
 
-def _document_store(settings: Settings) -> DocumentStore:
+def _master_key(settings: Settings) -> bytes:
+    """The key that seals stored documents and saved PDF passwords."""
     try:
         master_key = bytes.fromhex(settings.master_key.get_secret_value()) if settings.master_key else b""
-        return DocumentStore(Path(settings.docs_dir), master_key)
     except ValueError:
         raise ApiError(503, "STORAGE_NOT_CONFIGURED", "Statement storage is not configured.") from None
+    if len(master_key) != KEY_BYTES:
+        raise ApiError(503, "STORAGE_NOT_CONFIGURED", "Statement storage is not configured.")
+    return master_key
+
+
+def _document_store(settings: Settings) -> DocumentStore:
+    return DocumentStore(Path(settings.docs_dir), _master_key(settings))
+
+
+def _typed_password(secret: SecretStr | None) -> str | None:
+    """The password exactly as typed; an empty field means no password."""
+    if secret is None:
+        return None
+    return secret.get_secret_value() or None
 
 
 def _safe_file_name(raw: str | None) -> str:
@@ -104,6 +124,7 @@ def _ingest(
     content: bytes,
     kind: str,
     outstanding: tuple[int | None, int | None] = (None, None),
+    unlock: Callable[[bytes], bytes] | None = None,
 ) -> pipeline.IngestResult:
     try:
         return pipeline.ingest_statement(
@@ -117,6 +138,7 @@ def _ingest(
             verify_layout=verify_layout,
             opening_outstanding_minor=outstanding[0],
             closing_outstanding_minor=outstanding[1],
+            unlock=unlock,
         )
     except pipeline.DuplicateStatementError as duplicate:
         raise ApiError(
@@ -151,16 +173,29 @@ async def upload_statement(
     # Credit cards only: what was owed at the start/end of the statement, in paise.
     opening_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
     closing_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
+    # Bank PDFs only: the password for a locked file, and whether to keep it for the account.
+    pdf_password: Annotated[SecretStr | None, Form(max_length=MAX_PDF_PASSWORD_CHARS)] = None,
+    remember_pdf_password: Annotated[bool, Form()] = False,
 ) -> dict:
     store = _document_store(settings)
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise ApiError(413, "FILE_TOO_LARGE", "Statement files are limited to 25 MB.")
     outstanding = (opening_outstanding_minor, closing_outstanding_minor)
+    typed = _typed_password(pdf_password)
+    vault, unlock = None, None
+    if statement_kind == pipeline.BANK_PDF_KIND:
+        vault = PDFPasswordVault(_master_key(settings))
+        saved = pdf_passwords.get_encrypted(conn, account_id)
+        unlock = StatementUnlocker(vault, typed, saved)
     result = _ingest(
-        conn, store, account_id, _safe_file_name(file.filename), content, statement_kind, outstanding
+        conn, store, account_id, _safe_file_name(file.filename), content, statement_kind, outstanding, unlock
     )
-    return ok(asdict(result))
+    saved_now = False
+    if remember_pdf_password and typed is not None and vault is not None and needs_password(content):
+        pdf_passwords.save_encrypted(conn, account_id, vault.encrypt_password_rule(typed))
+        saved_now = True
+    return ok({**asdict(result), "pdf_password_saved": saved_now})
 
 
 @router.get("/{statement_id}/review")

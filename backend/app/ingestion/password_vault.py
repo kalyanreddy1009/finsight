@@ -55,6 +55,7 @@ class PDFPasswordVault:
             if doc.authenticate(candidate) > 0:
                 return doc
 
+        doc.close()
         raise StatementSecurityAndDriftError(
             "PDF_DECRYPTION_FAILED: No configured password unlocked the statement."
         )

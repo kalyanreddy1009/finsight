@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { createAccount, listAccounts, updateAccount, type AccountCreateBody, type AccountPatch } from "./accounts";
+import {
+  createAccount,
+  forgetPdfPassword,
+  getPdfPasswordStatus,
+  listAccounts,
+  updateAccount,
+  type AccountCreateBody,
+  type AccountPatch,
+} from "./accounts";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
 
@@ -42,5 +50,17 @@ describe("accounts API", () => {
       headers: { "If-Match": "4" },
     });
     expect(updated).toEqual({ id: "a 1", name: "Main Savings" });
+  });
+
+  it("reads and forgets the saved PDF password of an encoded account id", async () => {
+    requestMock.mockResolvedValueOnce({ data: { saved: true }, meta: null });
+    requestMock.mockResolvedValueOnce({ data: { saved: false }, meta: null });
+
+    expect(await getPdfPasswordStatus("a 1")).toEqual({ saved: true });
+    expect(await forgetPdfPassword("a 1")).toEqual({ saved: false });
+    expect(requestMock.mock.calls).toEqual([
+      ["GET", "/accounts/a%201/pdf-password"],
+      ["DELETE", "/accounts/a%201/pdf-password"],
+    ]);
   });
 });

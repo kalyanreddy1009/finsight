@@ -89,6 +89,7 @@ def test_upload_csv_returns_ingest_counts(env: ApiEnv, account: str) -> None:
     assert set(data) == {
         "statement_id", "processing_status", "row_count", "auto_approved_count",
         "pending_review_count", "duplicate_count", "mismatch_count", "reconciliation_diff_minor",
+        "pdf_password_saved",
     }  # fmt: skip
     assert data["processing_status"] == "REVIEW_REQUIRED"
     assert data["row_count"] == 3

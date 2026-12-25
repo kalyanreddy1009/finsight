@@ -19,7 +19,7 @@ MAX_DOCUMENT_WORDS = 100_000
 BASELINE_TOLERANCE = 3.0
 
 # PyMuPDF raises a plain RuntimeError for some damaged files.
-_FITZ_ERRORS = (fitz.FileDataError, fitz.mupdf.FzErrorBase, RuntimeError)
+FITZ_ERRORS = (fitz.FileDataError, fitz.mupdf.FzErrorBase, RuntimeError)
 
 # MuPDF would otherwise write file details straight to stderr.
 fitz.TOOLS.mupdf_display_errors(False)
@@ -100,7 +100,7 @@ def _open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
             yield doc
             if doc.is_repaired:
                 raise StatementParseError("PDF_UNREADABLE: the file is damaged")
-    except _FITZ_ERRORS as exc:
+    except FITZ_ERRORS as exc:
         raise StatementParseError("PDF_UNREADABLE: the file is not a readable PDF") from exc
 
 

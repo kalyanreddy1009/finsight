@@ -338,3 +338,8 @@
     animation: none;
   }
 }
+
+/* Forget password is a plain button; its hit area is 44px high, like the other controls in the dialog. */
+.btn.saved-password-forget {
+  min-height: 2.75rem;
+}

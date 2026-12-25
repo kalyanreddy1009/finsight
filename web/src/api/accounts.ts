@@ -44,3 +44,18 @@ export async function updateAccount(id: string, version: number, patch: AccountP
   });
   return data;
 }
+
+// The saved PDF password is reported as a flag only; the password itself is never returned.
+export interface PdfPasswordStatus {
+  saved: boolean;
+}
+
+export async function getPdfPasswordStatus(accountId: string): Promise<PdfPasswordStatus> {
+  const { data } = await request<PdfPasswordStatus>("GET", `/accounts/${encodeURIComponent(accountId)}/pdf-password`);
+  return data;
+}
+
+export async function forgetPdfPassword(accountId: string): Promise<PdfPasswordStatus> {
+  const { data } = await request<PdfPasswordStatus>("DELETE", `/accounts/${encodeURIComponent(accountId)}/pdf-password`);
+  return data;
+}

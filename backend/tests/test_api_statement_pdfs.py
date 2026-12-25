@@ -7,11 +7,18 @@ from typing import Any
 
 import pytest
 
+from app.ingestion.document_store import DocumentStore
 from tests.api_helpers import API, ApiEnv, build_env, key
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
 
 START, END = date(2026, 1, 1), date(2026, 1, 31)
 CSV = b"date,description,debit,credit,balance\n02/01/2026,Salary,,5000.00,15000.00\n"
+CSV_STATEMENT = (
+    b"date,description,debit,credit,balance\n"
+    b"02/11/2026,Salary,,5000.00,15000.00\n"
+    b"03/11/2026,Grocery,1200.50,,13799.50\n"
+    b"05/11/2026,Cafe,300.00,,13499.50\n"
+)
 
 
 @pytest.fixture
@@ -28,12 +35,29 @@ def _pdf(bank: str = "HDFC", **changes: Any) -> bytes:
     )
 
 
-def _upload(env: ApiEnv, account_id: str, content: bytes, kind: str = "BANK_PDF") -> Any:
+def _upload(env: ApiEnv, account_id: str, content: bytes, kind: str = "BANK_PDF", **form: str) -> Any:
     return env.client.post(
         f"{API}/statements/upload",
-        data={"account_id": account_id, "statement_kind": kind},
+        data={"account_id": account_id, "statement_kind": kind, **form},
         files={"file": ("statement.pdf", content, "application/pdf")},
     )
+
+
+def _saved_column(env: ApiEnv, account_id: str) -> Any:
+    return env.sql("SELECT encrypted_pdf_password FROM accounts WHERE id = ?", (account_id,))[0][0]
+
+
+def _booked_amounts(env: ApiEnv, statement_id: str) -> list[int]:
+    review = env.client.get(f"{API}/statements/{statement_id}/review").json()["data"]
+    return sorted(abs(row["amount_minor"]) for row in review["rows"])
+
+
+def _expected_amounts(seed: int = 3) -> list[int]:
+    return sorted(row.debit_minor + row.credit_minor for row in sample_rows(6, START, seed=seed))
+
+
+def _pdf_password_status(env: ApiEnv, account_id: str) -> Any:
+    return env.client.get(f"{API}/accounts/{account_id}/pdf-password")
 
 
 @pytest.mark.parametrize("bank", ["SBI", "HDFC", "ICICI", "AXIS"])
@@ -86,3 +110,196 @@ def test_bank_pdf_is_refused_for_a_credit_card(env: ApiEnv) -> None:
 
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "STATEMENT_KIND_MISMATCH"
+
+
+PASSWORD = "Statement-Pass 2026"
+
+
+def _locked(bank: str = "HDFC", seed: int = 3) -> bytes:
+    rows = sample_rows(6, START, seed=seed)
+    spec = StatementSpec(
+        bank=bank, rows=rows, opening_minor=1_000_000, start=START, end=END, password=PASSWORD
+    )
+    return make_statement_pdf(spec)
+
+
+def test_locked_upload_with_password_is_staged_and_not_saved(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+
+    response = _upload(env, account_id, _locked(), pdf_password=PASSWORD)
+
+    assert response.status_code == 201, response.text
+    data = response.json()["data"]
+    assert data["pdf_password_saved"] is False
+    assert data["row_count"] == 6
+    assert _booked_amounts(env, data["statement_id"]) == _expected_amounts()
+    assert _saved_column(env, account_id) is None
+
+
+def test_remembered_password_opens_the_next_locked_upload(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    first = _upload(env, account_id, _locked(seed=3), pdf_password=PASSWORD, remember_pdf_password="true")
+    assert first.status_code == 201, first.text
+    assert first.json()["data"]["pdf_password_saved"] is True
+
+    second = _upload(env, account_id, _locked(seed=5))
+
+    assert second.status_code == 201, second.text
+    data = second.json()["data"]
+    assert _booked_amounts(env, data["statement_id"]) == _expected_amounts(seed=5)
+    assert _pdf_password_status(env, account_id).json()["data"] == {"saved": True}
+
+
+def test_remembered_password_is_stored_encrypted(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    stored = _saved_column(env, account_id)
+
+    assert stored is not None
+    assert PASSWORD not in stored
+    assert PASSWORD.encode().hex() not in stored
+
+
+def test_wrong_password_with_remember_is_refused_and_nothing_is_saved(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+
+    response = _upload(env, account_id, _locked(), pdf_password="wrong guess", remember_pdf_password="true")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "PDF_PASSWORD_WRONG"
+    assert "wrong guess" not in response.text
+    assert _saved_column(env, account_id) is None
+    assert env.client.get(f"{API}/statements").json()["data"] == []
+
+
+def test_remember_with_an_unlocked_file_saves_nothing(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+
+    response = _upload(env, account_id, _pdf("HDFC"), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["pdf_password_saved"] is False
+    assert _saved_column(env, account_id) is None
+
+
+def test_duplicate_upload_with_remember_saves_nothing(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    locked = _locked()
+    assert _upload(env, account_id, locked, pdf_password=PASSWORD).status_code == 201
+    other_account = env.account("Other HDFC")
+
+    response = _upload(env, other_account, locked, pdf_password=PASSWORD, remember_pdf_password="true")
+
+    assert response.status_code == 409, response.text
+    assert _saved_column(env, other_account) is None
+
+
+def test_password_longer_than_128_characters_is_refused_without_echo(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    too_long = "Ab3" * 43
+
+    response = _upload(env, account_id, _locked(), pdf_password=too_long, remember_pdf_password="true")
+
+    assert response.status_code == 422, response.text
+    assert too_long not in response.text
+    assert _saved_column(env, account_id) is None
+
+
+def test_password_of_128_characters_is_accepted_as_a_password(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+
+    response = _upload(env, account_id, _locked(), pdf_password="Ab3" * 42 + "Zz")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "PDF_PASSWORD_WRONG"
+
+
+def test_other_kinds_ignore_the_password_fields(env: ApiEnv) -> None:
+    account_id = env.account("Savings")
+
+    response = env.client.post(
+        f"{API}/statements/upload",
+        data={
+            "account_id": account_id,
+            "statement_kind": "CSV",
+            "pdf_password": PASSWORD,
+            "remember_pdf_password": "true",
+        },
+        files={"file": ("statement.csv", CSV_STATEMENT, "text/csv")},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["pdf_password_saved"] is False
+    assert _saved_column(env, account_id) is None
+
+
+def test_saved_password_routes_report_forget_and_refuse_after_delete(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    assert _pdf_password_status(env, account_id).json()["data"] == {"saved": False}
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+    assert _pdf_password_status(env, account_id).json()["data"] == {"saved": True}
+
+    deleted = env.client.delete(f"{API}/accounts/{account_id}/pdf-password")
+    again = env.client.delete(f"{API}/accounts/{account_id}/pdf-password")
+
+    assert deleted.status_code == 200 and deleted.json()["data"] == {"saved": False}
+    assert again.status_code == 200 and again.json()["data"] == {"saved": False}
+    refused = _upload(env, account_id, _locked(seed=5))
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "PDF_PASSWORD_REQUIRED"
+
+
+def test_saved_password_routes_return_404_for_unknown_account(env: ApiEnv) -> None:
+    unknown = "00000000-0000-0000-0000-000000000000"
+
+    get_response = _pdf_password_status(env, unknown)
+    delete_response = env.client.delete(f"{API}/accounts/{unknown}/pdf-password")
+
+    assert get_response.status_code == 404
+    assert delete_response.status_code == 404
+    assert delete_response.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_saved_password_routes_require_authentication(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+
+    get_response = env.anon.get(f"{API}/accounts/{account_id}/pdf-password")
+    delete_response = env.anon.delete(f"{API}/accounts/{account_id}/pdf-password")
+
+    assert get_response.status_code == 401
+    assert delete_response.status_code == 401
+
+
+def test_saving_and_forgetting_do_not_change_account_version(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    before = env.sql("SELECT version FROM accounts WHERE id = ?", (account_id,))[0][0]
+
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+    env.client.delete(f"{API}/accounts/{account_id}/pdf-password")
+
+    assert env.sql("SELECT version FROM accounts WHERE id = ?", (account_id,))[0][0] == before
+
+
+def test_account_listing_never_exposes_the_saved_password(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    accounts = env.client.get(f"{API}/accounts").json()["data"]
+
+    assert accounts and all("pdf_password" not in account for account in accounts)
+    assert all("encrypted_pdf_password" not in account for account in accounts)
+    assert PASSWORD not in env.client.get(f"{API}/accounts").text
+
+
+def test_stored_document_is_the_original_locked_bytes(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    locked = _locked()
+
+    data = _upload(env, account_id, locked, pdf_password=PASSWORD).json()["data"]
+
+    row = env.sql(
+        "SELECT storage_path, file_hash_sha256 FROM statements WHERE id = ?", (data["statement_id"],)
+    )[0]
+    store = DocumentStore(Path(env.settings.docs_dir), bytes.fromhex("ab" * 32))
+    assert store.load(row["storage_path"], row["file_hash_sha256"]) == locked

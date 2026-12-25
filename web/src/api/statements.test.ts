@@ -41,6 +41,29 @@ describe("statements API", () => {
     expect((form.get("file") as File).name).toBe("may.csv");
   });
 
+  it("sends the PDF password exactly as typed, and remember only when chosen", async () => {
+    const file = new File(["%PDF-1.7"], "may.pdf", { type: "application/pdf" });
+
+    await uploadStatement(file, "acc-1", "BANK_PDF", { password: " päss " });
+    await uploadStatement(file, "acc-1", "BANK_PDF", { password: "x", remember: true });
+
+    const [typed, remembered] = requestMock.mock.calls.map((call) => call[2]?.body as FormData);
+    expect(typed?.get("pdf_password")).toBe(" päss ");
+    expect(typed?.has("remember_pdf_password")).toBe(false);
+    expect(remembered?.get("remember_pdf_password")).toBe("true");
+    expect(requestMock.mock.calls.every((call) => call[1] === "/statements/upload")).toBe(true);
+  });
+
+  it("sends no password fields when none was typed", async () => {
+    const file = new File(["%PDF-1.7"], "may.pdf", { type: "application/pdf" });
+
+    await uploadStatement(file, "acc-1", "BANK_PDF");
+
+    const form = requestMock.mock.calls[0]?.[2]?.body as FormData;
+    expect(form.has("pdf_password")).toBe(false);
+    expect(form.has("remember_pdf_password")).toBe(false);
+  });
+
   it("gets the review for an encoded statement id", async () => {
     await getStatementReview("st/1");
 

@@ -1,10 +1,16 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetPdfPassword, getPdfPasswordStatus } from "../../api/accounts";
+import { ApiError } from "../../api/client";
+import { uploadStatement } from "../../api/statements";
 import type { Account } from "../../api/types";
+import { clearLoaderCache } from "../../hooks/loaderCache";
 import { UploadStatementDialog } from "./UploadStatementDialog";
 
 vi.mock("../../api/statements", () => ({ uploadStatement: vi.fn() }));
+vi.mock("../../api/accounts", () => ({ getPdfPasswordStatus: vi.fn(), forgetPdfPassword: vi.fn() }));
 
 beforeAll(() => {
   if (typeof HTMLDialogElement.prototype.showModal !== "function") {
@@ -13,6 +19,20 @@ beforeAll(() => {
     };
   }
 });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  clearLoaderCache();
+  vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: false });
+});
+
+type UserEvent = ReturnType<typeof userEvent.setup>;
+
+const LOCKED = "This PDF is locked. Enter its password, then upload again.";
+const WRONG = "That password does not open this PDF. Check it and try again.";
+const SAVED_WRONG = "The saved password does not open this PDF. Enter the right one.";
+const HINT = "Banks often explain the password in the email that brought the statement.";
+const REMEMBER_HINT = "It is stored encrypted on your FinSight server and used for later statements of this account.";
 
 function account(id: string, name: string, isActive: boolean): Account {
   return {
@@ -35,6 +55,46 @@ function account(id: string, name: string, isActive: boolean): Account {
   } as Account;
 }
 
+function renderDialog(): HTMLElement {
+  render(
+    <MemoryRouter>
+      <UploadStatementDialog
+        open
+        accounts={[account("open", "HDFC Savings", true), account("axis", "Axis Current", true)]}
+        onClose={vi.fn()}
+        onUploaded={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  return screen.getByRole("dialog");
+}
+
+function pdfFile(name: string): File {
+  return new File(["%PDF-1.7"], name, { type: "application/pdf" });
+}
+
+async function choosePdf(user: UserEvent, name = "may.pdf"): Promise<HTMLElement> {
+  const dialog = renderDialog();
+  await user.selectOptions(within(dialog).getByLabelText("Statement type"), "BANK_PDF");
+  fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [pdfFile(name)] } });
+  return dialog;
+}
+
+// Uploads, makes the API refuse with the code, and returns the password field that the refusal reveals.
+async function uploadAndFail(user: UserEvent, dialog: HTMLElement, code: string): Promise<HTMLInputElement> {
+  vi.mocked(uploadStatement).mockRejectedValueOnce(new ApiError(422, code, code));
+  await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+  return (await within(dialog).findByLabelText("PDF password")) as HTMLInputElement;
+}
+
+function pending(): Promise<never> {
+  return new Promise<never>(() => undefined);
+}
+
+function passwordBox(dialog: HTMLElement): HTMLInputElement | null {
+  return within(dialog).queryByLabelText("PDF password") as HTMLInputElement | null;
+}
+
 describe("UploadStatementDialog account picker", () => {
   it("offers only active accounts", () => {
     const accounts = [account("open", "HDFC Savings", true), account("shut", "Old SBI", false)];
@@ -46,5 +106,256 @@ describe("UploadStatementDialog account picker", () => {
     const picker = screen.getByRole("combobox", { name: "Account" });
     expect(within(picker).getByRole("option", { name: "HDFC Savings" })).toBeTruthy();
     expect(within(picker).queryByRole("option", { name: "Old SBI" })).toBeNull();
+  });
+});
+
+describe("UploadStatementDialog PDF password", () => {
+  it("explains in the statement type hint that a locked PDF can take a password", () => {
+    const dialog = renderDialog();
+    expect(
+      within(dialog).getByText(
+        "PDF works for SBI, HDFC, ICICI and Axis account statements. If the PDF is locked, you can enter its password.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("hides the password field until the upload says the PDF is locked", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    expect(passwordBox(dialog)).toBeNull();
+
+    vi.mocked(uploadStatement).mockReturnValue(pending());
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(passwordBox(dialog)).toBeNull();
+  });
+
+  it("asks for a locked PDF's password in the field, focuses it and keeps the notice card empty", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+
+    expect(field.type).toBe("password");
+    expect(field.getAttribute("autocomplete")).toBe("off");
+    expect(field.getAttribute("autocapitalize")).toBe("none");
+    expect(field.getAttribute("spellcheck")).toBe("false");
+    expect(field.maxLength).toBe(128);
+    expect(within(dialog).getByText(HINT)).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect(within(dialog).getAllByText(LOCKED)).toHaveLength(1);
+    expect(dialog.querySelector(".notice")).toBeNull();
+  });
+
+  it("sends the same file again with the password exactly as typed, trailing space included", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    await user.type(field, "pass word ");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    const [sentFile] = vi.mocked(uploadStatement).mock.calls[1] ?? [];
+    expect((sentFile as File).name).toBe("may.pdf");
+    expect(uploadStatement).toHaveBeenLastCalledWith(expect.any(File), "open", "BANK_PDF", { password: "pass word " });
+  });
+
+  it("keeps the typed password on a wrong-password answer and selects it", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    await user.type(field, "old pass");
+    vi.mocked(uploadStatement).mockRejectedValueOnce(new ApiError(422, "PDF_PASSWORD_WRONG", "wrong"));
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(await within(dialog).findByText(WRONG)).toBeTruthy();
+    expect(field.value).toBe("old pass");
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe("old pass".length);
+    expect(dialog.querySelector(".notice")).toBeNull();
+  });
+
+  it("says the saved password is wrong when the server used the saved one", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+
+    await uploadAndFail(user, dialog, "PDF_SAVED_PASSWORD_WRONG");
+
+    expect(await within(dialog).findByText(SAVED_WRONG)).toBeTruthy();
+    expect(within(dialog).getAllByRole("alert").some((node) => node.textContent === SAVED_WRONG)).toBe(true);
+  });
+
+  it("asks for a password instead of sending an empty one", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(await within(dialog).findByText("Enter the PDF password.")).toBeTruthy();
+    expect(uploadStatement).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send remember unless the box is ticked", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    await user.type(field, "pw");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    const options = vi.mocked(uploadStatement).mock.calls[1]?.[3];
+    expect(options?.password).toBe("pw");
+    expect(options?.remember).toBeFalsy();
+  });
+
+  it("sends remember with the password when the box is ticked", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    await user.type(field, "pw");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Remember this password for HDFC Savings" }));
+    expect(within(dialog).getByText(REMEMBER_HINT)).toBeTruthy();
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(uploadStatement).toHaveBeenLastCalledWith(expect.any(File), "open", "BANK_PDF", {
+      password: "pw",
+      remember: true,
+    });
+  });
+
+  it("toggles the password text with Show password", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    const show = within(dialog).getByRole("checkbox", { name: "Show password" });
+
+    await user.click(show);
+    expect(field.type).toBe("text");
+    await user.click(show);
+    expect(field.type).toBe("password");
+  });
+
+  it.each([
+    ["account", async (user: UserEvent, dialog: HTMLElement) => user.selectOptions(within(dialog).getByLabelText("Account"), "axis")],
+    [
+      "statement type",
+      async (user: UserEvent, dialog: HTMLElement) => {
+        const kind = within(dialog).getByLabelText("Statement type");
+        await user.selectOptions(kind, "CSV");
+        await user.selectOptions(kind, "BANK_PDF");
+      },
+    ],
+    [
+      "file",
+      async (_user: UserEvent, dialog: HTMLElement) =>
+        fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), {
+          target: { files: [pdfFile("other.pdf")] },
+        }),
+    ],
+  ])("forgets the password, ticks and errors when the %s changes", async (_label, change) => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    await user.type(field, "pw");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Show password" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: /^Remember this password for/ }));
+    await user.clear(field);
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+    expect(await within(dialog).findByText("Enter the PDF password.")).toBeTruthy();
+
+    await change(user, dialog);
+
+    expect(passwordBox(dialog)).toBeNull();
+    expect(within(dialog).queryByText("Enter the PDF password.")).toBeNull();
+    const again = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
+    expect(again.value).toBe("");
+    expect(again.type).toBe("password");
+    expect((within(dialog).getByRole("checkbox", { name: "Show password" }) as HTMLInputElement).checked).toBe(false);
+    expect((within(dialog).getByRole("checkbox", { name: /^Remember this password for/ }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+  });
+});
+
+describe("UploadStatementDialog saved PDF password", () => {
+  const FORGET = "Forget the saved PDF password for HDFC Savings";
+
+  it("says a password is saved, with a Forget button", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+
+    expect(await within(dialog).findByText("A PDF password is saved for HDFC Savings. It opens locked statements for you.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: FORGET })).toBeTruthy();
+    expect(getPdfPasswordStatus).toHaveBeenCalledWith("open");
+  });
+
+  it("forgets the saved password and announces it in the status region", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    vi.mocked(forgetPdfPassword).mockResolvedValue({ saved: false });
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    await user.click(await within(dialog).findByRole("button", { name: FORGET }));
+
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Saved password forgotten."));
+    expect(forgetPdfPassword).toHaveBeenCalledWith("open");
+    expect(within(dialog).queryByText("A PDF password is saved for HDFC Savings. It opens locked statements for you.")).toBeNull();
+  });
+
+  it("ignores further presses while the forget request runs", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    vi.mocked(forgetPdfPassword).mockReturnValue(pending());
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    const button = await within(dialog).findByRole("button", { name: FORGET });
+
+    await user.click(button);
+    await user.click(button);
+
+    expect(forgetPdfPassword).toHaveBeenCalledTimes(1);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("says so with an alert when forgetting fails", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    vi.mocked(forgetPdfPassword).mockRejectedValue(new ApiError(500, "INTERNAL", "boom"));
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    await user.click(await within(dialog).findByRole("button", { name: FORGET }));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("Could not forget the password. Try again.");
+    expect(within(dialog).getByRole("button", { name: FORGET })).toBeTruthy();
+  });
+
+  it("shows nothing when no password is saved", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    await act(async () => undefined);
+
+    expect(getPdfPasswordStatus).toHaveBeenCalledWith("open");
+    expect(within(dialog).queryByText(/A PDF password is saved/)).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: FORGET })).toBeNull();
+  });
+
+  it("shows nothing and still uploads when the status fails to load", async () => {
+    vi.mocked(getPdfPasswordStatus).mockRejectedValue(new ApiError(500, "INTERNAL", "boom"));
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user);
+    await act(async () => undefined);
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).queryByText(/A PDF password is saved/)).toBeNull();
+
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(uploadStatement).toHaveBeenCalledTimes(1);
   });
 });

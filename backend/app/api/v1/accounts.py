@@ -15,7 +15,7 @@ from app.api.v1.schemas import (
     AccountPatchIn,
 )
 from app.api.versions import parse_if_match_version
-from app.finance import queries
+from app.finance import pdf_passwords, queries
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -94,3 +94,18 @@ async def patch_account(
     if record is None:
         raise not_found("Account")
     return ok(record)
+
+
+@router.get("/{account_id}/pdf-password")
+async def get_pdf_password_status(account_id: str, conn: Conn, _: DeviceId) -> dict:
+    saved = pdf_passwords.has_saved(conn, account_id)
+    if saved is None:
+        raise not_found("Account")
+    return ok({"saved": saved})
+
+
+@router.delete("/{account_id}/pdf-password")
+async def forget_pdf_password(account_id: str, conn: Conn, _: DeviceId) -> dict:
+    if not pdf_passwords.forget(conn, account_id):
+        raise not_found("Account")
+    return ok({"saved": False})

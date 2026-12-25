@@ -471,6 +471,7 @@ def ingest_statement(
     verify_layout: Callable[[str | None, str], None],
     opening_outstanding_minor: int | None = None,
     closing_outstanding_minor: int | None = None,
+    unlock: Callable[[bytes], bytes] | None = None,
 ) -> IngestResult:
     _validate_upload(conn, account_id, content, statement_kind)
     subtype = _account_subtype(conn, account_id)
@@ -478,10 +479,12 @@ def ingest_statement(
     sha = hashlib.sha256(content).hexdigest()
     if (existing := _existing_statement_id(conn, sha)) is not None:
         raise DuplicateStatementError(existing)
-    parser = next((p for p in parsers if p.can_parse(content, filename)), None)
+    # Only the readable copy is parsed; the original bytes are what gets stored.
+    readable = content if unlock is None else unlock(content)
+    parser = next((p for p in parsers if p.can_parse(readable, filename)), None)
     if parser is None:
         raise StatementRejectedError("NO_PARSER: no parser recognises this statement")
-    parsed = parser.parse(content, filename)
+    parsed = parser.parse(readable, filename)
     verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
     parsed, balance_source = _card_balances(
         subtype, parsed, opening_outstanding_minor, closing_outstanding_minor

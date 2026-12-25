@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 106 | 29 | 33 | 14 |
+| SPEC (architecture spec §1-§13) | 110 | 28 | 30 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -36,8 +36,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
-| SPEC-2.1.1 | Per-account AES-256-GCM encrypted PDF password rule | Partial | backend/app/ingestion/password_vault.py:17; backend/app/database/migrations/0001_initial.sql:50; backend/tests/test_password_vault.py::test_encrypted_password_round_trips_through_vault | Vault and column exist. No API writes `encrypted_pdf_password`; `backend/app/finance/queries.py:28` excludes it from reads. |
-| SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Not done | `grep -rn "open_and_unlock_pdf\|PDFPasswordVault" backend/app` finds only backend/app/ingestion/password_vault.py | No caller. PDFs are rejected with NO_PARSER (backend/app/ingestion/pipeline.py:475). |
+| SPEC-2.1.1 | Per-account AES-256-GCM encrypted PDF password rule | Done | backend/app/ingestion/password_vault.py:17; backend/app/finance/pdf_passwords.py; backend/tests/test_api_statement_pdfs.py::test_remembered_password_is_stored_encrypted | One password per account, saved only when the person ticks "Remember", and never returned by the API. |
+| SPEC-2.1.2 | Ingestion unlocks encrypted PDFs automatically before parsing | Done | backend/app/ingestion/pdf_unlock.py; backend/tests/test_api_statement_pdfs.py::test_remembered_password_opens_the_next_locked_upload | Bank PDFs only. The first password is typed at upload. |
 | SPEC-2.1.3 | P2P split routes friend shares to a receivable; settlement links an incoming credit | Done | backend/app/finance/ledger_service.py:197; backend/app/finance/ledger_service.py:424; backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | Settlement is a user-initiated link (backend/app/api/v1/splits.py:20), not automatic UPI matching. |
 | SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Done | backend/app/finance/tax_rules.py; backend/tests/test_tax_rules.py | New expenses only. Clear phrases only; general medical and school charges are not tagged. Refunds recorded as refunds reduce the totals; one that arrives through a statement import is booked as income and does not. |
 | SPEC-2.1.5 | One-tap financial-year tax summary export | Done | backend/app/api/v1/tax.py:83 (`tax_summary_export`); backend/app/finance/tax_export.py; web/src/pages/plan/TaxSection.tsx:91 (`TaxDownload`); web/src/api/tax.ts:36; web/src/api/client.ts:226 (`requestFile`); web/src/lib/download.ts:5; web/src/pages/plan/TaxSection.test.tsx (`TaxSection CSV download`) | The Plan tab's Download CSV button fetches the selected year with the in-memory bearer token and saves the file. |
@@ -152,11 +152,11 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 |---|---|---|---|---|
 | SPEC-7.1.1 | Reject files over 25 MB or without a PDF or UTF-8 signature | Done | backend/app/ingestion/pipeline.py:29; backend/app/ingestion/pipeline.py:101; backend/tests/test_pipeline.py::test_file_rejections | |
 | SPEC-7.1.2 | SHA-256 duplicate check returns 409 DUPLICATE_STATEMENT | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_api_statements.py | |
-| SPEC-7.1.3 | Password vault unlocks PDFs before parsing | Not done | see SPEC-2.1.2 | |
+| SPEC-7.1.3 | Password vault unlocks PDFs before parsing | Done | see SPEC-2.1.2; the original locked file is what is stored: backend/tests/test_api_statement_pdfs.py::test_stored_document_is_the_original_locked_bytes | |
 | SPEC-7.1.4 | Stored document encrypted with a unique AES-256-GCM key per file | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_each_save_uses_a_fresh_nonce | Per-file nonce, but one shared master key, not a unique key per file. |
 | SPEC-7.1.5 | Layout fingerprint of page 1 headers and column spans | Done | backend/app/ingestion/drift_guard.py:28; backend/app/ingestion/parsers/statement.py:111; backend/tests/test_parsers_regression.py::test_fingerprint_does_not_depend_on_the_rows | |
 | SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Partial | backend/app/ingestion/pdf_text.py:67; backend/tests/test_pdf_text.py | Text extraction is built. Scanned pages are refused with PDF_SCANNED: there is no OCR (SPEC-3.1.6). |
-| SPEC-7.1.7 | Institution-specific parser routing | Done | backend/app/ingestion/parsers/pdf_table.py:21; backend/app/api/v1/statements.py:36; backend/tests/test_api_statement_pdfs.py | The bank is recognised only from text above the table. |
+| SPEC-7.1.7 | Institution-specific parser routing | Done | backend/app/ingestion/parsers/pdf_table.py:21; backend/app/api/v1/statements.py:42; backend/tests/test_api_statement_pdfs.py | The bank is recognised only from text above the table. |
 | SPEC-7.1.8 | Continuation lines stitched into the parent description | Done | backend/app/ingestion/parsers/row_reader.py:162; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly | Also across a page break. A word broken in the middle comes back with a space in it. |
 | SPEC-7.1.9 | UPI, IMPS and NEFT regex normalization | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_neft_narration_strips_corporate_noise_from_merchant | |
 | SPEC-7.1.10 | Row-by-row running balance check; mismatch recorded at the exact row | Done | backend/app/ingestion/normalizer.py:70; backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | |
@@ -254,7 +254,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.1.6 | Backup verification script | Not done | `infrastructure/` is not in the repo | |
 | SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Not done | no such files in `git ls-files` | |
 | SPEC-13.2.1 | 10-week delivery schedule | Out of scope | spec §13.2 | A schedule, not a requirement. Its deliverables are audited in §5 to §12. |
-| SPEC-13.3.1 | Encrypted PDFs unlock automatically through the account vault | Not done | see SPEC-2.1.2 | |
+| SPEC-13.3.1 | Encrypted PDFs unlock automatically through the account vault | Done | see SPEC-2.1.2; web/src/pages/accounts/SavedPdfPassword.tsx (forget a saved password) | |
 | SPEC-13.3.2 | Every statement row checked against the running balance | Partial | backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | CSV only. |
 | SPEC-13.3.3 | All journal lines sum to zero across the database | Done | backend/app/finance/ledger_service.py:549; backend/tests/test_ledger_invariants.py::test_random_sequences_keep_ledger_consistent | |
 | SPEC-13.3.4 | Card payments and transfers do not change monthly totals | Done | backend/tests/test_api_dashboard.py::test_card_payment_and_transfer_do_not_move_month_totals | |
@@ -309,7 +309,6 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 ## Gaps to finish
 
 Backend
-- SPEC-2.1.2 / SPEC-7.1.3 / SPEC-13.3.1: wire the password vault into statement ingestion (no caller today).
 - SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
 - SPEC-5.4.2: CAS parser; check the four bank parsers against real statements.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).

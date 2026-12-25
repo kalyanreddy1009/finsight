@@ -12,13 +12,18 @@ const DUPLICATE_MESSAGE = "This file was already uploaded.";
 const KNOWN_MESSAGES: Readonly<Record<string, string>> = {
   FILE_TOO_LARGE: "Statement files are limited to 25 MB. Choose a smaller file.",
   LAYOUT_DRIFT: "This statement's layout differs from the last one for this account, so it was not imported.",
-  PDF_PASSWORD_REQUIRED:
-    "This PDF is password-protected, which is not supported yet. Upload a copy without a password, or the CSV from your bank.",
   PDF_SCANNED: "This PDF is a scanned image, so its text cannot be read. Download the statement or a CSV from your bank instead.",
   PDF_UNKNOWN_LAYOUT:
     "This PDF is not a statement layout FinSight knows. It reads SBI, HDFC, ICICI and Axis account statements. Upload the CSV from your bank instead.",
   STATEMENT_KIND_MISMATCH: "A bank statement cannot be imported into a credit card account. Choose the bank account it belongs to.",
   STORAGE_NOT_CONFIGURED: "The server's document storage is not configured (FINSIGHT_MASTER_KEY).",
+};
+
+// Shown under the PDF password field, not in the notice card.
+const PDF_PASSWORD_MESSAGES: Readonly<Record<string, string>> = {
+  PDF_PASSWORD_REQUIRED: "This PDF is locked. Enter its password, then upload again.",
+  PDF_PASSWORD_WRONG: "That password does not open this PDF. Check it and try again.",
+  PDF_SAVED_PASSWORD_WRONG: "The saved password does not open this PDF. Enter the right one.",
 };
 
 function statementIdFrom(meta: ApiMeta): string | null {
@@ -36,6 +41,14 @@ function serverMessage(error: ApiError): string {
     return `This PDF could not be read with certainty, so nothing was imported (${detail}). Upload the CSV from your bank instead.`;
   }
   return error.message;
+}
+
+// The password message for a locked or wrong-password PDF, or null for any other error.
+export function pdfPasswordMessage(error: unknown): string | null {
+  if (!(error instanceof ApiError)) {
+    return null;
+  }
+  return PDF_PASSWORD_MESSAGES[error.code] ?? null;
 }
 
 // Maps an upload error to user text. CSV_* and other server codes show the server's message.

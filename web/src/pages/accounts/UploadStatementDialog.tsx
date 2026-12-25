@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { uploadStatement, type StatementKind } from "../../api/statements";
+import { uploadStatement, type StatementKind, type UploadOptions, type UploadResult } from "../../api/statements";
 import type { Account } from "../../api/types";
 import { activeAccounts } from "./accountOptions";
 import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
 import { SelectField } from "../../components/SelectField";
 import { useReportBusy } from "../../hooks/useReportBusy";
-import { uploadFailure, type UploadFailure } from "./uploadErrors";
+import { PdfPasswordFields, type PdfPasswordValues } from "./PdfPasswordFields";
+import { SavedPdfPassword } from "./SavedPdfPassword";
+import { pdfPasswordMessage, uploadFailure, type UploadFailure } from "./uploadErrors";
 
 interface FileRule {
   kind: StatementKind;
@@ -65,6 +67,29 @@ interface UploadErrors {
   file?: string;
 }
 
+// The password entry. It is hidden until an upload asks for it, and is cleared whenever the choice it depends on changes.
+type PdfPasswordState = PdfPasswordValues & { visible: boolean };
+
+const HIDDEN_PASSWORD: PdfPasswordState = {
+  visible: false,
+  password: "",
+  remember: false,
+  showPassword: false,
+  focusToken: 0,
+};
+
+// Only the typed password and the remember choice are sent. Remember is sent only when ticked.
+function passwordOptions(pdf: PdfPasswordState): UploadOptions {
+  return pdf.remember ? { password: pdf.password, remember: true } : { password: pdf.password };
+}
+
+// Three arguments unless a password was typed, so the plain upload call is unchanged.
+function sendUpload(file: File, accountId: string, kind: StatementKind, pdf: PdfPasswordState): Promise<UploadResult> {
+  return pdf.visible
+    ? uploadStatement(file, accountId, kind, passwordOptions(pdf))
+    : uploadStatement(file, accountId, kind);
+}
+
 function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadFormProps) {
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [rule, setRule] = useState(CSV_RULE);
@@ -72,7 +97,13 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
   const [errors, setErrors] = useState<UploadErrors>({});
   const [uploading, setUploading] = useState(false);
   const [failure, setFailure] = useState<UploadFailure | null>(null);
+  const [pdf, setPdf] = useState<PdfPasswordState>(HIDDEN_PASSWORD);
   useReportBusy(uploading, onBusyChange);
+  const accountName = accounts.find((account) => account.id === accountId)?.name ?? "this account";
+
+  function updatePassword(patch: Partial<PdfPasswordValues>) {
+    setPdf((current) => ({ ...current, ...patch }));
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,17 +116,27 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
     } else if (!rule.name.test(file.name)) {
       nextErrors.file = rule.wrongName;
     }
+    const passwordMissing = pdf.visible && pdf.password === "";
     setErrors(nextErrors);
-    if (file === null || nextErrors.account !== undefined || nextErrors.file !== undefined) {
+    if (passwordMissing) {
+      setPdf((current) => ({ ...current, error: "Enter the PDF password.", focusToken: current.focusToken + 1 }));
+    }
+    if (file === null || nextErrors.account !== undefined || nextErrors.file !== undefined || passwordMissing) {
       return;
     }
     setUploading(true);
     setFailure(null);
     try {
-      const result = await uploadStatement(file, accountId, rule.kind);
+      const result = await sendUpload(file, accountId, rule.kind, pdf);
+      setPdf(HIDDEN_PASSWORD);
       onUploaded(result.statement_id);
     } catch (error) {
-      setFailure(uploadFailure(error));
+      const passwordError = pdfPasswordMessage(error);
+      if (passwordError === null) {
+        setFailure(uploadFailure(error));
+      } else {
+        setPdf((current) => ({ ...current, visible: true, error: passwordError, focusToken: current.focusToken + 1 }));
+      }
       setUploading(false);
     }
   }
@@ -109,7 +150,10 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
         value={accountId}
         disabled={uploading}
         error={errors.account}
-        onChange={(event) => setAccountId(event.target.value)}
+        onChange={(event) => {
+          setAccountId(event.target.value);
+          setPdf(HIDDEN_PASSWORD);
+        }}
       >
         <option value="" disabled>
           Choose an account
@@ -124,12 +168,13 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
         id="upload-kind"
         label="Statement type"
         value={rule.kind}
-        hint="PDF works for SBI, HDFC, ICICI and Axis account statements without a password."
+        hint="PDF works for SBI, HDFC, ICICI and Axis account statements. If the PDF is locked, you can enter its password."
         disabled={uploading}
         onChange={(event) => {
           setRule(event.target.value === BANK_PDF_RULE.kind ? BANK_PDF_RULE : CSV_RULE);
           setErrors((current) => ({ ...current, file: undefined }));
           setFailure(null);
+          setPdf(HIDDEN_PASSWORD);
         }}
       >
         <option value="CSV">CSV file</option>
@@ -151,7 +196,10 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
           disabled={uploading}
           aria-invalid={errors.file ? true : undefined}
           aria-describedby={errors.file ? "upload-file-error" : undefined}
-          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          onChange={(event) => {
+            setFile(event.target.files?.[0] ?? null);
+            setPdf(HIDDEN_PASSWORD);
+          }}
         />
         {errors.file ? (
           <p id="upload-file-error" className="field-error" role="alert">
@@ -159,6 +207,12 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
           </p>
         ) : null}
       </div>
+      {rule.kind === BANK_PDF_RULE.kind && accountId !== "" ? (
+        <SavedPdfPassword key={accountId} accountId={accountId} accountName={accountName} disabled={uploading} />
+      ) : null}
+      {pdf.visible ? (
+        <PdfPasswordFields accountName={accountName} values={pdf} disabled={uploading} onChange={updatePassword} />
+      ) : null}
       {failure ? (
         <div className="card notice" role="alert">
           <p>{failure.message}</p>

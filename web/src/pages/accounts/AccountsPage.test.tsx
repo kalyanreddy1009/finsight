@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAccount, listAccounts, updateAccount } from "../../api/accounts";
+import { createAccount, getPdfPasswordStatus, listAccounts, updateAccount } from "../../api/accounts";
 import { ApiError } from "../../api/client";
 import { listSplits, settleSplit, type Split } from "../../api/splits";
 import { getNetWorthHistory } from "../../api/netWorth";
@@ -12,7 +12,13 @@ import { clearLoaderCache } from "../../hooks/loaderCache";
 import { moneyText } from "../plan/testMoney";
 import { AccountsPage } from "./AccountsPage";
 
-vi.mock("../../api/accounts", () => ({ listAccounts: vi.fn(), createAccount: vi.fn(), updateAccount: vi.fn() }));
+vi.mock("../../api/accounts", () => ({
+  listAccounts: vi.fn(),
+  createAccount: vi.fn(),
+  updateAccount: vi.fn(),
+  getPdfPasswordStatus: vi.fn(),
+  forgetPdfPassword: vi.fn(),
+}));
 vi.mock("../../api/splits", () => ({ listSplits: vi.fn(), settleSplit: vi.fn() }));
 vi.mock("../../api/statements", () => ({
   listStatements: vi.fn(),
@@ -123,6 +129,7 @@ beforeEach(() => {
   clearLoaderCache();
   vi.mocked(listAccounts).mockResolvedValue([bankAccount, cardAccount, loanAccount]);
   vi.mocked(listSplits).mockResolvedValue([]);
+  vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: false });
   vi.mocked(listStatements).mockResolvedValue([]);
   vi.mocked(getNetWorthHistory).mockResolvedValue(netWorthHistory);
 });
@@ -336,7 +343,7 @@ describe("statement upload", () => {
   });
 
   it.each([
-    ["PDF_PASSWORD_REQUIRED", "PDF_PASSWORD_REQUIRED: the file needs a password to open", /^This PDF is password-protected/],
+    ["PDF_PASSWORD_REQUIRED", "PDF_PASSWORD_REQUIRED: the file needs a password to open", "This PDF is locked. Enter its password, then upload again."],
     [
       "PDF_BAD_ROW",
       "PDF_BAD_ROW: page 2 row 5 is followed by a line that cannot be placed",
