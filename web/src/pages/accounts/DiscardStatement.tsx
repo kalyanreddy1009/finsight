@@ -63,7 +63,7 @@ export function DiscardStatement({ statement, rowCount, onChanged }: DiscardStat
         Discard statement
       </Button>
       <Dialog open={open} title="Discard this statement?" onClose={() => setOpen(false)} busy={busy}>
-        <p>{`FinSight removes the uploaded file and its ${rowCount} rows. Your balances do not change, and you can upload the file again.`}</p>
+        <p>{`FinSight removes the uploaded file and its ${rowCount} ${rowCount === 1 ? "row" : "rows"}. Your balances do not change, and you can upload the file again.`}</p>
         {error ? (
           <p className="field-error" role="alert">
             {error}
