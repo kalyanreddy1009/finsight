@@ -130,15 +130,21 @@ describe("TransactionsPage", () => {
 
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await waitFor(() => expect(currentSearch()).toContain("account=acc-1"));
-    expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "acc-1" }));
+    await waitFor(() =>
+      expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "acc-1" })),
+    );
 
     await user.click(screen.getByRole("button", { name: "Needs review" }));
     await waitFor(() => expect(currentSearch()).toContain("review=1"));
-    expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ needsReview: true, accountId: "acc-1" }));
+    await waitFor(() =>
+      expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ needsReview: true, accountId: "acc-1" })),
+    );
 
     await user.type(screen.getByLabelText("Search"), "swi");
     await waitFor(() => expect(currentSearch()).toContain("q=swi"), { timeout: 1500 });
-    expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ q: "swi" }));
+    await waitFor(() =>
+      expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ q: "swi" })),
+    );
   });
 
   it("restores filters from the URL on load", async () => {
