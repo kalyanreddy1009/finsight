@@ -66,7 +66,10 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   two at a time. A file that comes close to the memory limit is refused, because the PDF library can
   silently leave text out when memory runs out. Still open: blocking the worker's network and file access,
   planned with the Docker release, and running the PDF tests on Linux.
-- M3.4 OCR for scanned pages (SPEC-3.1.6, SPEC-7.1.6).
+- M3.4 OCR for scanned pages (SPEC-3.1.6, SPEC-7.1.6): done, tried on made-up scans only. RapidOCR runs in the
+  same kind of process, one scan at a time, limited to 10 pages, 280 seconds and 1.5 GB (4 GB of address space on
+  Linux, untested). A scan is refused unless every running balance holds and nothing below the table header is
+  left unread. Very faint text on a noisy scan can still be missed, so the user confirms the balances.
 - M3.5 Statement-first onboarding (SPEC-2.2.1).
 
 ## M2 to M8

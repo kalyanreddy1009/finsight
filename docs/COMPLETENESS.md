@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 110 | 30 | 28 | 14 |
+| SPEC (architecture spec §1-§13) | 112 | 29 | 27 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -64,7 +64,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.3 | SQLite in WAL mode with strict synchronous settings | Done | backend/app/database/session.py:14; backend/tests/test_schema.py::test_connection_pragmas_are_applied | `synchronous = FULL` (CLAUDE.md:31). |
 | SPEC-3.1.4 | SQLAlchemy 2.0 and Alembic migrations | Out of scope | CLAUDE.md:25-26 | "Raw sqlite3 DB-API with versioned SQL migrations … no SQLAlchemy or Alembic." |
 | SPEC-3.1.5 | PyMuPDF text and table extraction | Done | backend/app/ingestion/pdf_text.py:67 (positioned words); backend/app/ingestion/parsers/row_reader.py:290 (table rows); backend/tests/test_pdf_text.py | Columns are read by position from the printed header, not with PyMuPDF's own table finder. |
-| SPEC-3.1.6 | RapidOCR fallback for scanned pages | Not done | `grep -rn -i "rapidocr\|ocr" backend/app` found nothing | |
+| SPEC-3.1.6 | RapidOCR fallback for scanned pages | Done | backend/app/ingestion/pdf_scan.py; backend/app/ingestion/parsers/scanned.py; backend/tests/test_scanned_statements.py | Tried on made-up scans only. At most 10 pages; every row waits for review. |
 | SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Not done | `grep -rn -i "onnx\|minilm" backend/app` found nothing | |
 | SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py (`chat`, `insight`) | |
 | SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md:83, 169). Spec names a different model. |
@@ -155,7 +155,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-7.1.3 | Password vault unlocks PDFs before parsing | Done | see SPEC-2.1.2; the original locked file is what is stored: backend/tests/test_api_statement_pdfs.py::test_stored_document_is_the_original_locked_bytes | |
 | SPEC-7.1.4 | Stored document encrypted with a unique AES-256-GCM key per file | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_each_save_uses_a_fresh_nonce | Per-file nonce, but one shared master key, not a unique key per file. |
 | SPEC-7.1.5 | Layout fingerprint of page 1 headers and column spans | Done | backend/app/ingestion/drift_guard.py:28; backend/app/ingestion/parsers/statement.py:111; backend/tests/test_parsers_regression.py::test_fingerprint_does_not_depend_on_the_rows | |
-| SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Partial | backend/app/ingestion/pdf_text.py:67; backend/tests/test_pdf_text.py | Text extraction is built. Scanned pages are refused with PDF_SCANNED: there is no OCR (SPEC-3.1.6). |
+| SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Done | backend/app/ingestion/pdf_text.py; backend/app/ingestion/pdf_scan.py; backend/tests/test_pdf_text.py; backend/tests/test_pdf_scan.py | A page that is a picture is answered with PDF_SCANNED inside the reader, which then runs the recognition (SPEC-3.1.6). |
 | SPEC-7.1.7 | Institution-specific parser routing | Done | backend/app/ingestion/parsers/pdf_table.py:21; backend/app/api/v1/statements.py:42; backend/tests/test_api_statement_pdfs.py | The bank is recognised only from text above the table. |
 | SPEC-7.1.8 | Continuation lines stitched into the parent description | Done | backend/app/ingestion/parsers/row_reader.py:162; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly | Also across a page break. A word broken in the middle comes back with a space in it. |
 | SPEC-7.1.9 | UPI, IMPS and NEFT regex normalization | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_neft_narration_strips_corporate_noise_from_merchant | |
