@@ -9,7 +9,7 @@ import fitz  # PyMuPDF
 
 from app.ingestion.base_parser import StatementParseError
 from app.ingestion.password_vault import PDFPasswordVault, StatementSecurityAndDriftError
-from app.ingestion.pdf_text import FITZ_ERRORS, check_document, check_page_data
+from app.ingestion.pdf_text import FITZ_ERRORS, check_document, check_page_data, take_warnings
 
 PDF_MAGIC = b"%PDF-"
 _REQUIRED = "PDF_PASSWORD_REQUIRED: the file needs a password to open"
@@ -33,9 +33,9 @@ def _rewrite_unencrypted(doc: fitz.Document) -> bytes:
     # Rewriting turns damaged data into a shorter but valid file, so damage is refused here, not later.
     check_document(doc)
     check_page_data(doc)
-    fitz.TOOLS.reset_mupdf_warnings()
+    take_warnings()
     rewritten = doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE)
-    if doc.is_repaired or fitz.TOOLS.mupdf_warnings():
+    if doc.is_repaired or take_warnings():
         raise StatementParseError(_DAMAGED)
     return rewritten
 

@@ -3,6 +3,8 @@
 Error messages never contain statement text.
 """
 
+import re
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +19,8 @@ MIN_PAGE_CHARS = 40
 MAX_PAGE_WORDS = 5_000
 MAX_DOCUMENT_WORDS = 100_000
 BASELINE_TOLERANCE = 3.0
+_AMOUNT = re.compile(r"\d\.\d{2}(?!\d)")
+_WHOLE_PAGE_FLAGS = fitz.TEXTFLAGS_WORDS & ~fitz.TEXT_MEDIABOX_CLIP
 
 # PyMuPDF raises a plain RuntimeError or ValueError for some damaged files.
 FITZ_ERRORS = (fitz.FileDataError, fitz.mupdf.FzErrorBase, RuntimeError, ValueError)
@@ -64,6 +68,10 @@ def _image_share(page: fitz.Page, images: list[dict]) -> float:
     return min(covered / abs(page.rect), 1.0)
 
 
+def _amounts(words: list[tuple]) -> Counter[str]:
+    return Counter(word[4] for word in words if _AMOUNT.search(word[4]))
+
+
 def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
     """Returns the page and its word count."""
     if page.rotation:
@@ -71,10 +79,17 @@ def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
     found = page.get_text("words")
     if len(found) > MAX_PAGE_WORDS:
         raise StatementParseError(f"PDF_TOO_COMPLEX: page {number} has too many words")
+    # Text beyond the page edge is dropped without a warning; an amount there means a lost row.
+    everywhere = page.get_text("words", clip=fitz.INFINITE_RECT(), flags=_WHOLE_PAGE_FLAGS)
+    if _amounts(everywhere) != _amounts(found):
+        raise StatementParseError(f"PDF_TEXT_OFF_PAGE: page {number} has amounts outside its edges")
     words = [Word(text, x0, y0, x1, y1) for x0, y0, x1, y1, text, *_ in found]
     images = page.get_image_info()
     if sum(len(word.text) for word in words) < MIN_PAGE_CHARS and images:
         raise StatementParseError(f"PDF_SCANNED: page {number} is an image without selectable text")
+    # A page whose data went missing looks blank, and its rows would be lost without a trace.
+    if not words:
+        raise StatementParseError(f"PDF_BLANK_PAGE: page {number} has no text")
     lines = _group_lines(words)
     share = _image_share(page, images)
     return PdfPage(number, page.rect.width, page.rect.height, lines, share), len(words)
@@ -90,19 +105,32 @@ def check_document(doc: fitz.Document, max_pages: int = MAX_PAGES) -> None:
         raise StatementParseError(f"PDF_TOO_MANY_PAGES: more than {max_pages} pages")
 
 
+def take_warnings() -> str:
+    """MuPDF's warnings since the last call.
+
+    PyMuPDF's own reset leaves "repeated N times" counts behind, which would then blame the next file.
+    """
+    return fitz.TOOLS.mupdf_warnings(reset=True)
+
+
 def check_page_data(doc: fitz.Document, page_count: int | None = None) -> None:
     """Refuses damaged page data, which MuPDF would cut short and read as a page with fewer rows.
 
     Only the streams that draw text are decoded, so its harmless warnings about fonts do not count.
     """
     streams: set[int] = set()
-    for page in doc.pages(0, page_count):
-        streams.update(page.get_contents())
+    for number, page in enumerate(doc.pages(0, page_count), start=1):
+        contents = page.get_contents()
+        if not contents:
+            raise StatementParseError(f"PDF_BLANK_PAGE: page {number} has no text")
+        streams.update(contents)
         streams.update(form[0] for form in page.get_xobjects())
-    fitz.TOOLS.reset_mupdf_warnings()
-    for xref in streams - {0}:
+    if not all(0 < xref < doc.xref_length() and doc.xref_is_stream(xref) for xref in streams):
+        raise StatementParseError("PDF_UNREADABLE: the file is damaged")
+    take_warnings()
+    for xref in streams:
         doc.xref_stream(xref)
-    if fitz.TOOLS.mupdf_warnings():
+    if take_warnings():
         raise StatementParseError("PDF_UNREADABLE: the file is damaged")
 
 

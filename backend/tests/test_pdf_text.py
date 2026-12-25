@@ -125,9 +125,7 @@ def test_image_share_is_the_fraction_of_the_page_covered_by_images():
 
 
 def test_a_failure_inside_the_pdf_library_is_reported_as_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
-    doc = fitz.open()
-    doc.new_page()
-    content = doc.tobytes()
+    content = _pdf(SENTENCE)
 
     def overflow(*_: object, **__: object) -> None:
         raise RuntimeError("code=5: exception stack overflow!")

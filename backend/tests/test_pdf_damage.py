@@ -1,15 +1,17 @@
 """Damaged page data must be refused: a statement that silently loses rows is worse than a refused one."""
 
 import re
+from datetime import date
 
 import fitz
 import pytest
 
 from app.ingestion.base_parser import StatementParseError
 from app.ingestion.password_vault import PDFPasswordVault
-from app.ingestion.pdf_text import extract_pages
-from app.ingestion.pdf_unlock import StatementUnlocker
+from app.ingestion.pdf_text import check_page_data, extract_pages
+from app.ingestion.pdf_unlock import StatementUnlocker, _rewrite_unencrypted
 from tests.pdf_damage import compress, cut_page_data, page_data_length
+from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
 from tests.test_pdf_unlock import BANKS, MASTER_KEY, PASSWORD, _parse, _pdf
 
 STEP = 16
@@ -90,3 +92,100 @@ def test_page_pointing_at_missing_data_is_refused_as_damaged(password: str | Non
 
     with pytest.raises(StatementParseError, match="^PDF_UNREADABLE"):
         extract_pages(_unlock(broken))
+
+
+def _long_pdf(bank: str) -> bytes:
+    start = date(2026, 1, 1)
+    spec = StatementSpec(
+        bank=bank, rows=sample_rows(80, start), opening_minor=1_000_000, start=start, end=date(2026, 12, 31)
+    )
+    return make_statement_pdf(spec)
+
+
+def _point_last_page_at(content: bytes, target: bytes) -> bytes:
+    """Rewrites the last page's content reference, padded so every file offset stays right."""
+    last = list(re.finditer(rb"/Contents\W+\d+ 0 R\]?", content))[-1]
+    return content[: last.start()] + target.ljust(last.end() - last.start()) + content[last.end() :]
+
+
+@pytest.mark.parametrize(
+    "target", [b"/Contents 1 0 R", b"/Contents[]", b""], ids=["no-stream", "empty", "gone"]
+)
+@pytest.mark.parametrize("password", [None, PASSWORD], ids=["plain", "locked"])
+@pytest.mark.parametrize("bank", BANKS)
+def test_a_page_that_vanished_is_refused(bank: str, password: str | None, target: bytes) -> None:
+    content = compress(_long_pdf(bank), password)
+    assert len(_parse(_unlock(content))) == 80
+
+    with pytest.raises(StatementParseError, match="^PDF_(UNREADABLE|BLANK_PAGE)"):
+        extract_pages(_unlock(_point_last_page_at(content, target)))
+
+
+def test_a_page_without_any_text_is_refused() -> None:
+    with fitz.open(stream=_pdf("SBI"), filetype="pdf") as doc:
+        doc.new_page().draw_line((50, 50), (200, 50))
+        content = doc.tobytes()
+
+    with pytest.raises(StatementParseError, match="^PDF_BLANK_PAGE: page 2 "):
+        extract_pages(content)
+
+
+def test_a_repeated_warning_from_earlier_work_does_not_refuse_a_good_file() -> None:
+    locked = compress(_pdf("SBI"), PASSWORD)
+    for read in (_unlock, extract_pages):
+        # MuPDF counts repeats and reports them later, so clearing its list alone is not enough.
+        for _ in range(3):
+            fitz.mupdf.fz_warn("harmless")
+        read(locked if read is _unlock else compress(_pdf("SBI")))
+
+
+def test_page_data_is_checked_before_the_file_is_rewritten() -> None:
+    damaged = cut_page_data(compress(_pdf("SBI")), 96)
+    with fitz.open(stream=damaged, filetype="pdf") as doc, pytest.raises(StatementParseError):
+        check_page_data(doc)
+    with fitz.open(stream=damaged, filetype="pdf") as doc, pytest.raises(StatementParseError):
+        _rewrite_unencrypted(doc)
+
+
+def test_a_warning_while_rewriting_refuses_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = fitz.Document.tobytes
+
+    def noisy(doc: fitz.Document, **options: object) -> bytes:
+        fitz.mupdf.fz_warn("aes padding out of range")
+        return original(doc, **options)
+
+    monkeypatch.setattr(fitz.Document, "tobytes", noisy)
+    with fitz.open(stream=_pdf("SBI"), filetype="pdf") as doc, pytest.raises(StatementParseError):
+        _rewrite_unencrypted(doc)
+
+
+def _with_page_height(content: bytes, height: float) -> bytes:
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        last = doc[-1]
+        last.set_mediabox(fitz.Rect(0, last.rect.height - height, last.rect.width, last.rect.height))
+        return doc.tobytes()
+
+
+@pytest.mark.parametrize("bank", ["SBI", "ICICI"])
+def test_rows_cut_off_by_a_smaller_page_are_refused(bank: str) -> None:
+    content = _long_pdf(bank)
+    whole = len(_parse(content))
+    accepted = []
+
+    for height in range(120, 842, 24):
+        try:
+            rows = _parse(_with_page_height(content, height))
+        except StatementParseError:
+            continue
+        if len(rows) != whole:
+            accepted.append(height)
+
+    assert accepted == []
+
+
+def test_words_without_an_amount_outside_the_page_are_ignored() -> None:
+    with fitz.open(stream=_pdf("SBI"), filetype="pdf") as doc:
+        doc[0].insert_text((50, -40), "Print job 12345")
+        content = doc.tobytes()
+
+    assert _parse(content) == _parse(_pdf("SBI"))
