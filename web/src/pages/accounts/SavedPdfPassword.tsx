@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { forgetPdfPassword, getPdfPasswordStatus } from "../../api/accounts";
 import { Button } from "../../components/Button";
 import { useLoader } from "../../hooks/useLoader";
@@ -13,6 +13,7 @@ interface SavedPdfPasswordProps {
 // While loading, or when the status cannot be loaded, it shows nothing and the upload still works.
 export function SavedPdfPassword({ accountId, accountName, disabled }: SavedPdfPasswordProps) {
   const status = useLoader(() => getPdfPasswordStatus(accountId), `pdf-password:${accountId}`);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const [forgetting, setForgetting] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [forgetFailed, setForgetFailed] = useState(false);
@@ -29,6 +30,8 @@ export function SavedPdfPassword({ accountId, accountName, disabled }: SavedPdfP
       await forgetPdfPassword(accountId);
       status.update(() => ({ saved: false }));
       setAnnouncement("Saved password forgotten.");
+      // The pressed button is about to disappear, so keyboard focus moves to the message.
+      statusRef.current?.focus();
     } catch {
       // The request failed, so the password is still saved; the alert below tells the person.
       setForgetFailed(true);
@@ -54,7 +57,7 @@ export function SavedPdfPassword({ accountId, accountName, disabled }: SavedPdfP
           </Button>
         </div>
       ) : null}
-      <p role="status">{announcement}</p>
+      <p ref={statusRef} role="status" tabIndex={-1}>{announcement}</p>
       {forgetFailed ? (
         <p className="field-error" role="alert">
           Could not forget the password. Try again.

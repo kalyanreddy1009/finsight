@@ -219,7 +219,7 @@ describe("UploadStatementDialog PDF password", () => {
     const dialog = await choosePdf(user);
     const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
     await user.type(field, "pw");
-    await user.click(within(dialog).getByRole("checkbox", { name: "Remember this password for HDFC Savings" }));
+    await user.click(within(dialog).getByRole("switch", { name: "Remember this password for HDFC Savings" }));
     expect(within(dialog).getByText(REMEMBER_HINT)).toBeTruthy();
     vi.mocked(uploadStatement).mockReturnValueOnce(pending());
 
@@ -235,7 +235,7 @@ describe("UploadStatementDialog PDF password", () => {
     const user = userEvent.setup();
     const dialog = await choosePdf(user);
     const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
-    const show = within(dialog).getByRole("checkbox", { name: "Show password" });
+    const show = within(dialog).getByRole("switch", { name: "Show password" });
 
     await user.click(show);
     expect(field.type).toBe("text");
@@ -265,8 +265,8 @@ describe("UploadStatementDialog PDF password", () => {
     const dialog = await choosePdf(user);
     const field = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
     await user.type(field, "pw");
-    await user.click(within(dialog).getByRole("checkbox", { name: "Show password" }));
-    await user.click(within(dialog).getByRole("checkbox", { name: /^Remember this password for/ }));
+    await user.click(within(dialog).getByRole("switch", { name: "Show password" }));
+    await user.click(within(dialog).getByRole("switch", { name: /^Remember this password for/ }));
     await user.clear(field);
     await user.click(within(dialog).getByRole("button", { name: "Upload" }));
     expect(await within(dialog).findByText("Enter the PDF password.")).toBeTruthy();
@@ -278,8 +278,8 @@ describe("UploadStatementDialog PDF password", () => {
     const again = await uploadAndFail(user, dialog, "PDF_PASSWORD_REQUIRED");
     expect(again.value).toBe("");
     expect(again.type).toBe("password");
-    expect((within(dialog).getByRole("checkbox", { name: "Show password" }) as HTMLInputElement).checked).toBe(false);
-    expect((within(dialog).getByRole("checkbox", { name: /^Remember this password for/ }) as HTMLInputElement).checked).toBe(
+    expect((within(dialog).getByRole("switch", { name: "Show password" }) as HTMLInputElement).checked).toBe(false);
+    expect((within(dialog).getByRole("switch", { name: /^Remember this password for/ }) as HTMLInputElement).checked).toBe(
       false,
     );
   });
@@ -306,6 +306,7 @@ describe("UploadStatementDialog saved PDF password", () => {
     await user.click(await within(dialog).findByRole("button", { name: FORGET }));
 
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("Saved password forgotten."));
+    expect(document.activeElement).toBe(within(dialog).getByRole("status"));
     expect(forgetPdfPassword).toHaveBeenCalledWith("open");
     expect(within(dialog).queryByText("A PDF password is saved for HDFC Savings. It opens locked statements for you.")).toBeNull();
   });

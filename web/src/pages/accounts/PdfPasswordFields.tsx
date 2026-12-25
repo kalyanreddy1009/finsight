@@ -51,24 +51,28 @@ export function PdfPasswordFields({ accountName, values, disabled, onChange }: P
         onChange={(event) => onChange({ password: event.target.value })}
       />
       <label className="switch-row">
+        Show password
         <input
           type="checkbox"
+          role="switch"
+          className="switch"
           checked={values.showPassword}
           disabled={disabled}
           onChange={(event) => onChange({ showPassword: event.target.checked })}
         />
-        Show password
       </label>
-      <div className="field">
+      <div>
         <label className="switch-row">
+          {`Remember this password for ${accountName}`}
           <input
             type="checkbox"
+            role="switch"
+            className="switch"
             checked={values.remember}
             disabled={disabled}
             aria-describedby={REMEMBER_HINT_ID}
             onChange={(event) => onChange({ remember: event.target.checked })}
           />
-          {`Remember this password for ${accountName}`}
         </label>
         <p id={REMEMBER_HINT_ID} className="field-hint">
           It is stored encrypted on your FinSight server and used for later statements of this account.

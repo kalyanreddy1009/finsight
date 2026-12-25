@@ -206,10 +206,10 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
             {errors.file}
           </p>
         ) : null}
+        {rule.kind === BANK_PDF_RULE.kind && accountId !== "" ? (
+          <SavedPdfPassword key={accountId} accountId={accountId} accountName={accountName} disabled={uploading} />
+        ) : null}
       </div>
-      {rule.kind === BANK_PDF_RULE.kind && accountId !== "" ? (
-        <SavedPdfPassword key={accountId} accountId={accountId} accountName={accountName} disabled={uploading} />
-      ) : null}
       {pdf.visible ? (
         <PdfPasswordFields accountName={accountName} values={pdf} disabled={uploading} onChange={updatePassword} />
       ) : null}
