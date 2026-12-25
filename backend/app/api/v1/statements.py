@@ -157,7 +157,8 @@ async def _import_bank_pdf(
     remember: bool,
 ) -> dict[str, Any]:
     vault = PDFPasswordVault(_master_key(settings))
-    saved_hex = pdf_passwords.get_encrypted(conn, upload["account_id"])
+    account_id = upload["account_id"]
+    saved_hex = None if account_id is None else pdf_passwords.get_encrypted(conn, account_id)
     checked = pipeline.check_statement_upload(conn, **upload)
     password, is_saved = _password_for(vault, typed, saved_hex)
     # No transaction is open here: other requests use the database while the worker reads.
@@ -171,7 +172,7 @@ async def _import_bank_pdf(
     saved_now = False
     if remember and typed is not None and read.was_locked:
         sealed = vault.encrypt_password_rule(typed)
-        saved_now = pdf_passwords.save_encrypted(conn, upload["account_id"], sealed)
+        saved_now = pdf_passwords.save_encrypted(conn, result.account_id, sealed)
     return {**asdict(result), "pdf_password_saved": saved_now}
 
 
@@ -189,12 +190,13 @@ async def list_statements(
 @router.post("/upload", status_code=201)
 async def upload_statement(
     file: UploadFile,
-    account_id: Annotated[str, Form(max_length=64)],
     statement_kind: Annotated[UploadKind, Form()],
     conn: Conn,
     settings: SettingsDep,
     reader: PdfReaderDep,
     device_id: DeviceId,
+    # Bank PDFs only: the account is found or created from the statement when this is left out.
+    account_id: Annotated[str | None, Form(max_length=64)] = None,
     # Credit cards only: what was owed at the start/end of the statement, in paise.
     opening_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
     closing_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
@@ -202,6 +204,9 @@ async def upload_statement(
     pdf_password: Annotated[SecretStr | None, Form(max_length=MAX_PDF_PASSWORD_CHARS)] = None,
     remember_pdf_password: Annotated[bool, Form()] = False,
 ) -> dict:
+    account_id = account_id or None
+    if account_id is None and statement_kind != pipeline.BANK_PDF_KIND:
+        raise ApiError(422, "ACCOUNT_REQUIRED", "Choose the account this statement belongs to.")
     store = _document_store(settings)
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:

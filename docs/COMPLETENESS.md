@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 112 | 29 | 27 | 14 |
+| SPEC (architecture spec §1-§13) | 115 | 27 | 26 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -51,7 +51,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.13 | Provisional spend can be entered manually in the web app | Done | backend/app/api/v1/transactions.py:48; web/src/pages/transactions/AddTransactionForm.tsx; web/src/pages/transactions/QuickAddDialog.test.tsx | A switch on the New Transaction form, for expenses only. |
 | SPEC-2.1.14 | Subscription price-creep detection above a threshold (default 5%) | Done | backend/app/finance/price_creep.py:47; backend/tests/test_price_creep.py::test_assess_flags_increases_only_above_the_default_five_percent_threshold | |
 | SPEC-2.1.15 | Alerts 7 days before a renewal | Done | backend/app/finance/due_dates.py:82 (settling) and :189 (effective date); backend/app/finance/bill_reminders.py:13; backend/app/finance/queries.py:426; web/src/pages/home/UpcomingBills.tsx:105; web/src/pages/HomePage.tsx:39; web/src/pages/plan/BillList.tsx:77; backend/tests/test_bill_reminders.py:156; backend/tests/test_due_dates.py:284; web/src/pages/home/UpcomingBills.test.tsx | In-app reminders on Home; no phone or desktop notifications. |
-| SPEC-2.2.1 | Statement-first onboarding: a statement creates the institution, account and opening balance | Not done | backend/app/api/v1/statements.py:137 requires an existing account_id | No account is created from a statement. |
+| SPEC-2.2.1 | Statement-first onboarding: a statement creates the institution, account and opening balance | Done | backend/app/ingestion/statement_accounts.py; backend/tests/test_api_statement_pdfs.py::test_committed_statement_of_a_new_account_sets_its_closing_balance | Bank PDFs of the four known banks. Recurring bills are suggested from the committed history (SPEC-2.1.5). |
 | SPEC-2.2.2 | Rows with confidence ≥0.95 and no balance gap are auto-approved | Done | backend/app/ingestion/pipeline.py:30; backend/app/ingestion/pipeline.py:266; backend/tests/test_pipeline.py::test_happy_path_counts_and_staging | |
 | SPEC-2.2.3 | Balance-diff helper shows the cropped PDF row beside the parsed fields | Partial | backend/app/ingestion/pipeline.py:424; backend/app/api/v1/statements.py:170 | Import errors carry expected and actual balances. No PDF crop, since PDFs are not parsed. |
 
@@ -196,7 +196,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.1 | Five-tab navigation: Home, Transactions, Accounts, Plan, Assistant | Done | web/src/layout/navItems.ts:1 | CLAUDE.md:14-15 keeps the five tabs. |
 | SPEC-10.1.2 | Home shows safe-to-spend, daily burn, net worth, trend and review | Done | web/src/pages/home/Runway.tsx:64; web/src/pages/home/UpcomingBills.tsx:57 | |
 | SPEC-10.1.3 | Transactions search and filters | Done | backend/app/finance/queries.py:163; backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_filters | Server-side search, not offline. |
-| SPEC-10.1.4 | Statement review and approval queue | Partial | web/src/pages/accounts/StatementReviewView.tsx | Review screen exists. Only CSV uploads are accepted (web/src/pages/accounts/UploadStatementDialog.tsx:60). |
+| SPEC-10.1.4 | Statement review and approval queue | Done | web/src/pages/accounts/StatementReviewView.tsx; web/src/pages/accounts/UploadStatementDialog.tsx | CSV and bank PDFs, also scanned ones. |
 | SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx | Shows the diff. No cropped PDF row. |
 | SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx; web/src/pages/transactions/splitEdit.ts | Used when adding an expense and when editing a saved one. |
 | SPEC-10.1.7 | Receipt or statement link viewer | Not done | `grep -rn -i "receipt" web/src` finds nothing | |
@@ -218,7 +218,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.2 | `POST /auth/device-revoke` | Done | backend/app/api/v1/auth.py:178 | |
 | SPEC-11.3 | `GET /dashboard/summary` | Done | backend/app/api/v1/dashboard.py:10; backend/tests/test_api_dashboard.py::test_dashboard_numbers_for_a_known_ledger | |
 | SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Done | backend/app/api/v1/accounts.py:36; backend/tests/test_api_accounts.py::test_replay_with_same_key_returns_the_same_account_once | |
-| SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Partial | backend/app/api/v1/statements.py:137 | Dedup works. CSV only. |
+| SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Done | backend/app/api/v1/statements.py (`upload_statement`); backend/tests/test_api_statement_pdfs.py | CSV and bank PDFs. Card and CAS PDFs have no parser yet (SPEC-2.1.7). |
 | SPEC-11.6 | `GET /statements/{id}/review` | Done | backend/app/api/v1/statements.py:160 | |
 | SPEC-11.7 | `POST /statements/{id}/commit` with Idempotency-Key | Done | backend/app/api/v1/statements.py:187; backend/tests/test_api_statements.py | |
 | SPEC-11.8 | `GET /transactions` cursor-paginated with filters | Done | backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_pagination_walks_every_row_exactly_once_in_order | |

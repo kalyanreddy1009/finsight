@@ -18,6 +18,7 @@ from app.ingestion.normalizer import (
     NormalizedTransactionCandidate,
 )
 from app.ingestion.rule_categorizer import categorize, load_merchants
+from app.ingestion.statement_accounts import account_for_statement
 from app.ingestion.transfer_matching import (
     RowMatch,
     StageRow,
@@ -25,6 +26,7 @@ from app.ingestion.transfer_matching import (
     match_staged_rows,
 )
 from app.ingestion.transfer_review import InvalidTransferUpdateError, apply_review_update
+from app.ingestion.transfer_scoring import masked_last4
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 AUTO_APPROVE_CONFIDENCE = 0.95
@@ -71,13 +73,15 @@ class IngestResult:
     duplicate_count: int
     mismatch_count: int
     reconciliation_diff_minor: int
+    account_id: str
+    account_created: bool
 
 
 @dataclass(frozen=True)
 class CheckedUpload:
     """An upload that passed every check that needs no parsing."""
 
-    account_id: str
+    account_id: str | None
     filename: str
     content: bytes = field(repr=False)
     statement_kind: str
@@ -112,7 +116,7 @@ class _StagedRow:
 # ------------------------------------------------------------------ validation
 
 
-def _validate_upload(conn: sqlite3.Connection, account_id: str, content: bytes, kind: str) -> None:
+def _validate_file(content: bytes, kind: str) -> None:
     if len(content) > MAX_FILE_BYTES:
         raise StatementRejectedError("FILE_TOO_LARGE: statement files are limited to 25 MB")
     if kind not in STATEMENT_KINDS:
@@ -122,6 +126,9 @@ def _validate_upload(conn: sqlite3.Connection, account_id: str, content: bytes, 
             content.decode("utf-8")
         except UnicodeDecodeError:
             raise StatementRejectedError("UNSUPPORTED_FILE_TYPE: expected a PDF or UTF-8 text") from None
+
+
+def _validate_account(conn: sqlite3.Connection, account_id: str, kind: str) -> str:
     account = conn.execute(
         "SELECT is_active, account_subtype FROM accounts WHERE id = ?", (account_id,)
     ).fetchone()
@@ -134,9 +141,10 @@ def _validate_upload(conn: sqlite3.Connection, account_id: str, content: bytes, 
         raise StatementRejectedError(
             "STATEMENT_KIND_MISMATCH: a bank statement cannot be imported into a credit card account"
         )
+    return account["account_subtype"]
 
 
-def _validate_outstanding(subtype: str, opening: int | None, closing: int | None) -> None:
+def _validate_outstanding(subtype: str | None, opening: int | None, closing: int | None) -> None:
     supplied = [v for v in (opening, closing) if v is not None]
     if not supplied:
         return
@@ -474,20 +482,21 @@ def _count(staged: Sequence[_StagedRow], status: str) -> int:
     return sum(1 for r in staged if r.status == status)
 
 
-def _check(conn: sqlite3.Connection, upload: CheckedUpload) -> str:
-    """Refuses what can be refused without opening the file; returns the account subtype."""
-    _validate_upload(conn, upload.account_id, upload.content, upload.statement_kind)
-    subtype = _account_subtype(conn, upload.account_id)
+def _check(conn: sqlite3.Connection, upload: CheckedUpload) -> None:
+    """Refuses what can be refused without opening the file; account checks apply when one is given."""
+    _validate_file(upload.content, upload.statement_kind)
+    subtype = None
+    if upload.account_id is not None:
+        subtype = _validate_account(conn, upload.account_id, upload.statement_kind)
     _validate_outstanding(subtype, upload.opening_outstanding_minor, upload.closing_outstanding_minor)
     if (existing := _existing_statement_id(conn, upload.sha256_hex)) is not None:
         raise DuplicateStatementError(existing)
-    return subtype
 
 
 def check_statement_upload(
     conn: sqlite3.Connection,
     *,
-    account_id: str,
+    account_id: str | None,
     filename: str,
     content: bytes,
     statement_kind: str,
@@ -515,14 +524,63 @@ def store_parsed_statement(
     document_store: Any,
     verify_layout: Callable[[str | None, str], None],
 ) -> IngestResult:
-    # Checked again: parsing may have taken a while, and the account or the imports may have changed.
-    subtype = _check(conn, upload)
+    statement_id = str(uuid.uuid4())
+    try:
+        # One transaction: a new account is created with the statement, so a refusal leaves none behind.
+        with transaction(conn):
+            account_id, created = _resolve_account(conn, upload, parsed)
+            resolved = replace(upload, account_id=account_id)
+            result = _store_in_account(
+                conn, statement_id, resolved, parsed, created,
+                document_store=document_store, verify_layout=verify_layout,
+            )  # fmt: skip
+    except sqlite3.IntegrityError:
+        if (existing := _existing_statement_id(conn, upload.sha256_hex)) is not None:
+            raise DuplicateStatementError(existing) from None
+        raise
+    return result
+
+
+def _resolve_account(
+    conn: sqlite3.Connection, upload: CheckedUpload, parsed: ParsedStatement
+) -> tuple[str, bool]:
+    if upload.account_id is None:
+        return account_for_statement(conn, parsed)
+    if upload.statement_kind == BANK_PDF_KIND and not parsed.from_scan:
+        _check_account_number(conn, upload.account_id, parsed)
+    return upload.account_id, False
+
+
+def _check_account_number(conn: sqlite3.Connection, account_id: str, parsed: ParsedStatement) -> None:
+    row = conn.execute("SELECT account_number_masked FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    account_last4 = None if row is None else masked_last4(row["account_number_masked"])
+    statement_last4 = masked_last4(parsed.account_number_masked)
+    if account_last4 is not None and statement_last4 is not None and account_last4 != statement_last4:
+        raise StatementRejectedError(
+            f"ACCOUNT_NUMBER_MISMATCH: the statement belongs to an account ending in {statement_last4}"
+        )
+
+
+def _store_in_account(
+    conn: sqlite3.Connection,
+    statement_id: str,
+    upload: CheckedUpload,
+    parsed: ParsedStatement,
+    created: bool,
+    *,
+    document_store: Any,
+    verify_layout: Callable[[str | None, str], None],
+) -> IngestResult:
+    _check(conn, upload)
     account_id, sha = upload.account_id, upload.sha256_hex
     # A scan's measured column positions wobble between scans, so only the strict header match applies.
     if not parsed.from_scan:
         verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
     parsed, balance_source = _card_balances(
-        subtype, parsed, upload.opening_outstanding_minor, upload.closing_outstanding_minor
+        _account_subtype(conn, account_id),
+        parsed,
+        upload.opening_outstanding_minor,
+        upload.closing_outstanding_minor,
     )
     result = IndianBankingNormalizer.normalize_and_verify_rows(
         account_id, parsed.opening_balance_minor, parsed.closing_balance_minor, list(parsed.rows)
@@ -530,24 +588,18 @@ def store_parsed_statement(
     diff = result.final_computed_balance_minor - parsed.closing_balance_minor
     reconciled = not result.mismatches and diff == 0
     staged = _stage_rows(conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED")
-    statement_id = str(uuid.uuid4())
-    try:
-        with transaction(conn):
-            path = document_store.save(upload.content, sha)
-            _insert_statement(
-                conn, (statement_id, account_id), upload.statement_kind, upload.filename, (sha, path), parsed,
-                result.final_computed_balance_minor, balance_source,
-            )  # fmt: skip
-            _insert_rows(conn, statement_id, staged)
-            _insert_mismatches(conn, statement_id, parsed, result)
-            _audit(conn, statement_id, {"rows": len(staged), "kind": upload.statement_kind})
-    except sqlite3.IntegrityError:
-        if (existing := _existing_statement_id(conn, sha)) is not None:
-            raise DuplicateStatementError(existing) from None
-        raise
+    path = document_store.save(upload.content, sha)
+    _insert_statement(
+        conn, (statement_id, account_id), upload.statement_kind, upload.filename, (sha, path), parsed,
+        result.final_computed_balance_minor, balance_source,
+    )  # fmt: skip
+    _insert_rows(conn, statement_id, staged)
+    _insert_mismatches(conn, statement_id, parsed, result)
+    _audit(conn, statement_id, {"rows": len(staged), "kind": upload.statement_kind})
     return IngestResult(
         statement_id, "REVIEW_REQUIRED", len(staged), _count(staged, "AUTO_APPROVED"),
         _count(staged, "PENDING_REVIEW"), _count(staged, "DUPLICATE"), len(result.mismatches), diff,
+        account_id, created,
     )  # fmt: skip
 
 
@@ -592,10 +644,11 @@ _BALANCE_NOTES = {
     "opening/closing outstanding was supplied.",
 }
 _SUMMARY_SQL = (
-    "SELECT id, account_id, statement_kind, original_filename, parser_name, parser_version, "
-    "statement_start_date, statement_end_date, opening_balance_minor, closing_balance_minor, "
-    "computed_closing_minor, reconciliation_diff_minor, balance_source, processing_status, "
-    "uploaded_at, approved_at, read_from_scan FROM statements WHERE id = ?"
+    "SELECT s.id, s.account_id, s.statement_kind, s.original_filename, s.parser_name, s.parser_version, "
+    "s.statement_start_date, s.statement_end_date, s.opening_balance_minor, s.closing_balance_minor, "
+    "s.computed_closing_minor, s.reconciliation_diff_minor, s.balance_source, s.processing_status, "
+    "s.uploaded_at, s.approved_at, s.read_from_scan, a.name AS account_name FROM statements s "
+    "JOIN accounts a ON a.id = s.account_id WHERE s.id = ?"
 )
 
 

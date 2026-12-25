@@ -10,7 +10,9 @@ import fitz
 import httpx
 import pytest
 
+from app.api.v1 import statements as statements_api
 from app.ingestion.document_store import DocumentStore
+from app.ingestion.drift_guard import LayoutDriftError
 from app.ingestion.password_vault import PDFPasswordVault
 from app.ingestion.pdf_reader import PdfReader, ReaderLimits
 from tests.api_helpers import API, ApiEnv, build_env, key
@@ -503,3 +505,145 @@ def test_device_revoked_during_the_read_stores_nothing(env: ApiEnv, tmp_path: Pa
     assert response.headers["WWW-Authenticate"] == "Bearer"
     assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 0
     assert _saved_column(env, account_id) is None
+
+
+FEB_START, FEB_END = date(2026, 2, 1), date(2026, 2, 28)
+
+
+def _upload_without_account(env: ApiEnv, content: bytes, kind: str = "BANK_PDF", **form: str) -> Any:
+    return env.client.post(
+        f"{API}/statements/upload",
+        data={"statement_kind": kind, **form},
+        files={"file": ("statement.pdf", content, "application/pdf")},
+    )
+
+
+def _account_total(env: ApiEnv) -> int:
+    return env.sql("SELECT COUNT(*) FROM accounts")[0][0]
+
+
+def _approve_pending(env: ApiEnv, statement_id: str) -> None:
+    review = env.client.get(f"{API}/statements/{statement_id}/review").json()["data"]
+    for row in review["rows"]:
+        if row["row_status"] == "PENDING_REVIEW":
+            changed = env.client.patch(
+                f"{API}/statements/rows/{row['id']}", json={"row_status": "USER_APPROVED"}
+            )
+            assert changed.status_code == 200, changed.text
+
+
+@pytest.mark.parametrize("extra", [{}, {"account_id": ""}])
+def test_bank_pdf_without_an_account_creates_it_from_the_statement(
+    env: ApiEnv, extra: dict[str, str]
+) -> None:
+    response = _upload_without_account(env, _pdf("HDFC"), **extra)
+
+    assert response.status_code == 201, response.text
+    data = response.json()["data"]
+    assert (data["account_created"], data["row_count"], data["mismatch_count"]) == (True, 6, 0)
+    account = env.sql("SELECT name, account_number_masked FROM accounts WHERE id = ?", (data["account_id"],))[
+        0
+    ]
+    assert account["name"].endswith(" 2345")
+    assert account["account_number_masked"] == "XXXX2345"
+    review = env.client.get(f"{API}/statements/{data['statement_id']}/review").json()["data"]
+    assert review["statement"]["processing_status"] == "REVIEW_REQUIRED"
+    assert review["statement"]["account_id"] == data["account_id"]
+
+
+def test_committed_statement_of_a_new_account_sets_its_closing_balance(env: ApiEnv) -> None:
+    data = _upload_without_account(env, _pdf()).json()["data"]
+    _approve_pending(env, data["statement_id"])
+
+    committed = env.client.post(f"{API}/statements/{data['statement_id']}/commit", headers=key())
+
+    assert committed.status_code == 201, committed.text
+    review = env.client.get(f"{API}/statements/{data['statement_id']}/review").json()["data"]
+    balance = env.sql("SELECT current_balance_minor FROM accounts WHERE id = ?", (data["account_id"],))[0][0]
+    assert balance == review["statement"]["closing_balance_minor"]
+
+
+def test_next_statement_of_the_same_number_reuses_the_account(env: ApiEnv) -> None:
+    first = _upload_without_account(env, _pdf()).json()["data"]
+    before = _account_total(env)
+    february = make_statement_pdf(
+        StatementSpec(
+            bank="HDFC",
+            rows=sample_rows(6, FEB_START, seed=5),
+            opening_minor=1_000_000,
+            start=FEB_START,
+            end=FEB_END,
+        )
+    )
+
+    second = _upload_without_account(env, february)
+
+    assert second.status_code == 201, second.text
+    data = second.json()["data"]
+    assert (data["account_id"], data["account_created"]) == (first["account_id"], False)
+    assert _account_total(env) == before
+
+
+def test_refused_statement_without_an_account_leaves_no_account(env: ApiEnv, monkeypatch: Any) -> None:
+    before = _account_total(env)
+
+    def drifted(known_fingerprint: str | None, computed_fingerprint: str) -> None:
+        raise LayoutDriftError("LAYOUT_DRIFT: the statement layout differs from the known layout")
+
+    monkeypatch.setattr(statements_api, "verify_layout", drifted)
+    response = _upload_without_account(env, _pdf())
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "LAYOUT_DRIFT"
+    assert _account_total(env) == before
+    assert env.client.get(f"{API}/statements").json()["data"] == []
+
+
+def test_duplicate_statement_without_an_account_creates_nothing(env: ApiEnv) -> None:
+    content = _pdf()
+    _upload_without_account(env, content)
+    before = _account_total(env)
+
+    response = _upload_without_account(env, content)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "DUPLICATE_STATEMENT"
+    assert _account_total(env) == before
+
+
+def test_csv_statement_without_an_account_is_refused(env: ApiEnv) -> None:
+    response = _upload_without_account(env, CSV_STATEMENT, kind="CSV")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "ACCOUNT_REQUIRED"
+
+
+def test_statement_of_another_number_is_refused_for_a_chosen_account(env: ApiEnv) -> None:
+    account_id = env.account("HDFC Bank")
+    env.sql("UPDATE accounts SET account_number_masked = 'XXXX9999' WHERE id = ?", (account_id,))
+
+    refused = _upload(env, account_id, _pdf())
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "ACCOUNT_NUMBER_MISMATCH"
+    env.sql("UPDATE accounts SET account_number_masked = 'XXXX2345' WHERE id = ?", (account_id,))
+    accepted = _upload(env, account_id, _pdf())
+    assert accepted.status_code == 201, accepted.text
+
+
+def test_remembered_password_is_saved_on_the_new_account(env: ApiEnv) -> None:
+    response = _upload_without_account(env, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    assert response.status_code == 201, response.text
+    data = response.json()["data"]
+    assert data["pdf_password_saved"] is True
+    assert _pdf_password_status(env, data["account_id"]).json()["data"] == {"saved": True}
+
+
+def test_review_names_the_account_of_the_statement(env: ApiEnv) -> None:
+    data = _upload_without_account(env, _pdf()).json()["data"]
+
+    review = env.client.get(f"{API}/statements/{data['statement_id']}/review").json()["data"]
+
+    name = env.sql("SELECT name FROM accounts WHERE id = ?", (data["account_id"],))[0][0]
+    assert review["statement"]["account_name"] == name

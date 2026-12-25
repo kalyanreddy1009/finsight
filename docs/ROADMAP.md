@@ -70,7 +70,9 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   same kind of process, one scan at a time, limited to 10 pages, 280 seconds and 1.5 GB (4 GB of address space on
   Linux, untested). A scan is refused unless every running balance holds and nothing below the table header is
   left unread. Very faint text on a noisy scan can still be missed, so the user confirms the balances.
-- M3.5 Statement-first onboarding (SPEC-2.2.1).
+- M3.5 Statement-first onboarding (SPEC-2.2.1): done. A bank PDF uploaded without an account is matched to one by
+  bank and last four digits, or creates it; committing the statement posts the opening balance. An account created
+  from a scan stores no number, because a misread digit would later refuse the right statements.
 
 ## M2 to M8
 
