@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 99 | 30 | 40 | 13 |
+| SPEC (architecture spec §1-§13) | 100 | 29 | 40 | 13 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -26,7 +26,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-1.3.1 | Strict zero-egress mode: a setting that disables all cloud AI calls | Partial | backend/app/core/config.py:16 | `cloud_ai_enabled` is read but nothing uses it (README.md:81). No cloud path exists, so no egress occurs today, but the switch is not wired. |
 | SPEC-1.3.2 | Cloud payloads are bucketed to 500 INR, sensitive categories redacted, per-request consent | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_amounts_round_half_up_to_nearest_500_inr | Bucketing and redaction are implemented and tested. `ZeroTrustPrivacyGateway` is imported only by tests. No consent flow exists. |
 | SPEC-1.4.1 | Every posted journal entry's signed lines sum to zero | Done | backend/app/database/migrations/0001_initial.sql:340; backend/app/finance/ledger_service.py:549; backend/tests/test_schema.py::test_unbalanced_entry_refuses_to_post | Check runs on DRAFT to POSTED (CLAUDE.md:27). |
-| SPEC-1.4.2 | Money is stored and computed as integer minor units; no floats in money paths | Partial | backend/app/core/money.py:9; backend/tests/test_money.py::test_to_minor_rejects_float | Ledger money is integer. `xirr_engine.py:17` converts amounts to float, though it is unused. |
+| SPEC-1.4.2 | Money is stored and computed as integer minor units; no floats in money paths | Done | backend/app/core/money.py:9; backend/tests/test_money.py::test_to_minor_rejects_float; backend/app/finance/xirr_engine.py:94; backend/tests/test_xirr_engine.py::test_engine_source_has_no_floats | Ledger money is integer. XIRR keeps amounts in paise, solves the rate with Decimal and returns basis points. |
 | SPEC-1.4.2b | Fractional mutual fund units stored as integer micro-units | Not done | `grep -rn "investment_holdings" backend/app` found nothing; the table exists only at backend/app/database/migrations/0001_initial.sql:249 | No code reads or writes holdings. |
 | SPEC-1.4.3 | Re-uploading the same statement returns 409 and writes nothing | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_pipeline.py::test_duplicate_file_raises_with_existing_id | |
 | SPEC-1.4.3b | Replaying an idempotent request does not double-post | Done | backend/app/finance/ledger_service.py:27; backend/app/api/deps.py:77; backend/tests/test_api_ledger.py::test_idempotent_replay_returns_same_transaction_without_double_posting | |
@@ -43,7 +43,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.5 | One-tap financial-year tax summary export | Done | backend/app/api/v1/tax.py:83 (`tax_summary_export`); backend/app/finance/tax_export.py; web/src/pages/plan/TaxSection.tsx:91 (`TaxDownload`); web/src/api/tax.ts:36; web/src/api/client.ts:226 (`requestFile`); web/src/lib/download.ts:5; web/src/pages/plan/TaxSection.test.tsx (`TaxSection CSV download`) | The Plan tab's Download CSV button fetches the selected year with the in-memory bearer token and saves the file. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
 | SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md:28 lists it as not built. |
-| SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:27; backend/app/finance/xirr_engine.py:81; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md:28). |
+| SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:43; backend/app/finance/xirr_engine.py:94; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md:28). |
 | SPEC-2.1.9 | Refunds net against the original purchase | Done | backend/app/finance/ledger_service.py:369; backend/tests/test_ledger_service.py::test_merchant_refund_offsets_expense; backend/tests/test_api_dashboard.py::test_refund_reduces_month_expense_and_reversal_restores_it | |
 | SPEC-2.1.10 | Transfers and card bill payments paired across a ±3-day window | Done | backend/app/ingestion/transfer_scoring.py:13; backend/app/ingestion/transfer_scoring.py:182; backend/tests/test_transfer_matching.py::test_card_credit_four_days_after_the_bank_debit_is_review_only | Gaps of 4 to 7 days are review-only. |
 | SPEC-2.1.11 | Real-time notification capture of provisional spends (Android/iOS) | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … the Android notification listener and iOS payment shortcut". |
@@ -175,7 +175,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-8.1.1 | Reject a split whose reimbursable sum is at or above the total | Partial | backend/app/finance/ledger_service.py (`_check_splits`) | The check uses `>`, so an equal split is accepted (test_ledger_service.py::test_split_equal_to_total_has_no_expense_line). Spec §8.1 says `>=`. Owner decision: equal splits stay allowed, so nothing is left to do. |
 | SPEC-8.2.1 | Safe-to-spend formula: cash minus card, obligations and goal locks, floored at zero | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/safe_to_spend.py:50 | |
 | SPEC-8.2.2 | Daily safe burn over the remaining days of the month | Done | backend/app/finance/safe_to_spend.py:56; backend/tests/test_safe_to_spend.py::test_days_remaining_below_one_is_clamped_to_one | |
-| SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Partial | backend/app/finance/xirr_engine.py:81 | Engine exists, not served (see SPEC-2.1.8). Returns None on invalid input, not 0.0 as the spec's sketch does. |
+| SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Partial | backend/app/finance/xirr_engine.py:94 | Engine exists, not served (see SPEC-2.1.8). Returns None on invalid input, not 0.0 as the spec's sketch does. |
 
 ## §9 AI architecture
 

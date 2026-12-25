@@ -1,17 +1,21 @@
+import ast
 from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from app.finance import xirr_engine
 from app.finance.xirr_engine import compute_portfolio_xirr
 
-ROUNDING_HALF_STEP_PERCENT = 0.005  # The engine rounds to 2 dp of a percent.
+ROUNDING_HALF_STEP_BPS = Decimal("0.5")  # The engine rounds to whole basis points.
 
 
-def _npv_percent_rate(cashflows: list[tuple[date, int]], rate_percent: float) -> float:
-    """NPV in rupees at the given annual rate, using the same 365-day year basis as the engine."""
+def _npv_at_bps(cashflows: list[tuple[date, int]], rate_bps: Decimal) -> Decimal:
+    """NPV in paise at the given annual rate, using the same 365-day year basis as the engine."""
     t0 = min(day for day, _ in cashflows)
-    rate = rate_percent / 100.0
-    return sum((amount / 100.0) / (1.0 + rate) ** ((day - t0).days / 365.0) for day, amount in cashflows)
+    base = 1 + rate_bps / 10_000
+    return sum((amount / base ** (Decimal((day - t0).days) / 365) for day, amount in cashflows), Decimal(0))
 
 
 def test_single_year_gain_returns_about_ten_percent():
@@ -21,8 +25,8 @@ def test_single_year_gain_returns_about_ten_percent():
     # Act
     result = compute_portfolio_xirr(cashflows)
 
-    # Assert
-    assert result == pytest.approx(10.0, abs=0.05)
+    # Assert: 2024 is a leap year, so the gain took 366 days and the yearly rate is just under 10%.
+    assert result == 997
 
 
 def test_sip_style_cashflows_have_near_zero_npv_at_returned_rate():
@@ -45,9 +49,9 @@ def test_sip_style_cashflows_have_near_zero_npv_at_returned_rate():
     # Assert
     assert result is not None
     assert result > 0
-    # The true root lies within half a rounding step of the returned percent, so NPV changes sign there.
-    lower_npv = _npv_percent_rate(cashflows, result - ROUNDING_HALF_STEP_PERCENT)
-    upper_npv = _npv_percent_rate(cashflows, result + ROUNDING_HALF_STEP_PERCENT)
+    # The true root lies within half a rounding step of the returned rate, so NPV changes sign there.
+    lower_npv = _npv_at_bps(cashflows, result - ROUNDING_HALF_STEP_BPS)
+    upper_npv = _npv_at_bps(cashflows, result + ROUNDING_HALF_STEP_BPS)
     assert lower_npv * upper_npv < 0
 
 
@@ -59,9 +63,53 @@ def test_loss_case_returns_negative_rate():
     result = compute_portfolio_xirr(cashflows)
 
     # Assert
-    assert result is not None
-    assert result < 0
-    assert result == pytest.approx((0.8 ** (365 / 366) - 1) * 100, abs=0.01)
+    assert result == -1995
+
+
+def test_result_is_whole_basis_points():
+    # 365 days apart, so the rate is exactly the gain: 12.34%.
+    result = compute_portfolio_xirr([(date(2025, 1, 1), -100_000_00), (date(2026, 1, 1), 112_340_00)])
+
+    assert type(result) is int
+    assert result == 1234
+
+
+@pytest.mark.parametrize(("returned", "expected"), [(22_001, 1000), (22_003, 1002)])
+def test_exact_half_basis_point_rounds_to_even(returned: int, expected: int):
+    # 10.005% and 10.015% are exact ties; binary floats cannot hold either.
+    assert compute_portfolio_xirr([(date(2025, 1, 1), -20_000), (date(2026, 1, 1), returned)]) == expected
+
+
+def test_largest_ledger_amounts_are_accepted():
+    invested = 2**63 - 1
+    cashflows = [(date(2025, 1, 1), -invested), (date(2026, 1, 1), invested)]
+
+    assert compute_portfolio_xirr(cashflows) == 0
+
+
+def test_money_in_and_out_on_one_day_has_no_yearly_rate():
+    same_day = date(2025, 1, 1)
+
+    assert compute_portfolio_xirr([(same_day, -100_00), (same_day, 100_00)]) is None
+    assert compute_portfolio_xirr([(same_day, -100_00), (same_day, 110_00)]) is None
+
+
+def test_near_total_loss_uses_the_bisection_fallback():
+    # 99% lost in a year: Newton-Raphson from 12% leaves the rate interval, so bisection finds it.
+    assert compute_portfolio_xirr([(date(2025, 1, 1), -100_000_00), (date(2026, 1, 1), 1_000_00)]) == -9900
+
+
+def test_engine_source_has_no_floats():
+    tree = ast.parse(Path(xirr_engine.__file__).read_text(encoding="utf-8"))
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    float_literals = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, float)
+    ]
+
+    assert "float" not in names
+    assert float_literals == []
 
 
 def test_fewer_than_two_cashflows_returns_none():
