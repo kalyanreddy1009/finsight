@@ -100,7 +100,8 @@ def _is_scan(page: fitz.Page, words: list[tuple], images: list[dict]) -> bool:
 
 def _is_painted_over(page: fitz.Page, images: list[dict]) -> bool:
     """Whether images, one or in strips, are drawn over text and hide it; a see-through watermark does not."""
-    see_through = {tuple(image["bbox"]) for image in images if image["has-mask"]}
+    solid = {tuple(image["bbox"]) for image in images if not image["has-mask"]}
+    see_through = {tuple(image["bbox"]) for image in images} - solid
     area = page_area(page)
     text_drawn = False
     covered = 0.0

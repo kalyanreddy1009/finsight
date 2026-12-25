@@ -246,3 +246,14 @@ def test_image_strips_that_together_hide_the_text_are_a_scan(rotation: int):
         page.set_rotation(rotation)
 
     assert _code(_one_page(draw)) == "PDF_SCANNED"
+
+
+def test_a_solid_image_under_a_watermark_of_the_same_size_still_hides_the_text():
+    def draw(page: fitz.Page) -> None:
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+        _picture(page, page.rect)
+        mark = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), 1)
+        mark.clear_with(30)
+        page.insert_image(page.rect, pixmap=mark, keep_proportion=False)
+
+    assert _code(_one_page(draw)) == "PDF_SCANNED"
