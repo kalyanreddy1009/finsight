@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetPdfPassword, getPdfPasswordStatus } from "../../api/accounts";
 import { ApiError } from "../../api/client";
 import { uploadStatement } from "../../api/statements";
@@ -114,7 +114,7 @@ describe("UploadStatementDialog PDF password", () => {
     const dialog = renderDialog();
     expect(
       within(dialog).getByText(
-        "PDF works for SBI, HDFC, ICICI and Axis account statements. If the PDF is locked, you can enter its password.",
+        "PDF works for SBI, HDFC, ICICI and Axis account statements, also scanned ones. If the PDF is locked, you can enter its password.",
       ),
     ).toBeTruthy();
   });
@@ -358,5 +358,85 @@ describe("UploadStatementDialog saved PDF password", () => {
     await user.click(within(dialog).getByRole("button", { name: "Upload" }));
 
     expect(uploadStatement).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("UploadStatementDialog reading a scanned PDF", () => {
+  const SLOW_TEXT = "Still reading. A scanned statement can take up to 5 minutes. Keep this page open.";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Synchronous steps only: user-event does not run under fake timers here.
+  function chooseKind(dialog: HTMLElement, value: "CSV" | "BANK_PDF", fileName: string, type: string) {
+    fireEvent.change(within(dialog).getByLabelText("Statement type"), { target: { value } });
+    const label = value === "CSV" ? "Statement file (CSV)" : "Statement file (PDF)";
+    fireEvent.change(within(dialog).getByLabelText(label), { target: { files: [new File(["x"], fileName, { type })] } });
+  }
+
+  // The reading status is the caption paragraph; other live regions in the dialog are not this one.
+  function slowStatus(dialog: HTMLElement): HTMLElement | null {
+    return dialog.querySelector<HTMLElement>('p.caption[role="status"]');
+  }
+
+  function submit(dialog: HTMLElement) {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Upload" }));
+  }
+
+  it("keeps an empty status region during a PDF upload, then says it is still reading after 8 seconds", () => {
+    const dialog = renderDialog();
+    chooseKind(dialog, "BANK_PDF", "may.pdf", "application/pdf");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    submit(dialog);
+
+    expect(slowStatus(dialog)?.textContent).toBe("");
+    act(() => vi.advanceTimersByTime(7_999));
+    expect(slowStatus(dialog)?.textContent).toBe("");
+    act(() => vi.advanceTimersByTime(1));
+    expect(slowStatus(dialog)?.textContent).toBe(SLOW_TEXT);
+  });
+
+  it("removes the status once the upload fails, so the slow-read text never appears", async () => {
+    const dialog = renderDialog();
+    chooseKind(dialog, "BANK_PDF", "may.pdf", "application/pdf");
+    vi.mocked(uploadStatement).mockRejectedValueOnce(new ApiError(422, "PDF_READER_FAILED", "PDF_READER_FAILED: unreadable"));
+
+    submit(dialog);
+    await act(async () => undefined);
+
+    expect(slowStatus(dialog)).toBeNull();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(within(dialog).queryByText(SLOW_TEXT)).toBeNull();
+    expect(within(dialog).getByRole("alert").textContent).toContain("nothing was imported");
+  });
+
+  it("never shows the status for a CSV upload", () => {
+    const dialog = renderDialog();
+    chooseKind(dialog, "CSV", "may.csv", "text/csv");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    submit(dialog);
+    act(() => vi.advanceTimersByTime(20_000));
+
+    expect(slowStatus(dialog)).toBeNull();
+    expect(within(dialog).queryByText(SLOW_TEXT)).toBeNull();
+  });
+
+  it("clears its timer when the dialog unmounts during an upload", () => {
+    const dialog = renderDialog();
+    chooseKind(dialog, "BANK_PDF", "may.pdf", "application/pdf");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+    submit(dialog);
+    const timersWhileUploading = vi.getTimerCount();
+
+    cleanup();
+
+    expect(vi.getTimerCount()).toBe(timersWhileUploading - 1);
   });
 });

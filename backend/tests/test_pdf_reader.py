@@ -16,7 +16,13 @@ import pytest
 from app.ingestion.base_parser import StatementParseError
 from app.ingestion.parsers import BANK_PDF_PARSERS
 from app.ingestion.pdf_protocol import ReadRequest, ReadResult
-from app.ingestion.pdf_reader import WORKER_PATH, PdfReader, PdfReaderBusyError, ReaderLimits
+from app.ingestion.pdf_reader import (
+    SCAN_LIMITS,
+    WORKER_PATH,
+    PdfReader,
+    PdfReaderBusyError,
+    ReaderLimits,
+)
 from app.ingestion.pdf_unlock import StatementUnlocker
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
 
@@ -235,7 +241,8 @@ def test_the_server_never_loads_the_pdf_library(tmp_path: Path) -> None:
         "import sys\nfrom pathlib import Path\n"
         "from app.main import create_app\nfrom tests.api_helpers import make_settings\n"
         "create_app(make_settings(Path(sys.argv[1])))\n"
-        "print([m for m in ('fitz', 'pymupdf') if m in sys.modules])\n"
+        "heavy = ('fitz', 'pymupdf', 'rapidocr', 'cv2', 'onnxruntime')\n"
+        "print([m for m in heavy if m in sys.modules])\n"
     )
 
     result = subprocess.run(
@@ -316,3 +323,114 @@ def test_a_child_is_never_left_without_a_timer(monkeypatch: pytest.MonkeyPatch) 
         _read(_request(_pdf()))
 
     assert [process.poll() is not None for process in started] == [True]
+
+
+def _scan_worker(folder: Path, text_reply: str, scan_body: str = "") -> Path:
+    """Answers the text mode with ``text_reply``; the scan mode runs ``scan_body``, then refuses."""
+    body = f"""
+    import json
+    mode = sys.argv[3]
+    (here / ("argv-" + mode)).write_text(repr(sys.argv[1:]), encoding="utf-8")
+    sys.stdin.buffer.read()
+    if mode == "text":
+        reply = {{"error": {text_reply!r}}}
+    else:
+{textwrap.indent(textwrap.dedent(scan_body), " " * 8)}
+        reply = {{"error": "PDF_UNREADABLE: stopped by the test"}}
+    sys.stdout.buffer.write(json.dumps(reply).encode("ascii"))
+    """
+    return fake_worker(folder, body)
+
+
+SCANNED = "PDF_SCANNED: page 1 is an image without selectable text"
+
+
+def test_a_scanned_pdf_is_read_again_in_scan_mode_with_the_scan_limits(tmp_path: Path) -> None:
+    reader = PdfReader(worker_path=_scan_worker(tmp_path, SCANNED))
+
+    with pytest.raises(StatementParseError, match="^PDF_UNREADABLE: "):
+        _read(_request(_pdf()), reader)
+
+    assert (tmp_path / "argv-text").read_text() == repr(
+        [str(reader._text.limits.memory_bytes), str(reader._text.limits.cpu_seconds), "text"]
+    )
+    assert (tmp_path / "argv-scan").read_text() == repr(
+        [str(SCAN_LIMITS.memory_bytes), str(SCAN_LIMITS.cpu_seconds), "scan"]
+    )
+
+
+@pytest.mark.parametrize("text_reply", ["PDF_PASSWORD_REQUIRED: needs one", "PDF_UNREADABLE: damaged"])
+def test_other_refusals_are_not_read_again_in_scan_mode(tmp_path: Path, text_reply: str) -> None:
+    reader = PdfReader(worker_path=_scan_worker(tmp_path, text_reply))
+
+    with pytest.raises(StatementParseError):
+        _read(_request(_pdf()), reader)
+
+    assert (tmp_path / "argv-text").exists()
+    assert not (tmp_path / "argv-scan").exists()
+
+
+def test_a_second_scan_while_one_runs_is_turned_away(tmp_path: Path) -> None:
+    body = """
+    (here / "scan-started").touch()
+    while not (here / "release").exists():
+        time.sleep(0.02)
+    """
+    reader = PdfReader(worker_path=_scan_worker(tmp_path, SCANNED, body))
+
+    async def first() -> None:
+        with pytest.raises(StatementParseError, match="^PDF_UNREADABLE: "):
+            await reader.read(_request(_pdf()))
+
+    async def scenario() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(first)
+            with anyio.fail_after(30):
+                while not (tmp_path / "scan-started").exists():
+                    await anyio.sleep(0.02)
+            with pytest.raises(PdfReaderBusyError):
+                await reader.read(_request(_pdf()))
+            (tmp_path / "release").touch()
+
+    anyio.run(scenario)
+
+
+def test_an_ordinary_pdf_is_read_while_a_scan_runs(tmp_path: Path) -> None:
+    body = """
+    (here / "scan-started").touch()
+    while not (here / "release").exists():
+        time.sleep(0.02)
+    """
+    scan_routed = f"""
+    import io, json, types
+    data = sys.stdin.buffer.read()
+    if json.loads(data.partition(b"\\n")[0])["filename"] == "scan.pdf":
+        mode = sys.argv[3]
+        if mode == "scan":
+{textwrap.indent(textwrap.dedent(body), " " * 12)}
+        sys.stdout.buffer.write(json.dumps({{"error": {SCANNED!r}}}).encode("ascii"))
+    else:
+        sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(data))
+        runpy.run_path({str(WORKER_PATH)!r}, run_name="__main__")
+    """
+    reader = PdfReader(worker_path=fake_worker(tmp_path, scan_routed))
+    ordinary = _request(_pdf(rows=4))
+    scanned = ReadRequest(_pdf(rows=4), "scan.pdf", None, False)
+
+    async def scan() -> None:
+        with pytest.raises(StatementParseError, match="^PDF_SCANNED: |^PDF_READER_FAILED: "):
+            await reader.read(scanned)
+
+    async def scenario() -> ReadResult:
+        async with anyio.create_task_group() as group:
+            group.start_soon(scan)
+            with anyio.fail_after(30):
+                while not (tmp_path / "scan-started").exists():
+                    await anyio.sleep(0.02)
+            result = await reader.read(ordinary)
+            (tmp_path / "release").touch()
+        return result
+
+    result = anyio.run(scenario)
+
+    assert result.parsed == _in_process(_pdf(rows=4))

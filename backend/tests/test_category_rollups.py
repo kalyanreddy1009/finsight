@@ -264,7 +264,7 @@ def test_backfill_from_migration_0014_matches_a_fresh_calculation(tmp_path: Path
     w = build_world(conn)
     post_varied_entries(w)
     assert all_rollups(conn) == []
-    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0015_category_rollups"]
+    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0015_category_rollups", "0016_scanned_statements"]
     assert category_rollups.mismatches(conn) == ()
     assert rollup(conn, "2026-11", w.dining) == (50_000, 25_000, 0, 25_000, 7)
     assert rollup(conn, "2026-12", w.dining) == (0, -5_000, 0, 5_000, 1)

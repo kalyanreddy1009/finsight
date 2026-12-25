@@ -30,6 +30,11 @@ export interface Statement {
   approved_at: string | null;
 }
 
+// The statement block of GET /statements/{id}/review. The list endpoint does not send read_from_scan.
+export interface ReviewStatement extends Statement {
+  read_from_scan: boolean;
+}
+
 // statement_rows (the fields the review screen reads)
 export interface StatementRow {
   id: string;
@@ -61,7 +66,7 @@ export interface StatementImportError {
 
 // GET /statements/{id}/review
 export interface StatementReview {
-  statement: Statement;
+  statement: ReviewStatement;
   rows: StatementRow[];
   import_errors: StatementImportError[];
 }

@@ -20,6 +20,9 @@ MAX_PAGE_WORDS = 5_000
 MAX_DOCUMENT_WORDS = 100_000
 BASELINE_TOLERANCE = 3.0
 _AMOUNT = re.compile(r"\d\.\d{2}(?!\d)")
+# A page covered by an image at least this much may be a scan.
+_SCAN_IMAGE_SHARE = 0.5
+_INVISIBLE_TEXT = 3  # the text render mode scanners use for the text they recognised themselves
 _WHOLE_PAGE_FLAGS = fitz.TEXTFLAGS_WORDS & ~fitz.TEXT_MEDIABOX_CLIP
 
 # PyMuPDF raises a plain RuntimeError or ValueError for some damaged files.
@@ -57,7 +60,7 @@ class PdfPage:
     image_share: float = 0.0  # fraction of the page area covered by images
 
 
-def _group_lines(words: list[Word]) -> tuple[TextLine, ...]:
+def group_lines(words: list[Word]) -> tuple[TextLine, ...]:
     groups: list[list[Word]] = []
     for word in sorted(words, key=lambda w: (w.y1, w.x0)):
         if groups and word.y1 - groups[-1][0].y1 <= BASELINE_TOLERANCE:
@@ -76,25 +79,35 @@ def _amounts(words: list[tuple]) -> Counter[str]:
     return Counter(word[4] for word in words if _AMOUNT.search(word[4]))
 
 
+def _is_scan(page: fitz.Page, words: list[tuple], images: list[dict]) -> bool:
+    """Whether the page is a picture, also when a scanner laid its own unchecked reading under it."""
+    if not images:
+        return False
+    if sum(len(word[4]) for word in words) < MIN_PAGE_CHARS:
+        return True
+    covered = _image_share(page, images) > _SCAN_IMAGE_SHARE
+    return covered and any(span["type"] == _INVISIBLE_TEXT for span in page.get_texttrace())
+
+
 def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
     """Returns the page and its word count."""
-    if page.rotation:
-        raise StatementParseError(f"PDF_ROTATED_PAGE: page {number} is rotated")
     found = page.get_text("words")
     if len(found) > MAX_PAGE_WORDS:
         raise StatementParseError(f"PDF_TOO_COMPLEX: page {number} has too many words")
+    images = page.get_image_info()
+    if _is_scan(page, found, images):
+        raise StatementParseError(f"PDF_SCANNED: page {number} is an image without selectable text")
+    if page.rotation:
+        raise StatementParseError(f"PDF_ROTATED_PAGE: page {number} is rotated")
     # Text beyond the page edge is dropped without a warning; an amount there means a lost row.
     everywhere = page.get_text("words", clip=fitz.INFINITE_RECT(), flags=_WHOLE_PAGE_FLAGS)
     if _amounts(everywhere) != _amounts(found):
         raise StatementParseError(f"PDF_TEXT_OFF_PAGE: page {number} has amounts outside its edges")
     words = [Word(text, x0, y0, x1, y1) for x0, y0, x1, y1, text, *_ in found]
-    images = page.get_image_info()
-    if sum(len(word.text) for word in words) < MIN_PAGE_CHARS and images:
-        raise StatementParseError(f"PDF_SCANNED: page {number} is an image without selectable text")
     # A page whose data went missing looks blank, and its rows would be lost without a trace.
     if not words:
         raise StatementParseError(f"PDF_BLANK_PAGE: page {number} has no text")
-    lines = _group_lines(words)
+    lines = group_lines(words)
     share = _image_share(page, images)
     return PdfPage(number, page.rect.width, page.rect.height, lines, share), len(words)
 
@@ -160,7 +173,7 @@ def check_page_data(doc: fitz.Document, page_count: int | None = None) -> None:
 
 
 @contextmanager
-def _open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
+def open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
     try:
         with fitz.open(stream=content, filetype="pdf") as doc:
             if doc.needs_pass:
@@ -176,7 +189,7 @@ def _open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
 def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, ...]:
     pages: list[PdfPage] = []
     total = 0
-    with _open_document(content, max_pages) as doc:
+    with open_document(content, max_pages) as doc:
         check_page_data(doc)
         for number, source in enumerate(doc, start=1):
             page, words = _read_page(source, number)
@@ -191,6 +204,6 @@ def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, 
 
 
 def extract_first_page(content: bytes) -> PdfPage:
-    with _open_document(content, MAX_PAGES) as doc:
+    with open_document(content, MAX_PAGES) as doc:
         check_page_data(doc, 1)
         return _read_page(doc[0], 1)[0]

@@ -29,6 +29,8 @@ class ParsedStatement:
     closing_balance_minor: int
     layout_fingerprint: str
     rows: tuple[RawParsedRow, ...]
+    # Recognised from an image, so a person has to check every row.
+    from_scan: bool = False
 
 
 class StatementParser(Protocol):

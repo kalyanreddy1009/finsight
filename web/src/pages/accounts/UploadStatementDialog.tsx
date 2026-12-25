@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { uploadStatement, type StatementKind, type UploadOptions, type UploadResult } from "../../api/statements";
 import type { Account } from "../../api/types";
@@ -10,6 +10,10 @@ import { useReportBusy } from "../../hooks/useReportBusy";
 import { PdfPasswordFields, type PdfPasswordValues } from "./PdfPasswordFields";
 import { SavedPdfPassword } from "./SavedPdfPassword";
 import { pdfPasswordMessage, uploadFailure, type UploadFailure } from "./uploadErrors";
+
+// After this long, a PDF upload is told that scanned statements can take a few minutes.
+const SLOW_READ_MS = 8_000;
+const SLOW_READ_TEXT = "Still reading. A scanned statement can take up to 5 minutes. Keep this page open.";
 
 interface FileRule {
   kind: StatementKind;
@@ -96,10 +100,21 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
   const [file, setFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<UploadErrors>({});
   const [uploading, setUploading] = useState(false);
+  const [slowRead, setSlowRead] = useState(false);
   const [failure, setFailure] = useState<UploadFailure | null>(null);
   const [pdf, setPdf] = useState<PdfPasswordState>(HIDDEN_PASSWORD);
   useReportBusy(uploading, onBusyChange);
   const accountName = accounts.find((account) => account.id === accountId)?.name ?? "this account";
+
+  // The timer runs only for a PDF upload in flight; leaving that state (finish or unmount) clears it.
+  const readingPdf = uploading && rule.kind === BANK_PDF_RULE.kind;
+  useEffect(() => {
+    if (!readingPdf) {
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowRead(true), SLOW_READ_MS);
+    return () => window.clearTimeout(timer);
+  }, [readingPdf]);
 
   function updatePassword(patch: Partial<PdfPasswordValues>) {
     setPdf((current) => ({ ...current, ...patch }));
@@ -125,6 +140,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
       return;
     }
     setUploading(true);
+    setSlowRead(false);
     setFailure(null);
     try {
       const result = await sendUpload(file, accountId, rule.kind, pdf);
@@ -168,7 +184,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
         id="upload-kind"
         label="Statement type"
         value={rule.kind}
-        hint="PDF works for SBI, HDFC, ICICI and Axis account statements. If the PDF is locked, you can enter its password."
+        hint="PDF works for SBI, HDFC, ICICI and Axis account statements, also scanned ones. If the PDF is locked, you can enter its password."
         disabled={uploading}
         onChange={(event) => {
           setRule(event.target.value === BANK_PDF_RULE.kind ? BANK_PDF_RULE : CSV_RULE);
@@ -222,6 +238,11 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
             </Link>
           ) : null}
         </div>
+      ) : null}
+      {readingPdf ? (
+        <p className="caption" role="status">
+          {slowRead ? SLOW_READ_TEXT : null}
+        </p>
       ) : null}
       <div className="dialog-actions">
         <Button variant="plain" onClick={onCancel} disabled={uploading}>

@@ -26,4 +26,28 @@ describe("uploadFailure for the PDF reader", () => {
 
     expect(message).toContain("nothing was imported (the file could not be read safely)");
   });
+
+  it("says a scan could not be read and offers a sharper scan or the CSV", () => {
+    const message = refused(422, "PDF_SCAN_UNREADABLE", "PDF_SCAN_UNREADABLE: no readable rows");
+
+    expect(message).toBe(
+      "This scan could not be read. Check that it is a sharp, upright SBI, HDFC, ICICI or Axis account statement, or upload the CSV from your bank instead.",
+    );
+  });
+
+  it("says a scan's amounts do not add up and that nothing was imported", () => {
+    const message = refused(422, "PDF_SCAN_MISMATCH", "PDF_SCAN_MISMATCH: balance check failed");
+
+    expect(message).toBe(
+      "Some amounts in this scan do not add up with the running balance, so nothing was imported. Scan it again more sharply, or upload the CSV from your bank instead.",
+    );
+  });
+
+  it("says a scan can have at most 10 pages", () => {
+    const message = refused(422, "PDF_SCAN_TOO_LONG", "PDF_SCAN_TOO_LONG: 14 pages");
+
+    expect(message).toBe(
+      "A scanned statement can have at most 10 pages. Split it into shorter files, or upload the CSV from your bank instead.",
+    );
+  });
 });

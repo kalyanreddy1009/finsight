@@ -1,6 +1,7 @@
 """The table engine shared by every bank PDF parser, driven by a BankLayout."""
 
 import re
+from collections.abc import Sequence
 from typing import NoReturn
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
@@ -43,8 +44,13 @@ class BankPdfParser:
             return False
         return _recognise(page, self.layout) is not None
 
+    def recognises(self, page: PdfPage) -> bool:
+        return _recognise(page, self.layout) is not None
+
     def parse(self, content: bytes, filename: str) -> ParsedStatement:
-        pages = extract_pages(content)
+        return self.parse_pages(extract_pages(content))
+
+    def parse_pages(self, pages: Sequence[PdfPage]) -> ParsedStatement:
         recognised = _recognise(pages[0], self.layout)
         if recognised is None:
             raise StatementParseError("PDF_UNKNOWN_LAYOUT: this is not a recognised statement layout")

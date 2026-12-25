@@ -7,7 +7,7 @@ import {
   commitStatement,
   getStatementReview,
   patchStatementRow,
-  type Statement,
+  type ReviewStatement,
   type StatementImportError,
   type StatementReview,
   type StatementRow,
@@ -28,7 +28,7 @@ vi.mock("../../api/statements", () => ({
   commitStatement: vi.fn(),
 }));
 
-function statementFixture(overrides: Partial<Statement> = {}): Statement {
+function statementFixture(overrides: Partial<ReviewStatement> = {}): ReviewStatement {
   return {
     id: "st-1",
     account_id: "a1",
@@ -42,6 +42,7 @@ function statementFixture(overrides: Partial<Statement> = {}): Statement {
     processing_status: "REVIEW_REQUIRED",
     uploaded_at: "2026-06-01T00:00:00Z",
     approved_at: null,
+    read_from_scan: false,
     ...overrides,
   };
 }
@@ -89,7 +90,7 @@ function importErrorFixture(): StatementImportError {
   };
 }
 
-function reviewFixture(statement: Statement, rows: StatementRow[], importErrors: StatementImportError[] = []): StatementReview {
+function reviewFixture(statement: ReviewStatement, rows: StatementRow[], importErrors: StatementImportError[] = []): StatementReview {
   return { statement, rows, import_errors: importErrors };
 }
 
@@ -344,3 +345,80 @@ describe("statement review categories and committed rows", () => {
   });
 });
 
+describe("statement review read from a scan", () => {
+  const SCAN_NOTICE =
+    "This statement was read from a scan. Dates and descriptions can be misread, so compare every row with the original before you approve it.";
+
+  it("warns to compare every row when a scan awaits review", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture({ read_from_scan: true }), [rowFixture({ id: "r1" })]),
+    );
+    renderReview();
+
+    expect(await screen.findByText(SCAN_NOTICE)).toBeTruthy();
+  });
+
+  it("does not show the scan warning for a statement read from a CSV", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture(), [rowFixture({ id: "r1" })]));
+    renderReview();
+
+    expect(await screen.findByText("Swiggy")).toBeTruthy();
+    expect(screen.queryByText(SCAN_NOTICE)).toBeNull();
+  });
+
+  it("does not show the scan warning once the scan is approved", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture({ read_from_scan: true, processing_status: "APPROVED" }), [
+        rowFixture({ id: "r1", row_status: "COMMITTED" }),
+      ]),
+    );
+    renderReview();
+
+    expect(await screen.findByText("Committed", { selector: ".status-text" })).toBeTruthy();
+    expect(screen.queryByText(SCAN_NOTICE)).toBeNull();
+  });
+
+  it("shows the raw description and the page, date and balance for a scanned row", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture({ read_from_scan: true }), [
+        rowFixture({
+          id: "r1",
+          page_number: 2,
+          tx_date: "2026-05-03",
+          raw_description: "UPI/SWIGGY/0012",
+          clean_description: "Swiggy",
+          stated_balance_minor: 123400,
+        }),
+      ]),
+    );
+    renderReview();
+
+    expect(await screen.findByText("UPI/SWIGGY/0012")).toBeTruthy();
+    expect(screen.queryByText("Swiggy")).toBeNull();
+    expect(screen.getByText("3 May 2026 · Page 2 · Balance ₹1,234.00")).toBeTruthy();
+  });
+
+  it("leaves out the balance for a scanned row whose balance is not stated", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture({ read_from_scan: true }), [
+        rowFixture({ id: "r1", page_number: 3, tx_date: "2026-05-03", stated_balance_minor: null }),
+      ]),
+    );
+    renderReview();
+
+    expect(await screen.findByText("3 May 2026 · Page 3")).toBeTruthy();
+  });
+
+  it("keeps the clean description and the date alone for a row from a CSV", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture(), [
+        rowFixture({ id: "r1", page_number: 2, stated_balance_minor: 123400, raw_description: "UPI/SWIGGY/0012" }),
+      ]),
+    );
+    renderReview();
+
+    expect(await screen.findByText("Swiggy")).toBeTruthy();
+    expect(screen.queryByText("UPI/SWIGGY/0012")).toBeNull();
+    expect(screen.queryByText(/Page 2/)).toBeNull();
+  });
+});

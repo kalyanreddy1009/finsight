@@ -1,6 +1,7 @@
 """Messages between the server and the PDF worker. A reply is never trusted."""
 
 import json
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -126,3 +127,9 @@ def test_too_many_rows_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(BadReplyError):
         decode_reply(encode_result(_result()))
+
+
+def test_scan_flag_survives_the_round_trip() -> None:
+    scanned = ReadResult(replace(_result().parsed, from_scan=True), was_locked=False)
+
+    assert decode_reply(encode_result(scanned)) == scanned

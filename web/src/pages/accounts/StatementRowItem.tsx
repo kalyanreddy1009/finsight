@@ -6,15 +6,24 @@ import { formatIsoDate } from "./format";
 import { SelectField } from "../../components/SelectField";
 import { ROW_STATUS_LABELS, rowActionsFor } from "./rowStatus";
 import type { RowActions } from "./useRowActions";
+import { formatMinor } from "../../lib/money";
 
 interface StatementRowItemProps {
   row: StatementRow;
   categories: readonly Category[];
   readOnly: boolean;
+  // A scanned statement shows the raw text and where to look on the page.
+  fromScan: boolean;
   actions: RowActions;
 }
 
-export function StatementRowItem({ row, categories, readOnly, actions }: StatementRowItemProps) {
+// Where to find the row on the paper: date, page, and the statement's balance after it when it states one.
+function scanLocation(row: StatementRow): string {
+  const balance = row.stated_balance_minor === null ? "" : ` · Balance ${formatMinor(row.stated_balance_minor)}`;
+  return `${formatIsoDate(row.tx_date)} · Page ${row.page_number}${balance}`;
+}
+
+export function StatementRowItem({ row, categories, readOnly, fromScan, actions }: StatementRowItemProps) {
   const directionLabel = row.direction === "CREDIT" ? "In" : "Out";
   const committed = row.row_status === "COMMITTED";
   const buttons = readOnly || committed ? [] : rowActionsFor(row.row_status);
@@ -30,8 +39,8 @@ export function StatementRowItem({ row, categories, readOnly, actions }: Stateme
   return (
     <li className="stmt-row">
       <div className="stmt-main">
-        <span className="row-title">{row.clean_description}</span>
-        <span className="caption">{formatIsoDate(row.tx_date)}</span>
+        <span className="row-title">{fromScan ? row.raw_description : row.clean_description}</span>
+        <span className="caption">{fromScan ? scanLocation(row) : formatIsoDate(row.tx_date)}</span>
       </div>
       <span className={row.direction === "CREDIT" ? "stmt-amount is-in" : "stmt-amount"}>
         <span className="caption">{directionLabel} </span>

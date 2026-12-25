@@ -1,18 +1,23 @@
 """Reads one bank PDF in its own limited process, then exits.
 
-Run as a script: ``pdf_worker.py <memory_bytes> <cpu_seconds>``, the request on stdin, the reply on
-stdout. Any unexpected failure ends with a non-zero exit and no output.
+Run as a script: ``pdf_worker.py <memory_bytes> <cpu_seconds> <mode>``, the request on stdin, the reply
+on stdout. Mode ``text`` reads a PDF with selectable text; mode ``scan`` recognises a scanned one.
+Any unexpected failure ends with a non-zero exit and no output.
 """
 
 import os
 import sys
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
+
+if TYPE_CHECKING:  # the app package is imported only after the project folder is on the path
+    from app.ingestion.base_parser import ParsedStatement
 
 _TOO_COMPLEX = "PDF_TOO_COMPLEX: the file needs too much memory to read safely"
 # When memory runs out MuPDF can return a page with text missing and say nothing, so a read that came
 # close to the limit, or had an allocation refused, is not trusted.
 _SAFE_SHARE_PERCENT = 75
+_MODES = ("text", "scan")
 
 
 def _private_stdout() -> BinaryIO:
@@ -23,9 +28,24 @@ def _private_stdout() -> BinaryIO:
     return reply
 
 
-def _reply(memory_bytes: int) -> bytes:
+def _parse(mode: str, readable: bytes, filename: str) -> "ParsedStatement":
     from app.ingestion.base_parser import StatementParseError
     from app.ingestion.parsers import BANK_PDF_PARSERS
+
+    if mode == "scan":
+        # Recognition is heavy: only a scan needs it, so only a scan loads it.
+        from app.ingestion.parsers.scanned import parse_scanned_pages
+        from app.ingestion.pdf_scan import read_scanned_pages
+
+        return parse_scanned_pages(read_scanned_pages(readable))
+    parser = next((p for p in BANK_PDF_PARSERS if p.can_parse(readable, filename)), None)
+    if parser is None:
+        raise StatementParseError("NO_PARSER: no parser recognises this statement")
+    return parser.parse(readable, filename)
+
+
+def _reply(memory_bytes: int, mode: str) -> bytes:
+    from app.ingestion.base_parser import StatementParseError
     from app.ingestion.pdf_limits import memory_limit_was_hit, peak_memory_bytes
     from app.ingestion.pdf_protocol import (
         ReadResult,
@@ -42,10 +62,7 @@ def _reply(memory_bytes: int) -> bytes:
             was_locked = needs_password(request.content)
             unlock = StatementUnlocker(request.password, request.password_is_saved)
             readable = unlock(request.content)
-            parser = next((p for p in BANK_PDF_PARSERS if p.can_parse(readable, request.filename)), None)
-            if parser is None:
-                raise StatementParseError("NO_PARSER: no parser recognises this statement")
-            reply = encode_result(ReadResult(parser.parse(readable, request.filename), was_locked))
+            reply = encode_result(ReadResult(_parse(mode, readable, request.filename), was_locked))
         except StatementParseError as refused:
             detail = str(refused)
             if detail.startswith(("PDF_PASSWORD_", "PDF_SAVED_PASSWORD_")):
@@ -60,19 +77,21 @@ def _reply(memory_bytes: int) -> bytes:
         return encode_error(_TOO_COMPLEX)
 
 
-def main(memory_bytes: int, cpu_seconds: int) -> None:
+def main(memory_bytes: int, cpu_seconds: int, mode: str) -> None:
+    if mode not in _MODES:
+        raise ValueError(f"unknown mode: {mode}")
     # -I leaves every project folder off the path.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.ingestion.pdf_limits import apply_limits
 
     apply_limits(memory_bytes, cpu_seconds)
     channel = _private_stdout()
-    channel.write(_reply(memory_bytes))
+    channel.write(_reply(memory_bytes, mode))
     channel.close()
 
 
 if __name__ == "__main__":
     try:
-        main(int(sys.argv[1]), int(sys.argv[2]))
+        main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
     except BaseException:  # nothing may reach the output; the exit code reports the failure
         os._exit(1)

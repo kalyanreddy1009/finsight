@@ -15,7 +15,11 @@ const KNOWN_MESSAGES: Readonly<Record<string, string>> = {
   PDF_READER_BUSY: "FinSight is still reading other statements. Wait a minute, then upload this one again.",
   PDF_READ_TIMEOUT:
     "This PDF took too long to read, so nothing was imported. Try once more, or upload the CSV from your bank instead.",
-  PDF_SCANNED: "This PDF is a scanned image, so its text cannot be read. Download the statement or a CSV from your bank instead.",
+  PDF_SCAN_MISMATCH:
+    "Some amounts in this scan do not add up with the running balance, so nothing was imported. Scan it again more sharply, or upload the CSV from your bank instead.",
+  PDF_SCAN_TOO_LONG: "A scanned statement can have at most 10 pages. Split it into shorter files, or upload the CSV from your bank instead.",
+  PDF_SCAN_UNREADABLE:
+    "This scan could not be read. Check that it is a sharp, upright SBI, HDFC, ICICI or Axis account statement, or upload the CSV from your bank instead.",
   PDF_UNKNOWN_LAYOUT:
     "This PDF is not a statement layout FinSight knows. It reads SBI, HDFC, ICICI and Axis account statements. Upload the CSV from your bank instead.",
   STATEMENT_KIND_MISMATCH: "A bank statement cannot be imported into a credit card account. Choose the bank account it belongs to.",

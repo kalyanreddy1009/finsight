@@ -186,7 +186,7 @@ def _existing_statement_id(conn: sqlite3.Connection, sha256_hex: str) -> str | N
 def _known_fingerprint(conn: sqlite3.Connection, account_id: str, parser_name: str) -> str | None:
     row = conn.execute(
         "SELECT layout_fingerprint FROM statements WHERE account_id = ? AND parser_name = ? "
-        "AND processing_status = 'APPROVED' "
+        "AND processing_status = 'APPROVED' AND read_from_scan = 0 "
         "ORDER BY statement_end_date DESC, approved_at DESC, id DESC LIMIT 1",
         (account_id, parser_name),
     ).fetchone()
@@ -348,6 +348,8 @@ def _stage_rows(
         status = _row_status(
             duplicate_of, row_emi, match, verified and reconciled, cat.confidence >= AUTO_APPROVE_CONFIDENCE
         )
+        if parsed.from_scan and status == "AUTO_APPROVED":
+            status = "PENDING_REVIEW"
         staged.append(
             _StagedRow(
                 c,
@@ -402,14 +404,14 @@ def _insert_statement(
         "INSERT INTO statements (id, account_id, statement_kind, original_filename, file_hash_sha256, "
         "layout_fingerprint, parser_name, parser_version, storage_path, statement_start_date, "
         "statement_end_date, opening_balance_minor, closing_balance_minor, computed_closing_minor, "
-        "reconciliation_diff_minor, balance_source, processing_status) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
+        "reconciliation_diff_minor, balance_source, read_from_scan, processing_status) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
         (
             statement_id, account_id, kind, filename, sha, parsed.layout_fingerprint, parsed.parser_name,
             parsed.parser_version, path, parsed.statement_start_date.isoformat(),
             parsed.statement_end_date.isoformat(), parsed.opening_balance_minor,
             parsed.closing_balance_minor, computed, computed - parsed.closing_balance_minor,
-            balance_source,
+            balance_source, int(parsed.from_scan),
         ),
     )  # fmt: skip
 
@@ -516,7 +518,9 @@ def store_parsed_statement(
     # Checked again: parsing may have taken a while, and the account or the imports may have changed.
     subtype = _check(conn, upload)
     account_id, sha = upload.account_id, upload.sha256_hex
-    verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
+    # A scan's measured column positions wobble between scans, so only the strict header match applies.
+    if not parsed.from_scan:
+        verify_layout(_known_fingerprint(conn, account_id, parsed.parser_name), parsed.layout_fingerprint)
     parsed, balance_source = _card_balances(
         subtype, parsed, upload.opening_outstanding_minor, upload.closing_outstanding_minor
     )
@@ -591,7 +595,7 @@ _SUMMARY_SQL = (
     "SELECT id, account_id, statement_kind, original_filename, parser_name, parser_version, "
     "statement_start_date, statement_end_date, opening_balance_minor, closing_balance_minor, "
     "computed_closing_minor, reconciliation_diff_minor, balance_source, processing_status, "
-    "uploaded_at, approved_at FROM statements WHERE id = ?"
+    "uploaded_at, approved_at, read_from_scan FROM statements WHERE id = ?"
 )
 
 
@@ -607,6 +611,7 @@ def get_review(conn: sqlite3.Connection, statement_id: str) -> StatementReview:
     ).fetchall()
     summary = dict(stmt)
     summary["balance_note"] = _BALANCE_NOTES.get(summary["balance_source"])
+    summary["read_from_scan"] = bool(summary["read_from_scan"])
     return StatementReview(summary, tuple(_row_dict(r) for r in rows), tuple(dict(e) for e in errors))
 
 

@@ -50,6 +50,7 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
             rows={state.data.rows}
             categories={categoryList}
             readOnly={state.data.statement.processing_status !== "REVIEW_REQUIRED"}
+            fromScan={state.data.statement.read_from_scan}
             actions={rowActions}
           />
           <CommitPanel

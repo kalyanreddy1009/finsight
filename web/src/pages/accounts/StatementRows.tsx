@@ -8,10 +8,11 @@ interface StatementRowsProps {
   rows: readonly StatementRow[];
   categories: readonly Category[];
   readOnly: boolean;
+  fromScan: boolean;
   actions: RowActions;
 }
 
-export function StatementRows({ rows, categories, readOnly, actions }: StatementRowsProps) {
+export function StatementRows({ rows, categories, readOnly, fromScan, actions }: StatementRowsProps) {
   const pending = rows.filter((row) => row.row_status === "PENDING_REVIEW").length;
   const approving = actions.progress !== null;
   return (
@@ -43,7 +44,14 @@ export function StatementRows({ rows, categories, readOnly, actions }: Statement
         ) : null}
         <ul className="accounts-list">
           {rows.map((row) => (
-            <StatementRowItem key={row.id} row={row} categories={categories} readOnly={readOnly} actions={actions} />
+            <StatementRowItem
+              key={row.id}
+              row={row}
+              categories={categories}
+              readOnly={readOnly}
+              fromScan={fromScan}
+              actions={actions}
+            />
           ))}
         </ul>
       </div>

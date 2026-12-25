@@ -140,6 +140,11 @@ def _parser_name(value: Any) -> str:
     return value
 
 
+def _boolean(value: Any) -> bool:
+    _require(type(value) is bool)
+    return value
+
+
 _PARSED_CHECKS: dict[str, Callable[[Any], Any]] = {
     "parser_name": _parser_name,
     "parser_version": _text,
@@ -151,12 +156,8 @@ _PARSED_CHECKS: dict[str, Callable[[Any], Any]] = {
     "closing_balance_minor": _integer,
     "layout_fingerprint": _text,
     "rows": _rows,
+    "from_scan": _boolean,
 }
-
-
-def _boolean(value: Any) -> bool:
-    _require(type(value) is bool)
-    return value
 
 
 _RESULT_CHECKS: dict[str, Callable[[Any], Any]] = {
