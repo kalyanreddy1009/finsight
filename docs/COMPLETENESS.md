@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 100 | 29 | 40 | 13 |
+| SPEC (architecture spec §1-§13) | 100 | 29 | 39 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -91,7 +91,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
 | SPEC-5.1.1 | Argon2id password hashing | Done | backend/app/core/security.py:14; backend/app/core/security.py:28; backend/tests/test_api_auth.py::test_password_is_stored_as_argon2id_only | |
-| SPEC-5.1.2 | Ed25519 or ECDSA device key registration | Not done | backend/app/api/auth_service.py:66 stores a placeholder key; `grep -rn -i "ed25519\|ecdsa" backend/app` finds nothing | |
+| SPEC-5.1.2 | Ed25519 or ECDSA device key registration | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … hardware keystore / biometric key storage". Owner decision, 2026-12-25: no device keys. Sign-in uses the password and per-device refresh tokens. |
 | SPEC-5.1.3 | Short-lived access tokens | Done | backend/app/core/security.py:17; backend/app/core/security.py:56 | 15 minutes. |
 | SPEC-5.1.4 | Refresh-token rotation with reuse detection | Done | backend/app/core/security.py:18; backend/tests/test_api_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_device | The token replaced last still works for 10 seconds and returns the same replacement, so a quick second reload stays signed in. |
 | SPEC-5.1.5 | Instant remote revocation of a device | Done | backend/app/api/v1/auth.py:178; backend/app/api/auth_service.py:89; backend/tests/test_api_auth.py::test_device_list_and_revoke_other_device | |
@@ -214,7 +214,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
-| SPEC-11.1 | `POST /auth/device-register` issues a device key and refresh token | Partial | backend/app/api/v1/auth.py:86; backend/app/api/v1/auth.py:106 | Replaced by `/auth/setup` and `/auth/login`. No device key (SPEC-5.1.2). |
+| SPEC-11.1 | `POST /auth/device-register` issues a device key and refresh token | Partial | backend/app/api/v1/auth.py:86; backend/app/api/v1/auth.py:106 | Replaced by `/auth/setup` and `/auth/login`. Device keys are out of scope (SPEC-5.1.2). |
 | SPEC-11.2 | `POST /auth/device-revoke` | Done | backend/app/api/v1/auth.py:178 | |
 | SPEC-11.3 | `GET /dashboard/summary` | Done | backend/app/api/v1/dashboard.py:10; backend/tests/test_api_dashboard.py::test_dashboard_numbers_for_a_known_ledger | |
 | SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Done | backend/app/api/v1/accounts.py:36; backend/tests/test_api_accounts.py::test_replay_with_same_key_returns_the_same_account_once | |
@@ -315,7 +315,6 @@ Backend
 - SPEC-7.1.8: stitch continuation lines in descriptions.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 - SPEC-2.2.1: statement-first onboarding.
-- SPEC-5.1.2: device public-key registration.
 
 AI
 - SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.

@@ -14,6 +14,8 @@ Decided 2026-12-23:
   (`backend/app/ai/tool_agent.py`), shared with the evaluation scripts and pinned by hash tests.
 - Equal reimbursable splits stay allowed. This deviates from spec §8.1 (`>=`): paying the whole bill on
   someone else's behalf is a real case. Recorded in `docs/COMPLETENESS.md` (SPEC-8.1.1).
+- Device keys (SPEC-5.1.2) are out of scope. Decided 2026-12-25: the project rules drop hardware key
+  storage, so sign-in stays with the password and per-device refresh tokens.
 - Statement fixtures are synthetic only. No real statements, ledgers or credentials enter the repository
   or any cloud service.
 
@@ -31,7 +33,7 @@ Decided 2026-12-23:
 | # | Milestone | Owns (COMPLETENESS IDs) | Depends on |
 |---|---|---|---|
 | M1 | Tool-calling assistant and prompt tuning | SPEC-5.12.1, SPEC-9.1.2, SPEC-3.1.9 | none |
-| M2 | Ledger and API completeness | SPEC-1.4.2, SPEC-2.1.4, SPEC-2.1.5, SPEC-2.1.13, SPEC-2.1.15, SPEC-4.1.2, SPEC-5.1.2, SPEC-5.2.1, SPEC-5.2.2, SPEC-5.3.1, SPEC-5.6.3, SPEC-5.8.2, SPEC-5.9.1, SPEC-5.10.1, SPEC-5.11.1, SPEC-6.2.5, SPEC-6.2.17, SPEC-7.1.4, SPEC-7.1.17, SPEC-11.4, SPEC-11.9, SPEC-11.12, SPEC-11.14 | none |
+| M2 | Ledger and API completeness | SPEC-1.4.2, SPEC-2.1.4, SPEC-2.1.5, SPEC-2.1.13, SPEC-2.1.15, SPEC-4.1.2, SPEC-5.2.1, SPEC-5.2.2, SPEC-5.3.1, SPEC-5.6.3, SPEC-5.8.2, SPEC-5.9.1, SPEC-5.10.1, SPEC-5.11.1, SPEC-6.2.5, SPEC-6.2.17, SPEC-7.1.4, SPEC-7.1.17, SPEC-11.4, SPEC-11.9, SPEC-11.12, SPEC-11.14 | none |
 | M3 | Statement ingestion: PDF, bank parsers, OCR, isolated worker | SPEC-2.1.2, SPEC-2.2.1, SPEC-3.1.5, SPEC-3.1.6, SPEC-4.1.3, SPEC-5.4.2, SPEC-7.1.3, SPEC-7.1.6, SPEC-7.1.7, SPEC-7.1.8, SPEC-12.1.3, SPEC-13.1.4, SPEC-13.3.1 | M2 (per-file keys) |
 | M4 | Wealth: CAS import, holdings, portfolio | SPEC-2.1.7, SPEC-6.2.15, SPEC-11.11, SPEC-13.3.7, SPEC-10.1.11 | M3 (PDF pipeline) |
 | M5 | AI expansion: ONNX categorizer, cloud provider with consent | SPEC-1.3.1, SPEC-1.3.2, SPEC-3.1.7, SPEC-5.6.2, SPEC-5.12.3, SPEC-6.2.8, SPEC-7.1.13, SPEC-9.1.3, SPEC-9.2.2, SPEC-9.2.3, SPEC-9.2.4, SPEC-10.1.13, SPEC-10.1.14, SPEC-11.13, SPEC-12.1.4 | M1, M2 |
