@@ -545,6 +545,7 @@ def test_migration_0014_keeps_the_dates_of_existing_bills(tmp_path: Path) -> Non
         "0015_category_rollups",
         "0016_scanned_statements",
         "0017_statement_account_numbers",
+        "0018_statement_discard_event",
     ]
     dates = conn.execute("SELECT next_expected_date FROM recurring_rules").fetchall()
     used = conn.execute("SELECT COUNT(*) FROM used_bill_payments").fetchone()

@@ -1,5 +1,6 @@
 import hashlib
 import os
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -364,3 +365,35 @@ def test_each_save_is_encrypted_under_a_different_data_key(store, store_root):
     # Assert
     assert first_key != second_key
     assert len(first_key) == 32
+
+
+def test_delete_removes_the_stored_document(store, store_root):
+    content = b"statement to discard"
+    path = store.save(content, _sha256_hex(content))
+
+    store.delete(path)
+
+    assert not (store_root / path).exists()
+
+
+def test_delete_of_a_missing_document_is_not_an_error(store):
+    store.delete(f"ab/{'a' * 64}.bin")
+
+
+def test_delete_refuses_a_path_outside_the_store(store):
+    with pytest.raises(ValueError):
+        store.delete("../outside.bin")
+
+
+def test_delete_failure_raises_store_error_without_the_path(store, store_root, monkeypatch):
+    content = b"statement that cannot be removed"
+    path = store.save(content, _sha256_hex(content))
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(DocumentStoreError) as raised:
+        store.delete(path)
+
+    assert path not in str(raised.value)

@@ -104,6 +104,16 @@ class DocumentStore:
             raise DocumentStoreError("stored document hash does not match")
         return plaintext
 
+    def delete(self, relative_path: str) -> None:
+        """Removes a stored document; one that is already gone is not an error."""
+        path = self._resolve_inside_root(relative_path)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise DocumentStoreError("stored document could not be removed") from exc
+
     def _encrypt_current(self, content: bytes, sha256_hex: str) -> bytes:
         aad = sha256_hex.encode("ascii")
         data_key = os.urandom(DATA_KEY_BYTES)

@@ -19,7 +19,7 @@ from app.api.errors import ApiError, not_found, unauthorized
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
 from app.finance import pdf_passwords
-from app.ingestion import pipeline, statement_commit
+from app.ingestion import pipeline, statement_commit, statement_discard
 from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
 from app.ingestion.document_store import KEY_BYTES, DocumentStore
@@ -236,6 +236,19 @@ async def upload_statement(
     return ok({**asdict(result), "pdf_password_saved": False})
 
 
+@router.delete("/{statement_id}")
+async def discard_statement_endpoint(
+    statement_id: str, conn: Conn, settings: SettingsDep, _: DeviceId
+) -> dict:
+    try:
+        statement_discard.discard_statement(conn, statement_id, document_store=_document_store(settings))
+    except pipeline.StatementNotFoundError:
+        raise not_found("Statement") from None
+    except statement_discard.StatementNotDiscardableError as exc:
+        raise ApiError(409, "STATEMENT_COMMITTED", str(exc)) from None
+    return ok({"deleted": True})
+
+
 @router.get("/{statement_id}/review")
 async def review_statement(statement_id: str, conn: Conn, _: DeviceId) -> dict:
     try:
@@ -275,6 +288,8 @@ async def commit_statement_endpoint(
         raise ApiError(409, "STATEMENT_NOT_RECONCILED", str(exc)) from None
     except statement_commit.StatementOutOfOrderError as exc:
         raise ApiError(409, "STATEMENT_OUT_OF_ORDER", str(exc)) from None
+    except statement_commit.StatementAccountConflictError as exc:
+        raise ApiError(409, "ACCOUNT_NUMBER_MISMATCH", str(exc)) from None
     except ValueError as exc:
         raise ApiError(422, "VALIDATION_ERROR", str(exc)) from None
     if result.already_committed:
