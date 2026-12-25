@@ -161,3 +161,67 @@ def test_an_allocation_warning_refuses_the_file(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(StatementParseError, match="^PDF_TOO_COMPLEX"):
         extract_pages(content)
+
+
+def _picture(page: fitz.Page, rect: fitz.Rect) -> None:
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20))
+    pixmap.clear_with(128)
+    page.insert_image(rect, pixmap=pixmap, keep_proportion=False)
+
+
+def _one_page(draw) -> bytes:
+    doc = fitz.open()
+    try:
+        page = doc.new_page(width=595, height=842)
+        draw(page)
+        return doc.tobytes()
+    finally:
+        doc.close()
+
+
+def test_a_full_image_over_text_is_a_scan():
+    def draw(page: fitz.Page) -> None:
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+        _picture(page, page.rect)
+
+    assert _code(_one_page(draw)) == "PDF_SCANNED"
+
+
+def test_a_full_image_with_invisible_text_is_a_scan():
+    def draw(page: fitz.Page) -> None:
+        _picture(page, page.rect)
+        page.insert_text((30, 100), SENTENCE, fontsize=8, render_mode=3)
+
+    assert _code(_one_page(draw)) == "PDF_SCANNED"
+
+
+def test_a_full_background_image_drawn_before_text_is_read_as_text():
+    def draw(page: fitz.Page) -> None:
+        _picture(page, page.rect)
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+
+    assert extract_pages(_one_page(draw))[0].lines
+
+
+def test_a_small_logo_after_text_is_read_as_text():
+    def draw(page: fitz.Page) -> None:
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+        _picture(page, fitz.Rect(30, 30, 90, 70))
+
+    assert extract_pages(_one_page(draw))[0].lines
+
+
+def test_a_rotated_scanned_page_is_a_scan():
+    def draw(page: fitz.Page) -> None:
+        page.set_rotation(90)
+        _picture(page, page.rect)
+
+    assert _code(_one_page(draw)) == "PDF_SCANNED"
+
+
+def test_a_rotated_text_page_is_still_refused_as_rotated():
+    def draw(page: fitz.Page) -> None:
+        page.set_rotation(90)
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+
+    assert _code(_one_page(draw)) == "PDF_ROTATED_PAGE"
