@@ -62,7 +62,9 @@ _AMOUNT = re.compile(r"([-~]?)(\d{1,2}(?:[.,]\d{2})*[.,]\d{3}|\d{1,3})[.,](\d{2}
 _UPI = re.compile(r"^UP[I1l|]?[V/]?/?(?=(?:DR|CR)/\d)")
 _PAGE_COUNTER = re.compile(r"page ?(\d+) ?of ?(\d+)", re.IGNORECASE)
 _CHEQUE = re.compile(r"\bChg\b")  # "Chq" in a column header
-_GLUED_DATE = re.compile(r"\b(\d{1,2}) ?([A-Z][a-z]{2}) ?(\d{4})\b")
+_GLUED_DATE = re.compile(
+    r"(?<!\d)(\d{1,2}) ?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ?(\d{4})(?!\d)"
+)
 
 onnxruntime.disable_telemetry_events()
 cv2.setNumThreads(1)  # the readers already run side by side
@@ -169,7 +171,7 @@ def clean_text(text: str) -> str:
     numeric = _NUMERIC.fullmatch(text) is not None
     if numeric:
         text = _SPACED_SEPARATOR.sub(r"\1", text)
-    return " ".join(_clean_word(word, numeric) for word in _GLUED_DATE.sub(r"\1 \2 \3", text).split())
+    return " ".join(_clean_word(word, numeric) for word in _GLUED_DATE.sub(r" \1 \2 \3", text).split())
 
 
 def _clean_word(word: str, numeric: bool) -> str:
