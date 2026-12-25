@@ -58,6 +58,7 @@ class PdfPage:
     height: float
     lines: tuple[TextLine, ...]
     image_share: float = 0.0  # fraction of the page area covered by images
+    unread: tuple[float, ...] = ()  # heights at which a scan shows text that could not be read
 
 
 def group_lines(words: list[Word]) -> tuple[TextLine, ...]:
@@ -85,8 +86,21 @@ def _is_scan(page: fitz.Page, words: list[tuple], images: list[dict]) -> bool:
         return False
     if sum(len(word[4]) for word in words) < MIN_PAGE_CHARS:
         return True
-    covered = _image_share(page, images) > _SCAN_IMAGE_SHARE
-    return covered and any(span["type"] == _INVISIBLE_TEXT for span in page.get_texttrace())
+    if _image_share(page, images) <= _SCAN_IMAGE_SHARE:
+        return False
+    hidden = any(s["type"] == _INVISIBLE_TEXT or s["opacity"] == 0 for s in page.get_texttrace())
+    return hidden or _is_painted_over(page)
+
+
+def _is_painted_over(page: fitz.Page) -> bool:
+    """Whether a large image is drawn after text, which it then hides."""
+    text_drawn = False
+    for kind, bbox in page.get_bboxlog():
+        text_drawn = text_drawn or kind.endswith("-text")
+        large = abs(fitz.Rect(bbox) & page.rect) > _SCAN_IMAGE_SHARE * abs(page.rect)
+        if text_drawn and kind == "fill-image" and large:
+            return True
+    return False
 
 
 def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
