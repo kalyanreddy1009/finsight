@@ -193,8 +193,7 @@ async def upload_statement(
     )
     saved_now = False
     if remember_pdf_password and typed is not None and vault is not None and needs_password(content):
-        pdf_passwords.save_encrypted(conn, account_id, vault.encrypt_password_rule(typed))
-        saved_now = True
+        saved_now = pdf_passwords.save_encrypted(conn, account_id, vault.encrypt_password_rule(typed))
     return ok({**asdict(result), "pdf_password_saved": saved_now})
 
 

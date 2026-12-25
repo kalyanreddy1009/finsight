@@ -5,10 +5,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import fitz
 import pytest
 
 from app.ingestion.document_store import DocumentStore
 from tests.api_helpers import API, ApiEnv, build_env, key
+from tests.pdf_damage import compress, cut_page_data
 from tests.statement_pdfs import StatementSpec, make_statement_pdf, sample_rows
 
 START, END = date(2026, 1, 1), date(2026, 1, 31)
@@ -303,3 +305,59 @@ def test_stored_document_is_the_original_locked_bytes(env: ApiEnv) -> None:
     )[0]
     store = DocumentStore(Path(env.settings.docs_dir), bytes.fromhex("ab" * 32))
     assert store.load(row["storage_path"], row["file_hash_sha256"]) == locked
+
+
+def test_damaged_locked_upload_with_the_right_password_stages_and_saves_nothing(env: ApiEnv) -> None:
+    account_id = env.account("ICICI")
+    damaged = cut_page_data(compress(_pdf("ICICI"), PASSWORD), 128)
+
+    response = _upload(env, account_id, damaged, pdf_password=PASSWORD, remember_pdf_password="true")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "PDF_UNREADABLE"
+    assert _saved_column(env, account_id) is None
+    assert env.client.get(f"{API}/statements").json()["data"] == []
+
+
+def test_unlocked_file_no_parser_knows_saves_no_password(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    with fitz.open() as doc:
+        doc.new_page().insert_text(
+            (72, 72), "A letter that is not a bank statement at all, only plain words."
+        )
+        letter = doc.tobytes()
+
+    response = _upload(
+        env, account_id, compress(letter, PASSWORD), pdf_password=PASSWORD, remember_pdf_password="true"
+    )
+
+    assert response.status_code == 422, response.text
+    assert not response.json()["error"]["code"].startswith("PDF_PASSWORD")
+    assert _saved_column(env, account_id) is None
+
+
+def test_closing_an_account_forgets_its_password_for_good(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+    assert _saved_column(env, account_id) is not None
+
+    closed = env.client.patch(
+        f"{API}/accounts/{account_id}", json={"is_active": False}, headers={"If-Match": '"1"'}
+    )
+    late = _upload(env, account_id, _locked(seed=5), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    assert closed.status_code == 200, closed.text
+    assert _saved_column(env, account_id) is None
+    assert late.status_code != 201 or late.json()["data"]["pdf_password_saved"] is False
+
+
+def test_editing_an_open_account_keeps_its_password(env: ApiEnv) -> None:
+    account_id = env.account("HDFC")
+    _upload(env, account_id, _locked(), pdf_password=PASSWORD, remember_pdf_password="true")
+
+    renamed = env.client.patch(
+        f"{API}/accounts/{account_id}", json={"name": "Salary"}, headers={"If-Match": '"1"'}
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert _pdf_password_status(env, account_id).json()["data"] == {"saved": True}

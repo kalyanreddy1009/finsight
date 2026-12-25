@@ -18,12 +18,15 @@ def has_saved(conn: sqlite3.Connection, account_id: str) -> bool | None:
     return None if row is None else bool(row[0])
 
 
-def save_encrypted(conn: sqlite3.Connection, account_id: str, encrypted_hex: str) -> None:
+def save_encrypted(conn: sqlite3.Connection, account_id: str, encrypted_hex: str) -> bool:
+    """False when nothing was saved because the account is closed or missing."""
     # Does not touch accounts.version: the password is not part of the account record.
     with transaction(conn):
-        conn.execute(
-            "UPDATE accounts SET encrypted_pdf_password = ? WHERE id = ?", (encrypted_hex, account_id)
+        cursor = conn.execute(
+            "UPDATE accounts SET encrypted_pdf_password = ? WHERE id = ? AND is_active = 1",
+            (encrypted_hex, account_id),
         )
+        return cursor.rowcount > 0
 
 
 def forget(conn: sqlite3.Connection, account_id: str) -> bool:

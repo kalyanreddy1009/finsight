@@ -176,3 +176,13 @@ def test_error_messages_never_contain_the_password() -> None:
         assert canary not in repr(refused.value)
         assert refused.value.__cause__ is None
         assert refused.value.__context__ is None or refused.value.__suppress_context__
+
+
+def test_password_with_a_nul_character_is_refused() -> None:
+    # The PDF library stops reading a password at NUL, so "right" + NUL + anything would open the file.
+    locked = _pdf(password=PASSWORD)
+
+    with pytest.raises(StatementParseError) as refused:
+        StatementUnlocker(_vault(), typed=PASSWORD + "\0junk", saved_hex=None)(locked)
+
+    assert _code(refused.value) == "PDF_PASSWORD_WRONG"

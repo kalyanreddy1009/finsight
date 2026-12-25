@@ -179,6 +179,8 @@ def update_account(
         conn.execute(
             "UPDATE accounts SET name = ?, institution = ?, credit_limit_minor = ?, billing_day = ?, "
             "due_day = ?, is_liquid = ?, is_active = ?, version = version + 1, "
+            # A closed account has no further statements, so its saved PDF password is forgotten.
+            "encrypted_pdf_password = CASE WHEN ? THEN encrypted_pdf_password END, "
             "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
             (
                 merged["name"],
@@ -187,6 +189,7 @@ def update_account(
                 merged["billing_day"],
                 merged["due_day"],
                 merged["is_liquid"],
+                merged["is_active"],
                 merged["is_active"],
                 account_id,
             ),

@@ -80,9 +80,7 @@ def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
     return PdfPage(number, page.rect.width, page.rect.height, lines, share), len(words)
 
 
-def _check_document(doc: fitz.Document, max_pages: int) -> None:
-    if doc.needs_pass:
-        raise StatementParseError("PDF_PASSWORD_REQUIRED: the file needs a password to open")
+def check_document(doc: fitz.Document, max_pages: int = MAX_PAGES) -> None:
     # A repaired file may have silently lost pages or rows.
     if doc.is_repaired:
         raise StatementParseError("PDF_UNREADABLE: the file is damaged")
@@ -92,11 +90,29 @@ def _check_document(doc: fitz.Document, max_pages: int) -> None:
         raise StatementParseError(f"PDF_TOO_MANY_PAGES: more than {max_pages} pages")
 
 
+def check_page_data(doc: fitz.Document, page_count: int | None = None) -> None:
+    """Refuses damaged page data, which MuPDF would cut short and read as a page with fewer rows.
+
+    Only the streams that draw text are decoded, so its harmless warnings about fonts do not count.
+    """
+    streams: set[int] = set()
+    for page in doc.pages(0, page_count):
+        streams.update(page.get_contents())
+        streams.update(form[0] for form in page.get_xobjects())
+    fitz.TOOLS.reset_mupdf_warnings()
+    for xref in streams - {0}:
+        doc.xref_stream(xref)
+    if fitz.TOOLS.mupdf_warnings():
+        raise StatementParseError("PDF_UNREADABLE: the file is damaged")
+
+
 @contextmanager
 def _open_document(content: bytes, max_pages: int) -> Iterator[fitz.Document]:
     try:
         with fitz.open(stream=content, filetype="pdf") as doc:
-            _check_document(doc, max_pages)
+            if doc.needs_pass:
+                raise StatementParseError("PDF_PASSWORD_REQUIRED: the file needs a password to open")
+            check_document(doc, max_pages)
             yield doc
             if doc.is_repaired:
                 raise StatementParseError("PDF_UNREADABLE: the file is damaged")
@@ -108,6 +124,7 @@ def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, 
     pages: list[PdfPage] = []
     total = 0
     with _open_document(content, max_pages) as doc:
+        check_page_data(doc)
         for number, source in enumerate(doc, start=1):
             page, words = _read_page(source, number)
             total += words
@@ -119,4 +136,5 @@ def extract_pages(content: bytes, max_pages: int = MAX_PAGES) -> tuple[PdfPage, 
 
 def extract_first_page(content: bytes) -> PdfPage:
     with _open_document(content, MAX_PAGES) as doc:
+        check_page_data(doc, 1)
         return _read_page(doc[0], 1)[0]
