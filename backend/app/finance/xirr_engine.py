@@ -6,7 +6,16 @@ approximate: it needs fractional powers, which have no exact value.
 
 from collections.abc import Sequence
 from datetime import date, datetime
-from decimal import ROUND_HALF_EVEN, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
+from decimal import (
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
+from itertools import pairwise
 
 # Enough digits for 64-bit amounts discounted over decades near the lower rate bound.
 _PRECISION = 50
@@ -20,7 +29,9 @@ _RATE_UPPER_BOUND = Decimal(100)
 _NEWTON_TOLERANCE = Decimal("1e-10")
 _BISECTION_TOLERANCE = Decimal("1e-12")
 _BISECTION_MAX_ITERATIONS = 500
-# The solver's own error is far below this step, so an exact half basis point is seen as one.
+_SCAN_POINTS = 64
+# The solver's own error is far below this step. Rounding to it first makes an exact half basis point count
+# as a tie; so does a rate within half a step of one.
 _RATE_STEP = Decimal("1e-10")
 _ARITHMETIC_ERRORS = (Overflow, DivisionByZero, InvalidOperation)
 
@@ -56,8 +67,7 @@ def _newton_raphson(flows: Sequence[Flow], max_iterations: int) -> Decimal | Non
     return None
 
 
-def _bisection(flows: Sequence[Flow]) -> Decimal | None:
-    lower, upper = _RATE_LOWER_BOUND, _RATE_UPPER_BOUND
+def _bisection(flows: Sequence[Flow], lower: Decimal, upper: Decimal) -> Decimal | None:
     lower_value, _ = _npv_and_derivative(lower, flows)
     upper_value, _ = _npv_and_derivative(upper, flows)
     if lower_value == 0:
@@ -76,6 +86,41 @@ def _bisection(flows: Sequence[Flow]) -> Decimal | None:
         else:
             upper = middle
     return (lower + upper) / 2
+
+
+def _scan(flows: Sequence[Flow]) -> Decimal | None:
+    """The lowest root found between neighbouring rates of a grid spaced evenly in ln(1 + rate).
+
+    Flows that change sign more than once can have several roots, so the two bounds can agree in sign
+    around a pair of them. Roots closer together than a grid step can be missed.
+    """
+    low, high = (_ONE + _RATE_LOWER_BOUND).ln(), (_ONE + _RATE_UPPER_BOUND).ln()
+    step = (high - low) / _SCAN_POINTS
+    inner = [(low + step * point).exp() - _ONE for point in range(1, _SCAN_POINTS)]
+    for lower, upper in pairwise([_RATE_LOWER_BOUND, *inner, _RATE_UPPER_BOUND]):
+        rate = _bisection(flows, lower, upper)
+        if rate is not None:
+            return rate
+    return None
+
+
+def _solve(flows: Sequence[Flow], max_iterations: int) -> Decimal | None:
+    rate = _newton_raphson(flows, max_iterations)
+    if rate is None:
+        rate = _bisection(flows, _RATE_LOWER_BOUND, _RATE_UPPER_BOUND)
+    sign_changes = sum((before > 0) != (after > 0) for (before, _), (after, _) in pairwise(flows))
+    # One sign change means at most one root, so the bounds have already settled it.
+    if rate is None and sign_changes > 1:
+        rate = _scan(flows)
+    return rate
+
+
+def _net_by_day(cashflows: list[tuple[date, int]]) -> list[tuple[date, int]]:
+    """One total per day in date order, without the days that come to zero: they fit every rate."""
+    totals: dict[date, int] = {}
+    for day, amount in cashflows:
+        totals[day] = totals.get(day, 0) + amount
+    return sorted((day, amount) for day, amount in totals.items() if amount != 0)
 
 
 def _validate_cashflows(cashflows: list[tuple[date, int]]) -> None:
@@ -97,23 +142,21 @@ def compute_portfolio_xirr(cashflows: list[tuple[date, int]], max_iterations: in
     over dated cashflows [(date, signed_amount_minor)]: investments are negative and the
     current portfolio valuation is positive.
 
-    Returns None when there are fewer than 2 cashflows, when the amounts do not contain
-    both a positive and a negative value, when every cashflow is on one day (no time passed, so
-    there is no yearly rate), or when no root exists in the rate interval.
+    Cashflows on the same day are added up first. Returns None when the daily totals do not contain
+    both a positive and a negative value (fewer than 2 cashflows, or no time passed between them),
+    or when no root is found between -99.99% and 10000%. Cashflows that change direction more than
+    once can have several valid rates; the one Newton-Raphson reaches from 12% is returned, else
+    the lowest one found.
     The input list is not modified.
     """
     _validate_cashflows(cashflows)
-    amounts = [amount for _, amount in cashflows]
-    if not (any(amount > 0 for amount in amounts) and any(amount < 0 for amount in amounts)):
+    daily = _net_by_day(cashflows)
+    if not (any(amount > 0 for _, amount in daily) and any(amount < 0 for _, amount in daily)):
         return None
-    first_day = min(day for day, _ in cashflows)
-    if all(day == first_day for day, _ in cashflows):
-        return None
+    first_day = daily[0][0]
 
-    with localcontext() as context:
-        context.prec = _PRECISION
-        flows = [(amount, Decimal((day - first_day).days) / _DAYS_PER_YEAR) for day, amount in cashflows]
-        rate = _newton_raphson(flows, max_iterations)
-        if rate is None:
-            rate = _bisection(flows)
+    # A fresh context, so the caller's decimal settings cannot change the result.
+    with localcontext(Context(prec=_PRECISION, rounding=ROUND_HALF_EVEN)):
+        flows = [(amount, Decimal((day - first_day).days) / _DAYS_PER_YEAR) for day, amount in daily]
+        rate = _solve(flows, max_iterations)
         return None if rate is None else _to_basis_points(rate)

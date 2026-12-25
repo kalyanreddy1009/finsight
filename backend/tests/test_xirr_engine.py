@@ -1,6 +1,6 @@
 import ast
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
@@ -92,6 +92,47 @@ def test_money_in_and_out_on_one_day_has_no_yearly_rate():
 
     assert compute_portfolio_xirr([(same_day, -100_00), (same_day, 100_00)]) is None
     assert compute_portfolio_xirr([(same_day, -100_00), (same_day, 110_00)]) is None
+
+
+@pytest.mark.parametrize(
+    "amounts",
+    [
+        [(1, -100), (1, 100), (2, 0)],
+        [(1, 0), (2, -100), (2, 100)],
+        [(1, -100), (1, 100), (2, -50), (2, 50)],
+    ],
+)
+def test_days_that_net_to_zero_do_not_look_like_a_total_loss(amounts: list[tuple[int, int]]):
+    cashflows = [(date(2024 + year, 1, 1), amount) for year, amount in amounts]
+
+    assert compute_portfolio_xirr(cashflows) is None
+
+
+def test_zero_amounts_and_split_days_do_not_change_the_rate():
+    plain = [(date(2025, 1, 1), -100_000), (date(2026, 1, 1), 110_000)]
+    noisy = [(date(2020, 1, 1), 0), (date(2025, 1, 1), -60_000), (date(2025, 1, 1), -40_000), plain[1]]
+
+    assert compute_portfolio_xirr(noisy) == compute_portfolio_xirr(plain) == 1000
+
+
+def test_two_roots_with_equal_signs_at_both_bounds_return_the_lower_one():
+    # The rates -80% and -90% both solve this, and Newton-Raphson from 12% reaches neither.
+    cashflows = [(date(2025, 1, 1), -10_000), (date(2026, 1, 1), 3_000), (date(2027, 1, 1), -200)]
+
+    assert compute_portfolio_xirr(cashflows) == -9000
+
+
+def test_several_sign_changes_without_a_root_return_none():
+    cashflows = [(date(2025, 1, 1), -10_000), (date(2026, 1, 1), 1_000), (date(2027, 1, 1), -10_000)]
+
+    assert compute_portfolio_xirr(cashflows) is None
+
+
+def test_result_does_not_depend_on_the_callers_decimal_context():
+    cashflows = [(date(2025, 1, 1), -10_000), (date(2026, 1, 1), 11_000)]
+
+    with localcontext(Context(prec=3, Emax=20, traps=[Inexact])):
+        assert compute_portfolio_xirr(cashflows) == 1000
 
 
 def test_near_total_loss_uses_the_bisection_fallback():
