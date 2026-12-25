@@ -9,7 +9,7 @@ import re
 import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from app.ingestion.pdf_text import (
     Word,
     group_lines,
     open_document,
+    page_area,
     take_warnings,
 )
 
@@ -61,7 +62,8 @@ _SPACED_SEPARATOR = re.compile(r"(?<=\d) *([.,]) *(?=\d)")
 _AMOUNT = re.compile(r"([-~]?)(\d{1,2}(?:[.,]\d{2})*[.,]\d{3}|\d{1,3})[.,](\d{2})([DC]r\.?)?", re.IGNORECASE)
 _UPI = re.compile(r"^UP[I1l|]?[V/]?/?(?=(?:DR|CR)/\d)")
 _PAGE_COUNTER = re.compile(r"page ?(\d+) ?of ?(\d+)", re.IGNORECASE)
-_CHEQUE = re.compile(r"\bChg\b")  # "Chq" in a column header
+# "Chq" in a column header; in a row "Chg" is a charge.
+_CHEQUE = re.compile(r"^Chg(?=[./ ]*(?:Ref|No)\D*$)|^Chg$")
 _GLUED_DATE = re.compile(
     r"(?<!\d)(\d{1,2}) ?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ?(\d{4})(?!\d)"
 )
@@ -123,7 +125,7 @@ class _Recogniser:
 
 
 def _draw(page: fitz.Page, number: int) -> np.ndarray:
-    allowed = page.rect + (-_OVERHANG, -_OVERHANG, _OVERHANG, _OVERHANG)
+    allowed = page_area(page) + (-_OVERHANG, -_OVERHANG, _OVERHANG, _OVERHANG)
     if any(not allowed.contains(fitz.Rect(image["bbox"])) for image in page.get_image_info()):
         raise StatementParseError(f"PDF_SCAN_UNREADABLE: the image of page {number} is cut off")
     take_warnings()
@@ -204,10 +206,12 @@ def _ruled_lines(ink: np.ndarray, length: int) -> np.ndarray:
 
 
 def unread_ink(image: np.ndarray, boxes: Sequence[_Box]) -> list[np.ndarray]:
-    """Points where the page shows rows of letters, however faint, that no box covers.
+    """Points where the page shows rows of letters, however faint, that no box covers; top to bottom.
 
     The detector says nothing about text it did not find, and a lost last row upsets no balance.
     """
+    if not boxes:
+        return []
     grey = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (0, 0), 1.5)
     height = float(np.median([np.hypot(*(b.corners[3] - b.corners[0])) for b in boxes]))
     reach = int(height) * 2 + 1
@@ -222,24 +226,30 @@ def unread_ink(image: np.ndarray, boxes: Sequence[_Box]) -> list[np.ndarray]:
         grown = box.corners + np.sign(box.corners - middle) * height * 0.3
         cv2.fillPoly(ink, [grown.astype(np.int32)], 0)
     _, _, stats, centres = cv2.connectedComponentsWithStats(ink)
-    letters = [
-        (centre, stat[cv2.CC_STAT_WIDTH])
-        for stat, centre in zip(stats[1:], centres[1:], strict=True)
-        if _LETTER_HEIGHT[0] * height <= stat[cv2.CC_STAT_HEIGHT] <= _LETTER_HEIGHT[1] * height
-        and stat[cv2.CC_STAT_WIDTH] <= _LONGEST_LETTERS * height
-    ]
+    heights, widths = stats[1:, cv2.CC_STAT_HEIGHT], stats[1:, cv2.CC_STAT_WIDTH]
+    letters = (
+        (heights >= _LETTER_HEIGHT[0] * height)
+        & (heights <= _LETTER_HEIGHT[1] * height)
+        & (widths <= _LONGEST_LETTERS * height)
+    )
+    centres, widths = centres[1:][letters], widths[letters]
+    order = np.argsort(centres[:, 1])
+    centres, widths = centres[order], widths[order]
+    # Only the shapes level with a letter are compared with it: dotted paper has thousands of them.
+    first = np.searchsorted(centres[:, 1], centres[:, 1] - height / 2, "right")
+    last = np.searchsorted(centres[:, 1], centres[:, 1] + height / 2, "left")
     found = []
-    for centre, _ in letters:
-        near = [
-            w for c, w in letters if abs(c[1] - centre[1]) < height / 2 and abs(c[0] - centre[0]) < 5 * height
-        ]
-        if sum(near) >= _LETTERS_IN_A_ROW * height:
+    for centre, start, end in zip(centres, first, last, strict=True):
+        near = np.abs(centres[start:end, 0] - centre[0]) < 5 * height
+        if widths[start:end][near].sum() >= _LETTERS_IN_A_ROW * height:
             found.append(centre)
     return found
 
 
-def to_page(boxes: Sequence[_Box], number: int, width: int, height: int) -> PdfPage:
-    """The recognised pieces as an upright page of A4 size."""
+def to_page(
+    boxes: Sequence[_Box], number: int, width: int, height: int, missed: Sequence[np.ndarray] = ()
+) -> PdfPage:
+    """The recognised pieces as an upright page of A4 size; ``missed`` are points no box covers."""
     if not any(box.text for box in boxes):
         raise StatementParseError(f"PDF_SCAN_UNREADABLE: no text was recognised on page {number}")
     tilt = _tilt(boxes)
@@ -248,7 +258,8 @@ def to_page(boxes: Sequence[_Box], number: int, width: int, height: int) -> PdfP
     turn = np.array([[math.cos(tilt), math.sin(tilt)], [-math.sin(tilt), math.cos(tilt)]])
     scale = PAGE_POINTS / max(width, height)
     words = [word for box in boxes for word in _words(box, turn, scale)]
-    unread = tuple(float((turn @ box.corners.mean(axis=0))[1] * scale) for box in boxes if not box.text)
+    points = [*(box.corners.mean(axis=0) for box in boxes if not box.text), *missed]
+    unread = tuple(float((turn @ point)[1] * scale) for point in points)
     return PdfPage(number, width * scale, height * scale, group_lines(words), unread=unread)
 
 
@@ -264,9 +275,6 @@ def read_scanned_pages(
         for number, source in enumerate(doc, start=1):
             image = _draw(source, number)
             boxes = recognise(image, pool)
-            page = to_page(boxes, number, image.shape[1], image.shape[0])
-            missed = tuple(
-                float(point[1]) * PAGE_POINTS / max(image.shape[:2]) for point in unread_ink(image, boxes)
-            )
-            pages.append(replace(page, unread=page.unread + missed))
+            height, width = image.shape[:2]
+            pages.append(to_page(boxes, number, width, height, unread_ink(image, boxes)))
     return tuple(pages)

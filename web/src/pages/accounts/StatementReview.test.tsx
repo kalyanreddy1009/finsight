@@ -425,7 +425,7 @@ describe("statement review read from a scan", () => {
 
 describe("statement review scan confirmation", () => {
   const CHECK_LABEL =
-    "The rows, the opening balance of ₹1,000.00 and the closing balance of ₹1,500.00 match the original.";
+    "Every row (1 in total) and the closing balance of ₹1,500.00 match the original, and so does the opening balance of ₹1,000.00 if it is printed.";
   const CONFIRM_HINT = "Confirm the scan check above first.";
 
   function renderScan(rows: StatementRow[], overrides: Partial<ReviewStatement> = {}) {

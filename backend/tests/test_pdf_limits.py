@@ -203,7 +203,7 @@ runpy.run_path({str(WORKER_PATH)!r}, run_name="__main__")
     request = encode_request(ReadRequest(_statement(), "s.pdf", None, False))
 
     result = subprocess.run(
-        [sys.executable, "-I", "-W", "ignore", str(script), str(LIMIT), "30"],
+        [sys.executable, "-I", "-W", "ignore", str(script), str(LIMIT), "30", "text"],
         input=request,
         capture_output=True,
         timeout=60,

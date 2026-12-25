@@ -53,6 +53,7 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
           />
           <ScanCheck
             statement={state.data.statement}
+            rowCount={state.data.rows.length}
             checked={scanChecked}
             onCheckedChange={(checked) => setCheckedStatementId(checked ? statementId : null)}
           />

@@ -11,12 +11,13 @@ export function isScanUnderReview(statement: ReviewStatement): boolean {
 
 interface ScanCheckProps {
   statement: ReviewStatement;
+  rowCount: number;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
 }
 
 // Shown between the summary and the rows, only for a scan under review.
-export function ScanCheck({ statement, checked, onCheckedChange }: ScanCheckProps) {
+export function ScanCheck({ statement, rowCount, checked, onCheckedChange }: ScanCheckProps) {
   if (!isScanUnderReview(statement)) {
     return null;
   }
@@ -29,7 +30,7 @@ export function ScanCheck({ statement, checked, onCheckedChange }: ScanCheckProp
           <p>{SCAN_NOTICE}</p>
         </div>
         <label className="switch-row">
-          {`The rows, the opening balance of ${opening} and the closing balance of ${closing} match the original.`}
+          {`Every row (${rowCount} in total) and the closing balance of ${closing} match the original, and so does the opening balance of ${opening} if it is printed.`}
           <input
             type="checkbox"
             role="switch"

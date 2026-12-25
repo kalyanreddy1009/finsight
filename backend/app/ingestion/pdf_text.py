@@ -71,9 +71,15 @@ def group_lines(words: list[Word]) -> tuple[TextLine, ...]:
     return tuple(TextLine(tuple(sorted(group, key=lambda w: w.x0))) for group in groups)
 
 
+def page_area(page: fitz.Page) -> fitz.Rect:
+    """The page as its images are placed on it: before a sideways page is turned for display."""
+    return (page.rect * page.derotation_matrix).normalize()
+
+
 def _image_share(page: fitz.Page, images: list[dict]) -> float:
-    covered = sum(abs(fitz.Rect(image["bbox"]) & page.rect) for image in images)
-    return min(covered / abs(page.rect), 1.0)
+    area = page_area(page)
+    covered = sum(abs(fitz.Rect(image["bbox"]) & area) for image in images)
+    return min(covered / abs(area), 1.0)
 
 
 def _amounts(words: list[tuple]) -> Counter[str]:
@@ -89,18 +95,20 @@ def _is_scan(page: fitz.Page, words: list[tuple], images: list[dict]) -> bool:
     if _image_share(page, images) <= _SCAN_IMAGE_SHARE:
         return False
     hidden = any(s["type"] == _INVISIBLE_TEXT or s["opacity"] == 0 for s in page.get_texttrace())
-    return hidden or _is_painted_over(page)
+    return hidden or _is_painted_over(page, images)
 
 
-def _is_painted_over(page: fitz.Page) -> bool:
-    """Whether a large image is drawn after text, which it then hides."""
+def _is_painted_over(page: fitz.Page, images: list[dict]) -> bool:
+    """Whether images, one or in strips, are drawn over text and hide it; a see-through watermark does not."""
+    see_through = {tuple(image["bbox"]) for image in images if image["has-mask"]}
+    area = page_area(page)
     text_drawn = False
+    covered = 0.0
     for kind, bbox in page.get_bboxlog():
         text_drawn = text_drawn or kind.endswith("-text")
-        large = abs(fitz.Rect(bbox) & page.rect) > _SCAN_IMAGE_SHARE * abs(page.rect)
-        if text_drawn and kind == "fill-image" and large:
-            return True
-    return False
+        if text_drawn and kind == "fill-image" and tuple(bbox) not in see_through:
+            covered += abs(fitz.Rect(bbox) & area)
+    return covered > _SCAN_IMAGE_SHARE * abs(area)
 
 
 def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:

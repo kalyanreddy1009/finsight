@@ -225,3 +225,24 @@ def test_a_rotated_text_page_is_still_refused_as_rotated():
         page.insert_text((30, 100), SENTENCE, fontsize=8)
 
     assert _code(_one_page(draw)) == "PDF_ROTATED_PAGE"
+
+
+def test_a_see_through_watermark_over_text_is_read_as_text():
+    def draw(page: fitz.Page) -> None:
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+        mark = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), 1)
+        mark.clear_with(30)
+        page.insert_image(page.rect, pixmap=mark, keep_proportion=False)
+
+    assert extract_pages(_one_page(draw))[0].lines
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_image_strips_that_together_hide_the_text_are_a_scan(rotation: int):
+    def draw(page: fitz.Page) -> None:
+        page.insert_text((30, 100), SENTENCE, fontsize=8)
+        for top in (0, 281, 562):
+            _picture(page, fitz.Rect(0, top, 595, top + 280))
+        page.set_rotation(rotation)
+
+    assert _code(_one_page(draw)) == "PDF_SCANNED"

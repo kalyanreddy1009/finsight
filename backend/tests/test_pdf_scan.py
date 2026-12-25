@@ -3,6 +3,7 @@
 import math
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from types import SimpleNamespace
@@ -266,7 +267,6 @@ def _picture_pdf(rotation: int, overhang: float, text: str = "") -> bytes:
     doc = fitz.open()
     try:
         page = doc.new_page(width=595, height=842)
-        page.set_rotation(rotation)
         if text:
             page.insert_text((40, 100), text, fontsize=10)
             page.insert_text((40, 400), text, fontsize=10)
@@ -277,12 +277,13 @@ def _picture_pdf(rotation: int, overhang: float, text: str = "") -> bytes:
         page.insert_image(
             fitz.Rect(rect.x0, rect.y0, rect.x1, rect.y1 + overhang), pixmap=pixmap, keep_proportion=False
         )
+        page.set_rotation(rotation)  # last, as a scanner stores it: the picture itself stays upright
         return doc.tobytes()
     finally:
         doc.close()
 
 
-@pytest.mark.parametrize("rotation", [0, 90])
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 def test_an_image_reaching_past_the_page_edge_is_cut_off(rotation: int) -> None:
     with pytest.raises(StatementParseError) as refused:
         read_scanned_pages(_picture_pdf(rotation, overhang=20), recognise=_must_not_recognise)
@@ -291,7 +292,7 @@ def test_an_image_reaching_past_the_page_edge_is_cut_off(rotation: int) -> None:
     assert "cut off" in str(refused.value)
 
 
-@pytest.mark.parametrize("rotation", [0, 90])
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 def test_an_image_exactly_on_the_page_is_read(rotation: int) -> None:
     pages = read_scanned_pages(_picture_pdf(rotation, overhang=0), recognise=lambda image, pool: _grid(0.0))
 
@@ -318,7 +319,36 @@ def test_a_row_without_a_box_is_listed_as_unread() -> None:
         ("Ref 12,34", "Ref 12,34"),
         ("Closing 1.234.56", "Closing 1,234.56"),
         ("Chg No", "Chq No"),
+        ("Chg./Ref.No.", "Chq./Ref.No."),
+        ("SMS Chg", "SMS Chg"),
+        ("ATM WDL Chg 12Jan", "ATM WDL Chg 12Jan"),
+        ("Chg No 000123", "Chg No 000123"),
     ],
 )
 def test_clean_text_repairs_labels_and_leaves_short_amounts_among_words(raw: str, cleaned: str) -> None:
     assert clean_text(raw) == cleaned
+
+
+def test_a_page_of_dots_is_checked_for_unread_text_within_seconds() -> None:
+    """Dotted paper has thousands of letter-sized shapes; comparing each with all others took minutes."""
+    image = np.full((2340, 1654, 3), 255, np.uint8)
+    for y in range(10, 2330, 20):
+        for x in range(10, 1640, 14):
+            image[y : y + 12, x : x + 8] = 0
+    corners = np.array([[100, 500], [200, 500], [200, 520], [100, 520]], dtype=float)
+
+    started = time.perf_counter()
+    found = unread_ink(image, [_Box("one", corners)])
+
+    assert len(found) > 1000
+    assert time.perf_counter() - started < 20
+
+
+def test_missed_ink_is_placed_like_the_text_beside_it_on_a_tilted_page() -> None:
+    boxes = _grid(2.0)
+    beside = boxes[COLUMNS - 1].corners.mean(axis=0)
+
+    page = to_page(boxes, 1, PAGE_PIXELS_WIDE, PAGE_PIXELS_HIGH, missed=[beside])
+
+    first_line = page.lines[0].words
+    assert min(w.y0 for w in first_line) < page.unread[0] < max(w.y1 for w in first_line)
