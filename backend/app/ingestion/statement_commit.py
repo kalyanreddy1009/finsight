@@ -16,13 +16,19 @@ from app.ingestion.pipeline import (
     find_any_duplicate,
     find_provisional_match,
 )
+from app.ingestion.statement_accounts import BANK_SUBTYPES
 from app.ingestion.transfer_commit import is_special_row, post_special_row, refresh_matches
+from app.ingestion.transfer_scoring import masked_last4
 
 _APPROVED_ROW_STATUSES = ("AUTO_APPROVED", "USER_APPROVED")
 
 
 class StatementNotReconciledError(Exception):
     """The statement cannot be committed yet (unreconciled, import errors or pending rows)."""
+
+
+class StatementAccountConflictError(ValueError):
+    """The account already has a different account number than this statement shows."""
 
 
 class StatementOutOfOrderError(Exception):
@@ -54,6 +60,7 @@ def commit_statement(conn: sqlite3.Connection, statement_id: str, *, idempotency
             raise ValueError("Statement is not awaiting review.")
         _require_committable(conn, stmt)
         _require_in_order(conn, stmt)
+        _remember_account_number(conn, stmt)
         ledger = LedgerService(conn)
         _post_opening_balance(conn, ledger, stmt)
         refresh_matches(conn, stmt)
@@ -121,6 +128,30 @@ def _recheck_row(
         (provisional_id, row["id"]),
     )
     return provisional_id
+
+
+def _remember_account_number(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
+    """Gives a bank account without a number the number of the statement committed to it."""
+    statement_last4 = masked_last4(stmt["account_number_masked"])
+    if statement_last4 is None:
+        return
+    account = conn.execute(
+        "SELECT account_subtype, account_number_masked FROM accounts WHERE id = ?", (stmt["account_id"],)
+    ).fetchone()
+    if account is None or account["account_subtype"] not in BANK_SUBTYPES:
+        return
+    account_last4 = masked_last4(account["account_number_masked"])
+    if account_last4 == statement_last4:
+        return
+    if account_last4 is not None:
+        raise StatementAccountConflictError(
+            f"This account already has a number ending in {account_last4}, but this statement shows "
+            f"{statement_last4}. Choose the account this statement belongs to."
+        )
+    conn.execute(
+        "UPDATE accounts SET account_number_masked = ? WHERE id = ?",
+        (stmt["account_number_masked"], stmt["account_id"]),
+    )
 
 
 def _require_in_order(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:

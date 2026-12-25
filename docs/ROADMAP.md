@@ -72,7 +72,8 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   left unread. Very faint text on a noisy scan can still be missed, so the user confirms the balances.
 - M3.5 Statement-first onboarding (SPEC-2.2.1): done. A bank PDF uploaded without an account is matched to one by
   bank and last four digits, or creates it; committing the statement posts the opening balance. An account created
-  from a scan stores no number, because a misread digit would later refuse the right statements.
+  from a scan stores no number, because a misread digit would later refuse the right statements. When an account
+  without a number may be the same one, the upload is refused and the person chooses, so money is never counted twice.
 
 ## M2 to M8
 

@@ -1,6 +1,7 @@
 """Finding or creating the bank account a statement belongs to, from the statement itself."""
 
 import sqlite3
+import uuid
 from dataclasses import replace
 from datetime import date
 
@@ -11,8 +12,10 @@ from app.ingestion.pipeline import (
     StatementRejectedError,
     check_statement_upload,
     store_parsed_statement,
+    update_row,
 )
 from app.ingestion.statement_accounts import account_for_statement
+from app.ingestion.statement_commit import StatementAccountConflictError, commit_statement
 from tests.ingestion_fakes import InMemoryDocumentStore, make_account, make_statement
 
 NORMAL_ROWS = [
@@ -106,7 +109,7 @@ def test_two_active_matching_accounts_are_refused(conn: sqlite3.Connection) -> N
     _bank_account(conn, "Test Bank", "XXXX1234")
     _bank_account(conn, "Test Bank", "XXXX1234")
 
-    with pytest.raises(StatementParseError, match="^ACCOUNT_NOT_RECOGNISED: more than one account"):
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE: this statement may belong"):
         account_for_statement(conn, _parsed())
 
 
@@ -191,3 +194,176 @@ def test_scanned_statement_skips_the_number_check_for_a_given_account(conn: sqli
     )
 
     assert (result.account_id, result.account_created) == (account_id, False)
+
+
+def _hdfc(**changes):
+    return _parsed(institution="HDFC Bank", **changes)
+
+
+def _store(conn: sqlite3.Connection, parsed, account_id: str | None = None, kind: str = "BANK_PDF"):
+    content = f"%PDF-1.7 {uuid.uuid4()}".encode()
+    upload = check_statement_upload(
+        conn, account_id=account_id, filename="stmt.pdf", content=content, statement_kind=kind
+    )
+    return store_parsed_statement(
+        conn, upload, parsed, document_store=InMemoryDocumentStore(), verify_layout=lambda k, c: None
+    )
+
+
+def _approve_all(conn: sqlite3.Connection, statement_id: str) -> None:
+    rows = conn.execute(
+        "SELECT id FROM statement_rows WHERE statement_id = ? AND row_status = 'PENDING_REVIEW'",
+        (statement_id,),
+    ).fetchall()
+    for row in rows:
+        update_row(conn, row["id"], row_status="USER_APPROVED")
+
+
+def _number(conn: sqlite3.Connection, account_id: str) -> str | None:
+    return conn.execute("SELECT account_number_masked FROM accounts WHERE id = ?", (account_id,)).fetchone()[
+        0
+    ]
+
+
+@pytest.mark.parametrize("institution", ["HDFC", "hdfc bank", "", None])
+def test_hand_added_account_without_number_at_the_same_bank_is_chosen_not_duplicated(
+    conn: sqlite3.Connection, institution: str | None
+) -> None:
+    _bank_account(conn, institution, None)
+    before = _account_count(conn)
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE: this statement may belong"):
+        account_for_statement(conn, _parsed(institution="HDFC Bank"))
+
+    assert _account_count(conn) == before
+
+
+def test_hand_added_account_at_another_bank_does_not_block_a_new_account(conn: sqlite3.Connection) -> None:
+    _bank_account(conn, "Kotak", None)
+
+    account_id, created = account_for_statement(conn, _parsed(institution="HDFC Bank"))
+
+    assert created is True
+    assert account_id
+
+
+def test_account_text_naming_the_bank_with_a_number_matches_the_statement(conn: sqlite3.Connection) -> None:
+    existing = _bank_account(conn, "HDFC", "XXXX1234")
+
+    account_id, created = account_for_statement(conn, _parsed(institution="HDFC Bank"))
+
+    assert (account_id, created) == (existing, False)
+
+
+def test_two_numbered_matches_ask_the_user_to_choose(conn: sqlite3.Connection) -> None:
+    _bank_account(conn, "HDFC Bank", "XXXX1234")
+    _bank_account(conn, "HDFC", "XXXX1234")
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE: this statement may belong"):
+        account_for_statement(conn, _parsed(institution="HDFC Bank"))
+
+
+def test_scan_then_scan_without_an_account_asks_the_user(conn: sqlite3.Connection) -> None:
+    _store(conn, _hdfc(from_scan=True))
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc(from_scan=True))
+
+
+def test_scan_created_account_then_text_pdf_without_an_account_asks_the_user(
+    conn: sqlite3.Connection,
+) -> None:
+    _store(conn, _hdfc(from_scan=True))
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
+
+
+def test_choosing_a_hand_added_account_and_committing_gives_it_the_number(conn: sqlite3.Connection) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+    result = _store(conn, _hdfc(), account_id=hand_added)
+    _approve_all(conn, result.statement_id)
+    commit_statement(conn, result.statement_id, idempotency_key="commit-1")
+
+    assert _number(conn, hand_added) == "XXXX1234"
+    reused, created = account_for_statement(conn, _hdfc())
+    assert (reused, created) == (hand_added, False)
+
+
+def test_upload_without_commit_leaves_the_number_empty(conn: sqlite3.Connection) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+
+    _store(conn, _hdfc(), account_id=hand_added)
+
+    assert _number(conn, hand_added) is None
+
+
+def test_committed_scan_leaves_the_number_empty(conn: sqlite3.Connection) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+    result = _store(conn, _hdfc(from_scan=True), account_id=hand_added)
+    _approve_all(conn, result.statement_id)
+    commit_statement(conn, result.statement_id, idempotency_key="commit-2")
+
+    assert _number(conn, hand_added) is None
+
+
+def test_committed_csv_statement_leaves_the_number_empty(conn: sqlite3.Connection) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+    result = _store(conn, replace(_hdfc(), account_number_masked=None), account_id=hand_added, kind="CSV")
+    _approve_all(conn, result.statement_id)
+    commit_statement(conn, result.statement_id, idempotency_key="commit-3")
+
+    assert _number(conn, hand_added) is None
+
+
+def test_card_account_is_never_given_a_number(conn: sqlite3.Connection) -> None:
+    card = _bank_account(conn, "HDFC Bank", None, account_subtype="CREDIT_CARD")
+    result = _store(conn, _hdfc(), account_id=card, kind="CSV")
+    _approve_all(conn, result.statement_id)
+    commit_statement(conn, result.statement_id, idempotency_key="commit-4")
+
+    assert _number(conn, card) is None
+
+
+def test_second_number_on_a_numberless_account_refuses_the_commit_and_changes_nothing(
+    conn: sqlite3.Connection,
+) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+    first = _store(conn, _hdfc(), account_id=hand_added)
+    other = _store(conn, _hdfc(account_number_masked="XXXX9999"), account_id=hand_added)
+    _approve_all(conn, first.statement_id)
+    _approve_all(conn, other.statement_id)
+    commit_statement(conn, first.statement_id, idempotency_key="commit-5")
+    balance = conn.execute(
+        "SELECT current_balance_minor FROM accounts WHERE id = ?", (hand_added,)
+    ).fetchone()[0]
+
+    with pytest.raises(StatementAccountConflictError, match="already has a number ending in 1234"):
+        commit_statement(conn, other.statement_id, idempotency_key="commit-6")
+
+    assert _number(conn, hand_added) == "XXXX1234"
+    assert (
+        conn.execute("SELECT current_balance_minor FROM accounts WHERE id = ?", (hand_added,)).fetchone()[0]
+        == balance
+    )
+    status = conn.execute(
+        "SELECT processing_status FROM statements WHERE id = ?", (other.statement_id,)
+    ).fetchone()
+    assert status[0] == "REVIEW_REQUIRED"
+
+
+def test_hand_added_account_with_a_committed_csv_is_not_duplicated_by_the_next_pdf(
+    conn: sqlite3.Connection,
+) -> None:
+    hand_added = _bank_account(conn, "HDFC Bank", None)
+    csv = _store(conn, replace(_hdfc(), account_number_masked=None), account_id=hand_added, kind="CSV")
+    _approve_all(conn, csv.statement_id)
+    commit_statement(conn, csv.statement_id, idempotency_key="commit-7")
+    total = conn.execute("SELECT SUM(current_balance_minor) FROM accounts").fetchone()[0]
+    before = _account_count(conn)
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
+
+    assert _account_count(conn) == before
+    assert conn.execute("SELECT SUM(current_balance_minor) FROM accounts").fetchone()[0] == total

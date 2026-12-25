@@ -412,14 +412,15 @@ def _insert_statement(
         "INSERT INTO statements (id, account_id, statement_kind, original_filename, file_hash_sha256, "
         "layout_fingerprint, parser_name, parser_version, storage_path, statement_start_date, "
         "statement_end_date, opening_balance_minor, closing_balance_minor, computed_closing_minor, "
-        "reconciliation_diff_minor, balance_source, read_from_scan, processing_status) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
+        "reconciliation_diff_minor, balance_source, read_from_scan, account_number_masked, "
+        "processing_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW_REQUIRED')",
         (
             statement_id, account_id, kind, filename, sha, parsed.layout_fingerprint, parsed.parser_name,
             parsed.parser_version, path, parsed.statement_start_date.isoformat(),
             parsed.statement_end_date.isoformat(), parsed.opening_balance_minor,
             parsed.closing_balance_minor, computed, computed - parsed.closing_balance_minor,
             balance_source, int(parsed.from_scan),
+            None if parsed.from_scan else parsed.account_number_masked,
         ),
     )  # fmt: skip
 
