@@ -442,7 +442,7 @@ describe("UploadStatementDialog reading a scanned PDF", () => {
 });
 
 describe("UploadStatementDialog statement-first onboarding", () => {
-  const NEW_ACCOUNT_HINT = "FinSight adds the account from the PDF, with its bank and opening balance.";
+  const NEW_ACCOUNT_HINT = "FinSight uses the matching account, or adds it from the PDF with its opening balance.";
 
   function renderWithAccounts(accounts: Account[]): HTMLElement {
     render(
@@ -527,5 +527,29 @@ describe("UploadStatementDialog statement-first onboarding", () => {
 
     expect((within(dialog).getByRole("option", { name: "CSV file" }) as HTMLOptionElement).disabled).toBe(false);
     expect(within(dialog).queryByText(NEW_ACCOUNT_HINT)).toBeNull();
+  });
+});
+
+describe("UploadStatementDialog choosing the account after ACCOUNT_CHOOSE", () => {
+  const CHOOSE = "This statement may belong to an account you already have. Choose that account. If it is a different one, add it first, then choose it.";
+
+  it("keeps the file and bank PDF, clears the message on a pick, and uploads to the picked account", async () => {
+    const user = userEvent.setup();
+    const dialog = renderDialog();
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "new");
+    const statement = pdfFile("may.pdf");
+    fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [statement] } });
+    vi.mocked(uploadStatement).mockRejectedValueOnce(new ApiError(422, "ACCOUNT_CHOOSE", "ACCOUNT_CHOOSE: detail"));
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+    expect(await within(dialog).findByText(CHOOSE)).toBeTruthy();
+
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "axis");
+
+    expect(within(dialog).queryByText(CHOOSE)).toBeNull();
+    expect((within(dialog).getByLabelText("Statement type") as HTMLSelectElement).value).toBe("BANK_PDF");
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(uploadStatement).toHaveBeenLastCalledWith(statement, "axis", "BANK_PDF");
   });
 });

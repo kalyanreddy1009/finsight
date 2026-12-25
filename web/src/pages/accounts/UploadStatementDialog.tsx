@@ -17,7 +17,7 @@ const SLOW_READ_TEXT = "Still reading. A scanned statement can take up to 5 minu
 
 // Account select value for a bank PDF that creates its account. It is never sent to the server.
 const NEW_ACCOUNT = "new";
-const NEW_ACCOUNT_HINT = "FinSight adds the account from the PDF, with its bank and opening balance.";
+const NEW_ACCOUNT_HINT = "FinSight uses the matching account, or adds it from the PDF with its opening balance.";
 
 interface FileRule {
   kind: StatementKind;
@@ -177,6 +177,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
           const next = event.target.value;
           setAccountId(next);
           setPdf(HIDDEN_PASSWORD);
+          setFailure(null);
           if (next === NEW_ACCOUNT) {
             setRule(BANK_PDF_RULE);
             setErrors((current) => ({ ...current, file: undefined }));
