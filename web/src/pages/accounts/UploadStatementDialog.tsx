@@ -9,8 +9,31 @@ import { SelectField } from "../../components/SelectField";
 import { useReportBusy } from "../../hooks/useReportBusy";
 import { uploadFailure, type UploadFailure } from "./uploadErrors";
 
-const CSV_KIND: StatementKind = "CSV";
-const CSV_NAME = /\.csv$/i;
+interface FileRule {
+  kind: StatementKind;
+  label: string;
+  accept: string;
+  name: RegExp;
+  missing: string;
+  wrongName: string;
+}
+
+const CSV_RULE: FileRule = {
+  kind: "CSV",
+  label: "Statement file (CSV)",
+  accept: ".csv,text/csv",
+  name: /\.csv$/i,
+  missing: "Choose a CSV file to upload.",
+  wrongName: "Choose a file that ends in .csv.",
+};
+const BANK_PDF_RULE: FileRule = {
+  kind: "BANK_PDF",
+  label: "Statement file (PDF)",
+  accept: ".pdf,application/pdf",
+  name: /\.pdf$/i,
+  missing: "Choose a PDF file to upload.",
+  wrongName: "Choose a file that ends in .pdf.",
+};
 
 interface UploadStatementDialogProps {
   open: boolean;
@@ -44,6 +67,7 @@ interface UploadErrors {
 
 function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadFormProps) {
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
+  const [rule, setRule] = useState(CSV_RULE);
   const [file, setFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<UploadErrors>({});
   const [uploading, setUploading] = useState(false);
@@ -57,9 +81,9 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
       nextErrors.account = "Choose the account this statement belongs to.";
     }
     if (file === null) {
-      nextErrors.file = "Choose a CSV file to upload.";
-    } else if (!CSV_NAME.test(file.name)) {
-      nextErrors.file = "Choose a file that ends in .csv.";
+      nextErrors.file = rule.missing;
+    } else if (!rule.name.test(file.name)) {
+      nextErrors.file = rule.wrongName;
     }
     setErrors(nextErrors);
     if (file === null || nextErrors.account !== undefined || nextErrors.file !== undefined) {
@@ -68,7 +92,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
     setUploading(true);
     setFailure(null);
     try {
-      const result = await uploadStatement(file, accountId, CSV_KIND);
+      const result = await uploadStatement(file, accountId, rule.kind);
       onUploaded(result.statement_id);
     } catch (error) {
       setFailure(uploadFailure(error));
@@ -99,14 +123,17 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
       <SelectField
         id="upload-kind"
         label="Statement type"
-        defaultValue={CSV_KIND}
-        hint="PDF statements are not supported yet."
+        value={rule.kind}
+        hint="PDF works for SBI, HDFC, ICICI and Axis account statements without a password."
         disabled={uploading}
+        onChange={(event) => {
+          setRule(event.target.value === BANK_PDF_RULE.kind ? BANK_PDF_RULE : CSV_RULE);
+          setErrors((current) => ({ ...current, file: undefined }));
+          setFailure(null);
+        }}
       >
         <option value="CSV">CSV file</option>
-        <option value="BANK_PDF" disabled>
-          Bank statement (PDF)
-        </option>
+        <option value="BANK_PDF">Bank statement (PDF)</option>
         <option value="CARD_PDF" disabled>
           Card statement (PDF)
         </option>
@@ -115,12 +142,12 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
         </option>
       </SelectField>
       <div className="field">
-        <label htmlFor="upload-file">Statement file (CSV)</label>
+        <label htmlFor="upload-file">{rule.label}</label>
         <input
           id="upload-file"
           className="field-input file-input"
           type="file"
-          accept=".csv,text/csv"
+          accept={rule.accept}
           disabled={uploading}
           aria-invalid={errors.file ? true : undefined}
           aria-describedby={errors.file ? "upload-file-error" : undefined}

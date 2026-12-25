@@ -64,7 +64,7 @@ function StatementList({ state, onRetry }: StatementListProps) {
     return <LoadError message="Could not load statements. Check your connection and try again." onRetry={onRetry} />;
   }
   if (state.data.length === 0) {
-    return <p className="caption">No statements uploaded yet. Upload a CSV statement to review its transactions.</p>;
+    return <p className="caption">No statements uploaded yet. Upload a CSV or PDF statement to review its transactions.</p>;
   }
   return (
     <ul className="accounts-list">

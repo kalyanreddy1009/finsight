@@ -15,10 +15,11 @@ from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
 from app.ingestion import pipeline, statement_commit
-from app.ingestion.base_parser import StatementParseError
+from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
 from app.ingestion.document_store import DocumentStore
 from app.ingestion.drift_guard import LayoutDriftError, verify_layout
+from app.ingestion.parsers import BANK_PDF_PARSERS
 
 router = APIRouter(prefix="/statements", tags=["statements"])
 
@@ -31,6 +32,11 @@ MAX_SUFFIX_CHARS = 10
 UploadKind = Literal["BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF"]
 RowStatus = Literal["USER_APPROVED", "REJECTED", "PENDING_REVIEW"]
 ProcessingStatus = Literal["UPLOADED", "PARSING", "REVIEW_REQUIRED", "APPROVED", "FAILED"]
+# Card and CAS PDFs have no parser yet, so they are refused with NO_PARSER.
+_PARSERS: dict[str, tuple[StatementParser, ...]] = {
+    "CSV": (GenericCsvParser(),),
+    pipeline.BANK_PDF_KIND: BANK_PDF_PARSERS,
+}
 _CODE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 _REJECTION_STATUS = {"FILE_TOO_LARGE": 413, "ACCOUNT_NOT_FOUND": 404}
 _LIST_SQL = (
@@ -106,7 +112,7 @@ def _ingest(
             filename=filename,
             content=content,
             statement_kind=kind,
-            parsers=[GenericCsvParser()],
+            parsers=_PARSERS.get(kind, ()),
             document_store=store,
             verify_layout=verify_layout,
             opening_outstanding_minor=outstanding[0],

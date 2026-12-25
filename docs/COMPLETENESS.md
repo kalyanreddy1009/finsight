@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 100 | 29 | 39 | 14 |
+| SPEC (architecture spec §1-§13) | 106 | 29 | 33 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -63,7 +63,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.2 | SQLCipher-encrypted SQLite database | Partial | backend/app/database/session.py:25; backend/pyproject.toml | `FINSIGHT_DB_DRIVER=sqlcipher` exists, but `sqlcipher3` is not a dependency (README.md:34). Default is plain SQLite. |
 | SPEC-3.1.3 | SQLite in WAL mode with strict synchronous settings | Done | backend/app/database/session.py:14; backend/tests/test_schema.py::test_connection_pragmas_are_applied | `synchronous = FULL` (CLAUDE.md:31). |
 | SPEC-3.1.4 | SQLAlchemy 2.0 and Alembic migrations | Out of scope | CLAUDE.md:25-26 | "Raw sqlite3 DB-API with versioned SQL migrations … no SQLAlchemy or Alembic." |
-| SPEC-3.1.5 | PyMuPDF text and table extraction | Not done | `grep -rn "fitz" backend/app` finds only backend/app/ingestion/password_vault.py:5 | Dependency declared (backend/pyproject.toml:13) but not used for extraction. |
+| SPEC-3.1.5 | PyMuPDF text and table extraction | Done | backend/app/ingestion/pdf_text.py:57 (positioned words); backend/app/ingestion/parsers/row_reader.py:238 (table rows); backend/tests/test_pdf_text.py | Columns are read by position from the printed header, not with PyMuPDF's own table finder. |
 | SPEC-3.1.6 | RapidOCR fallback for scanned pages | Not done | `grep -rn -i "rapidocr\|ocr" backend/app` found nothing | |
 | SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Not done | `grep -rn -i "onnx\|minilm" backend/app` found nothing | |
 | SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py (`chat`, `insight`) | |
@@ -99,8 +99,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.2.2 | Billing day, due day and credit limit per card | Done | backend/app/api/v1/schemas.py:75; backend/app/api/v1/accounts.py:58; backend/tests/test_api_accounts.py::test_list_includes_due_day | |
 | SPEC-5.3.1 | Statement files stored encrypted with AES-256-GCM | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_saved_file_on_disk_does_not_contain_plaintext | One master key for all files, not a unique key per file (see SPEC-7.1.4). |
 | SPEC-5.3.2 | Parser provenance stored on each statement | Done | backend/app/ingestion/pipeline.py:368; backend/app/database/migrations/0001_initial.sql:96 | Parser name, version and fingerprint are stored. |
-| SPEC-5.4.1 | Layout fingerprint halts import on drift | Partial | backend/app/ingestion/drift_guard.py:43; backend/tests/test_pipeline.py::test_layout_drift_halts_and_writes_nothing | CSV headers only (backend/app/ingestion/csv_parser.py:228). No PDF page fingerprint. |
-| SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Not done | `grep -rn "SBIParser\|HDFCParser\|ICICIParser\|AxisParser\|CASParser" backend/app` finds nothing | Only the generic CSV parser exists (backend/app/ingestion/csv_parser.py:189). |
+| SPEC-5.4.1 | Layout fingerprint halts import on drift | Done | backend/app/ingestion/drift_guard.py:43; backend/app/ingestion/parsers/statement.py:111; backend/tests/test_pipeline.py::test_layout_drift_halts_and_writes_nothing; backend/tests/test_parsers_regression.py::test_swapped_amount_columns_are_read_by_their_headers | CSV headers, and page 1 headers with column positions for PDFs. |
+| SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Partial | backend/app/ingestion/parsers/__init__.py:10; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly | SBI, HDFC, ICICI and Axis are built from the made-up layouts in docs/STATEMENT_LAYOUTS.md and have not met a real statement. No CAS parser (M4). |
 | SPEC-5.5.1 | Regex extraction of UPI VPA, UTR, IMPS and NEFT references | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_upi_pattern_one_extracts_utr_vpa_and_clean_merchant; backend/tests/test_normalizer.py::test_imps_narration_is_classified_with_utr_and_no_vpa | |
 | SPEC-5.6.1 | Exact VPA and regex-alias categorization | Done | backend/app/ingestion/rule_categorizer.py:148; backend/tests/test_merchant_matching.py::test_user_alias_beats_user_regex_rule_and_library | |
 | SPEC-5.6.2 | ONNX embedding categorizer | Not done | see SPEC-3.1.7 | |
@@ -154,10 +154,10 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-7.1.2 | SHA-256 duplicate check returns 409 DUPLICATE_STATEMENT | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_api_statements.py | |
 | SPEC-7.1.3 | Password vault unlocks PDFs before parsing | Not done | see SPEC-2.1.2 | |
 | SPEC-7.1.4 | Stored document encrypted with a unique AES-256-GCM key per file | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_each_save_uses_a_fresh_nonce | Per-file nonce, but one shared master key, not a unique key per file. |
-| SPEC-7.1.5 | Layout fingerprint of page 1 headers and column spans | Partial | backend/app/ingestion/drift_guard.py:28; backend/app/ingestion/csv_parser.py:228 | Headers only. Column spans are not computed for PDFs. |
-| SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Not done | see SPEC-3.1.5 and SPEC-3.1.6 | |
-| SPEC-7.1.7 | Institution-specific parser routing | Not done | see SPEC-5.4.2 | |
-| SPEC-7.1.8 | Continuation lines stitched into the parent description | Not done | `grep -rn -i "stitch\|continuation" backend/app` finds nothing | |
+| SPEC-7.1.5 | Layout fingerprint of page 1 headers and column spans | Done | backend/app/ingestion/drift_guard.py:28; backend/app/ingestion/parsers/statement.py:111; backend/tests/test_parsers_regression.py::test_fingerprint_does_not_depend_on_the_rows | |
+| SPEC-7.1.6 | PyMuPDF text extraction, with RapidOCR for scanned pages | Partial | backend/app/ingestion/pdf_text.py:57; backend/tests/test_pdf_text.py | Text extraction is built. Scanned pages are refused with PDF_SCANNED: there is no OCR (SPEC-3.1.6). |
+| SPEC-7.1.7 | Institution-specific parser routing | Done | backend/app/ingestion/parsers/pdf_table.py:21; backend/app/api/v1/statements.py:36; backend/tests/test_api_statement_pdfs.py | The bank is recognised only from text above the table. |
+| SPEC-7.1.8 | Continuation lines stitched into the parent description | Done | backend/app/ingestion/parsers/row_reader.py:147; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly | Also across a page break. A word broken in the middle comes back with a space in it. |
 | SPEC-7.1.9 | UPI, IMPS and NEFT regex normalization | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_neft_narration_strips_corporate_noise_from_merchant | |
 | SPEC-7.1.10 | Row-by-row running balance check; mismatch recorded at the exact row | Done | backend/app/ingestion/normalizer.py:70; backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | |
 | SPEC-7.1.11 | Dedup by UTR and fingerprint; provisional rows upgraded in place | Done | backend/app/ingestion/pipeline.py:178; backend/app/ingestion/statement_commit.py:252 | |
@@ -247,9 +247,9 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
 | SPEC-13.1.1 | `mobile/` client tree | Out of scope | CLAUDE.md:11 | "Build a mobile-first responsive web app in `web/` … not `mobile/`." |
-| SPEC-13.1.2 | Backend module layout (parsers/, refund_netting.py, onnx_categorizer.py) | Partial | backend/app/ingestion/csv_parser.py:189 | The parsers folder, `refund_netting.py` and `onnx_categorizer.py` do not exist. |
+| SPEC-13.1.2 | Backend module layout (parsers/, refund_netting.py, onnx_categorizer.py) | Partial | backend/app/ingestion/csv_parser.py:189 | The parsers folder exists (backend/app/ingestion/parsers/). `refund_netting.py` and `onnx_categorizer.py` do not exist. |
 | SPEC-13.1.3 | Hypothesis property tests for ledger invariants | Done | backend/tests/test_ledger_invariants.py:174 | |
-| SPEC-13.1.4 | Synthetic PDF corpus regression tests | Not done | no `test_parsers_regression.py` (`git ls-files backend/tests`) | |
+| SPEC-13.1.4 | Synthetic PDF corpus regression tests | Done | backend/tests/test_parsers_regression.py; backend/tests/statement_pdfs.py | Four banks, seven sizes up to 150 rows, swapped columns, missing rows, overdrawn balances and password-protected files. |
 | SPEC-13.1.5 | Privacy gateway tests | Done | backend/tests/test_privacy_gateway.py | |
 | SPEC-13.1.6 | Backup verification script | Not done | `infrastructure/` is not in the repo | |
 | SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Not done | no such files in `git ls-files` | |
@@ -311,8 +311,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 Backend
 - SPEC-2.1.2 / SPEC-7.1.3 / SPEC-13.3.1: wire the password vault into statement ingestion (no caller today).
 - SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
-- SPEC-5.4.2 / SPEC-7.1.7: bank parsers for SBI, HDFC, ICICI, Axis; PDF parsing (SPEC-3.1.5).
-- SPEC-7.1.8: stitch continuation lines in descriptions.
+- SPEC-5.4.2: CAS parser; check the four bank parsers against real statements.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 - SPEC-2.2.1: statement-first onboarding.
 
@@ -338,7 +337,6 @@ Ops
 - SPEC-3.1.12 / SPEC-3.1.13 / SPEC-3.2.1 / SPEC-12.2.1 / SPEC-13.1.7: Docker, compose, resource caps, Tailscale and Caddy.
 - SPEC-12.1.5 / SPEC-13.1.6 / SPEC-13.3.11: encrypted backups and canary restore.
 - SPEC-13.3.9: RAM cap and measured unload time.
-- SPEC-13.1.4: synthetic PDF corpus tests.
 
 Docs
 - Update docs/web-design-rules.md and docs/ui-v2-spec.md to reflect the v3 supersession (RULES and UIV2 sections not audited yet).

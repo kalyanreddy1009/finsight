@@ -305,15 +305,63 @@ describe("statement upload", () => {
     ).toBeTruthy();
   });
 
-  it("offers only CSV and marks PDF kinds as disabled", async () => {
+  async function choosePdf(user: ReturnType<typeof userEvent.setup>, name: string): Promise<HTMLElement> {
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Upload statement" }));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByLabelText("Statement type"), "BANK_PDF");
+    const input = within(dialog).getByLabelText("Statement file (PDF)") as HTMLInputElement;
+    expect(input.accept).toBe(".pdf,application/pdf");
+    fireEvent.change(input, { target: { files: [new File(["%PDF-1.7"], name, { type: "application/pdf" })] } });
+    return dialog;
+  }
+
+  it("uploads a bank statement PDF as BANK_PDF", async () => {
+    const user = userEvent.setup();
+    vi.mocked(uploadStatement).mockReturnValue(new Promise(() => undefined));
+    const dialog = await choosePdf(user, "may.PDF");
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(uploadStatement).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(uploadStatement).mock.calls[0]?.[2]).toBe("BANK_PDF");
+  });
+
+  it("asks for a PDF when another file is chosen for a bank statement PDF", async () => {
+    const user = userEvent.setup();
+    const dialog = await choosePdf(user, "may.csv");
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(within(dialog).getByText("Choose a file that ends in .pdf.")).toBeTruthy();
+    expect(uploadStatement).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["PDF_PASSWORD_REQUIRED", "PDF_PASSWORD_REQUIRED: the file needs a password to open", /^This PDF is password-protected/],
+    [
+      "PDF_BAD_ROW",
+      "PDF_BAD_ROW: page 2 row 5 is followed by a line that cannot be placed",
+      "This PDF could not be read with certainty, so nothing was imported (page 2 row 5 is followed by a line that cannot be placed). Upload the CSV from your bank instead.",
+    ],
+  ])("explains %s in plain words", async (code, message, shown) => {
+    const user = userEvent.setup();
+    vi.mocked(uploadStatement).mockRejectedValue(new ApiError(422, code, message));
+    const dialog = await choosePdf(user, "may.pdf");
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(await within(dialog).findByText(shown)).toBeTruthy();
+  });
+
+  it("offers CSV and bank PDFs, and marks card and CAS PDFs as disabled", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Upload statement" }));
     const dialog = screen.getByRole("dialog");
     const kind = within(dialog).getByLabelText("Statement type") as HTMLSelectElement;
-    const pdf = within(kind).getByRole("option", { name: "Bank statement (PDF)" }) as HTMLOptionElement;
-    expect(pdf.disabled).toBe(true);
-    expect(within(dialog).getByText("PDF statements are not supported yet.")).toBeTruthy();
+    const isDisabled = (name: string) => (within(kind).getByRole("option", { name }) as HTMLOptionElement).disabled;
+    expect(kind.value).toBe("CSV");
+    expect(isDisabled("Bank statement (PDF)")).toBe(false);
+    expect(isDisabled("Card statement (PDF)")).toBe(true);
+    expect(isDisabled("CAS statement (PDF)")).toBe(true);
   });
 });
 
