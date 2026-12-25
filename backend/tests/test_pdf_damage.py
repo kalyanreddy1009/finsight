@@ -84,7 +84,7 @@ def test_locked_file_without_pages_is_refused() -> None:
 def test_page_pointing_at_missing_data_is_refused_as_damaged(password: str | None) -> None:
     content = compress(_pdf("SBI"), password)
     broken, changed = re.subn(
-        rb"/Contents (\d+) 0 R", lambda match: b"/Contents " + b"9" * len(match[1]) + b" 0 R", content
+        rb"/Contents(\W+)(\d+) 0 R", lambda m: b"/Contents" + m[1] + b"9" * len(m[2]) + b" 0 R", content
     )
     assert changed == 1
 
