@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 110 | 28 | 30 | 14 |
+| SPEC (architecture spec §1-§13) | 110 | 30 | 28 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
 | UIV2 (ui-v2-spec) | not audited yet | | | |
 | RULES (web-design-rules) | not audited yet | | | |
@@ -81,7 +81,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 |---|---|---|---|---|
 | SPEC-4.1.1 | `/api/v1` gateway with JWT auth, idempotency keys and device checks | Done | backend/app/api/v1/router.py:21; backend/app/api/deps.py:77; backend/tests/test_api_auth.py::test_missing_or_malformed_bearer_is_401 | |
 | SPEC-4.1.2 | Rate limiting on endpoints | Done | backend/app/api/deps.py (`enforce_rate_limit`); backend/app/api/v1/router.py; backend/tests/test_rate_limit.py | Per client address, on every `/api/v1` route except health: 600 reads, 120 writes and 20 AI requests a minute by default. Failed logins and setup attempts have their own throttle. |
-| SPEC-4.1.3 | Air-gapped PDF worker process | Not done | no worker code or container config in the repo | |
+| SPEC-4.1.3 | Air-gapped PDF worker process | Partial | backend/app/ingestion/pdf_worker.py; backend/app/ingestion/pdf_reader.py; backend/tests/test_pdf_reader.py | Bank PDFs are read in a separate process with time, memory and processor limits and no access to the server's secrets through its input or environment. It is not air-gapped: it runs as the same user and nothing blocks its network or file access. |
 | SPEC-4.2.1 | Only the API port binds to the private Tailscale IP | Not done | README.md:55-58 binds to 127.0.0.1; no deployment config | |
 | SPEC-4.2.2 | Ollama address restricted to loopback | Done | backend/app/ai/ollama_provider.py:41; backend/tests/test_api_ai.py::test_non_loopback_url_is_refused_with_zero_requests | |
 | SPEC-4.2.3 | Offline replica, outbox and Wake-on-LAN | Out of scope | CLAUDE.md:16-19 | "The offline command outbox and changelog sync … are deferred until offline use is asked for." |
@@ -236,7 +236,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 |---|---|---|---|---|
 | SPEC-12.1.1 | Lost phone: biometric gate and hardware-bound key | Out of scope | CLAUDE.md:12-13 | Native client dropped. |
 | SPEC-12.1.2 | Lost device revoked remotely | Done | backend/app/api/v1/auth.py:178 | Same as SPEC-5.1.5. |
-| SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Not done | no container config in the repo | |
+| SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Partial | backend/app/ingestion/pdf_worker.py | Separate limited process, see SPEC-4.1.3. No container yet; that comes with the Docker release. |
 | SPEC-12.1.4 | Cloud payloads never carry raw merchant strings; AI reads only rollup views | Partial | backend/app/mcp/server.py:1 | MCP reader is read-only. Cloud payloads are not built and there are no rollup views. |
 | SPEC-12.1.5 | Nightly `VACUUM INTO`, canary check, `age` encryption and offsite sync | Not done | `grep -rn "VACUUM\|rclone" backend` finds nothing | |
 | SPEC-12.1.6 | Replica pull within 15 seconds after a keystore reset | Out of scope | CLAUDE.md:12-13 | Mobile replica dropped. |
@@ -328,7 +328,7 @@ Web
 - UIV3-9.3: screen checks at four widths.
 
 Security
-- SPEC-12.1.3 / SPEC-4.1.3: air-gapped PDF worker.
+- SPEC-12.1.3 / SPEC-4.1.3: block the PDF worker's network and file access (container).
 - SPEC-4.2.1: bind API to private network address.
 - SPEC-12.1.4: rollup-only AI read views (cloud not built).
 

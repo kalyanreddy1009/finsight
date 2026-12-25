@@ -61,9 +61,11 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   Layouts: `docs/STATEMENT_LAYOUTS.md`.
 - M3.2 Password-protected PDFs through the password vault (SPEC-2.1.2, SPEC-7.1.3, SPEC-13.3.1). The password
   is typed at upload and saved only on request.
-- M3.3 PDF parsing in an isolated worker process (SPEC-4.1.3, SPEC-12.1.3), with a time and memory limit.
-  Until then a PDF is read inside the server process, so other requests wait while it is read, and a
-  hostile file with a huge compressed page is limited only by the 25 MB upload size.
+- M3.3 PDF parsing in an isolated worker process (SPEC-4.1.3, SPEC-12.1.3): done, except for the air gap.
+  Each PDF is read by its own process, limited to 60 seconds and 512 MB (1 GB of address space on Linux),
+  two at a time. A file that comes close to the memory limit is refused, because the PDF library can
+  silently leave text out when memory runs out. Still open: blocking the worker's network and file access,
+  planned with the Docker release, and running the PDF tests on Linux.
 - M3.4 OCR for scanned pages (SPEC-3.1.6, SPEC-7.1.6).
 - M3.5 Statement-first onboarding (SPEC-2.2.1).
 
