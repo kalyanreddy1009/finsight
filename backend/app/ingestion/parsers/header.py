@@ -91,10 +91,13 @@ def _is_contiguous(lines: Sequence[TextLine]) -> bool:
 
 
 def find_header(page: PdfPage, columns: Sequence[Column]) -> Header | None:
+    # A header word holds at least one label character, so a longer window can never match.
+    most_words = sum(len("".join(column.label.split())) for column in columns)
     for first in range(len(page.lines)):
         for count in range(1, MAX_HEADER_LINES + 1):
             window = page.lines[first : first + count]
-            if len(window) < count or not _is_contiguous(window):
+            too_long = sum(len(line.words) for line in window) > most_words
+            if len(window) < count or too_long or not _is_contiguous(window):
                 break
             spans = _match_window(window, columns)
             if spans is not None:

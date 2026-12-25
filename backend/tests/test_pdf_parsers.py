@@ -1,5 +1,6 @@
 """Parser tests over small PDFs built here from docs/STATEMENT_LAYOUTS.md."""
 
+import time
 from datetime import date
 
 import fitz
@@ -7,6 +8,10 @@ import pytest
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
 from app.ingestion.parsers import BANK_PDF_PARSERS
+from app.ingestion.parsers.axis_parser import AXIS_LAYOUT
+from app.ingestion.parsers.hdfc_parser import HDFC_LAYOUT
+from app.ingestion.parsers.icici_parser import ICICI_LAYOUT
+from app.ingestion.parsers.sbi_parser import SBI_LAYOUT
 from app.ingestion.pipeline import ingest_statement
 from tests.ingestion_fakes import InMemoryDocumentStore, make_account, verify_layout
 
@@ -175,6 +180,36 @@ def summary(opening: str = "10,000.00", closing: str = "28,500.00") -> list:
     ]
 
 
+def closing_block(bank: str, rows: list) -> tuple[list, list]:
+    """The lines before and after the rows that HDFC and Axis always print, with correct totals."""
+    data = [cells for cells in rows if isinstance(cells, list) and cells[0]]
+    if bank not in ("hdfc", "axis"):
+        return [], []
+    debit_at, balance_at = (4, 6) if bank == "hdfc" else (3, 5)
+    debits = [_paise(cells[debit_at]) for cells in data if _paise(cells[debit_at])]
+    credits = [_paise(cells[debit_at + 1]) for cells in data if _paise(cells[debit_at + 1])]
+    closing = data[-1][balance_at]
+    totals = _rupees(sum(debits)), _rupees(sum(credits))
+    if bank == "axis":
+        head = [special("OPENING BALANCE", balance="10,000.00")]
+        return head, [special("TRANSACTION TOTAL", *totals), special("CLOSING BALANCE", balance=closing)]
+    values = f"10,000.00 {len(debits)} {len(credits)} {totals[0]} {totals[1]} {closing}"
+    return [], [*summary()[:2], (30, values)]
+
+
+def _paise(cell: str) -> int:
+    return 0 if cell in ("", "-") else int(cell.replace(",", "").replace(".", ""))
+
+
+def _rupees(paise: int) -> str:
+    return f"{paise // 100}.{paise % 100:02d}"
+
+
+def closed(bank: str, rows: list) -> list:
+    head, tail = closing_block(bank, rows)
+    return [*head, *rows, *tail]
+
+
 def standard_body(bank: str) -> list:
     rows = standard_rows(bank)
     if bank == "icici":
@@ -237,7 +272,7 @@ def test_reads_a_whole_statement(bank):
 @pytest.mark.parametrize("bank", BANKS)
 def test_fingerprint_depends_on_layout_not_rows(bank):
     base = parse(build_pdf(bank, standard_body(bank))).layout_fingerprint
-    other_rows = build_pdf(bank, [row(bank, 7, "x", debit="1.00", balance="9.00")])
+    other_rows = build_pdf(bank, closed(bank, [row(bank, 7, "x", debit="1.00", balance="9.00")]))
     moved = [(lines, left - 12, right - 12, align) for lines, left, right, align in COLUMNS[bank][-2:]]
     shifted = build_pdf(bank, standard_body(bank), columns=COLUMNS[bank][:-2] + moved)
 
@@ -255,7 +290,7 @@ def test_swapped_debit_and_credit_columns_are_read_by_header(bank):
     body = [row(bank, 5, "shop", balance="9,000.00")]
     body[0][debit + 1] = "1,000.00"
 
-    statement = parse(build_pdf(bank, body, columns=columns))
+    statement = parse(build_pdf(bank, closed(bank, body), columns=columns))
 
     assert amounts(statement) == [(100_000, 0, 900_000)]
 
@@ -265,7 +300,7 @@ def test_description_naming_another_bank_with_amounts_and_dates(bank):
     text = "HDFC AXIS 5,000.00 05/01/26"
     body = [row(bank, 5, text, debit="1.00", balance="9.00")]
 
-    content = build_pdf(bank, body)
+    content = build_pdf(bank, closed(bank, body))
 
     assert [p.name for p in BANK_PDF_PARSERS[:-1] if p.can_parse(content, "s.pdf")] == [f"{bank}_pdf"]
     assert parse(content).rows[0].raw_description == text
@@ -276,7 +311,9 @@ def test_description_naming_another_bank_with_amounts_and_dates(bank):
 def test_wide_amounts_stay_in_their_column(bank):
     body = [row(bank, 5, "big", credit="12,34,56,789.00", balance="12,34,56,789.00")]
 
-    assert amounts(parse(build_pdf(bank, body))) == [(0, 12_345_678_900, 12_345_678_900)]
+    statement = parse(build_pdf(bank, closed(bank, body)))
+
+    assert amounts(statement) == [(0, 12_345_678_900, 12_345_678_900)]
 
 
 @pytest.mark.parametrize("bank", BANKS)
@@ -284,8 +321,9 @@ def test_description_wraps_over_a_page_break(bank):
     rows = standard_rows(bank)
     if bank == "icici":
         rows = rows[::-1]
-    first = [rows[0], rows[1], cont(bank, "first wrap")]
-    second = [cont(bank, "second wrap"), rows[2]]
+    head, tail = closing_block(bank, rows)
+    first = [*head, rows[0], rows[1], cont(bank, "first wrap")]
+    second = [cont(bank, "second wrap"), rows[2], *tail]
 
     statement = parse(build_pdf(bank, first, second))
 
@@ -299,7 +337,7 @@ def test_description_wraps_over_a_page_break(bank):
 def test_overdrawn_balance_is_negative(bank, balance):
     body = [row(bank, 5, "fee", debit="1,250.00", balance=balance)]
 
-    assert amounts(parse(build_pdf(bank, body))) == [(125_000, 0, -125_000)]
+    assert amounts(parse(build_pdf(bank, closed(bank, body)))) == [(125_000, 0, -125_000)]
 
 
 def test_cr_balance_and_dash_in_unused_cell():
@@ -462,7 +500,7 @@ def test_row_outside_printed_period_is_refused():
 def test_masked_account_number_keeps_last_four():
     preamble = [*PREAMBLE["hdfc"][:2], "Account No : XXXXXXXX9999"]
 
-    statement = parse(build_pdf("hdfc", standard_rows("hdfc"), preamble=preamble))
+    statement = parse(build_pdf("hdfc", closed("hdfc", standard_rows("hdfc")), preamble=preamble))
 
     assert statement.account_number_masked == "XXXX9999"
 
@@ -514,9 +552,9 @@ def test_ingest_reconciles_with_zero_mismatches(bank, conn):
 @pytest.mark.parametrize("bank", BANKS)
 def test_footer_text_close_under_the_table_is_not_stitched(bank):
     legal = (30, "HDFC BANK LIMITED - contents of this statement are taken as correct unless reported " * 2)
-    body = [row(bank, 5, "x", debit="1.00", balance="9.00"), (30, "Registered office, Mumbai"), legal]
+    body = closed(bank, [row(bank, 5, "x", debit="1.00", balance="9.00")])
 
-    statement = parse(build_pdf(bank, body))
+    statement = parse(build_pdf(bank, [*body, (30, "Registered office, Mumbai"), legal]))
 
     assert [r.raw_description for r in statement.rows] == ["x"]
 
@@ -531,7 +569,7 @@ def test_row_between_a_summary_marker_and_its_labels_is_refused():
 def test_account_number_in_an_unknown_shape_is_dropped_not_truncated(number):
     preamble = [*PREAMBLE["hdfc"][:2], f"Account No : {number}"]
 
-    statement = parse(build_pdf("hdfc", standard_rows("hdfc"), preamble=preamble))
+    statement = parse(build_pdf("hdfc", closed("hdfc", standard_rows("hdfc")), preamble=preamble))
 
     assert statement.account_number_masked is None
 
@@ -545,3 +583,129 @@ def test_rows_on_a_headerless_summary_page_are_refused():
     doc[1].insert_text((380, 60), "1.00", fontsize=FONT_SIZE)
 
     assert refused(doc.tobytes()).startswith("PDF_BAD_ROW:")
+
+
+@pytest.mark.parametrize(
+    "stray",
+    [
+        (30, "Closing Balance : 50,000.00"),
+        (30, "Closing Balance : Rs.50,000.00"),
+        (400, "5,000"),
+        (30, "13 Jan 2026"),
+        (30, "This is a computer generated statement 9.00"),
+    ],
+)
+@pytest.mark.parametrize("gap", [0, 8])  # directly under the row, and well below the table
+def test_stray_money_dates_and_figures_below_the_table_are_refused(stray, gap):
+    body = [row("sbi", 5, "x", debit="1.00", balance="9.00"), *[(30, "")] * gap, stray]
+
+    # Directly under the row, a date or a figure is read as a row or a cell and gets that code.
+    assert refused(build_pdf("sbi", body)).startswith("PDF_BAD_")
+
+
+def test_money_on_a_headerless_page_is_refused():
+    body = [row("sbi", 5, "x", debit="1.00", balance="9.00")]
+    doc = fitz.open(stream=build_pdf("sbi", body, [], header_every_page=False), filetype="pdf")
+    doc[1].insert_text((140, 100), "Late fee 500.00", fontsize=FONT_SIZE)
+
+    assert refused(doc.tobytes()).startswith("PDF_BAD_ROW:")
+
+
+def test_summary_title_with_extra_spacing_is_still_read():
+    block = summary("1.00", "2.00")
+    block[0] = (30, "STATEMENT  SUMMARY : -")
+
+    statement = parse(build_pdf("hdfc", standard_rows("hdfc") + block))
+
+    assert (statement.opening_balance_minor, statement.closing_balance_minor) == (100, 200)
+
+
+def test_hdfc_without_its_summary_is_incomplete():
+    assert refused(build_pdf("hdfc", standard_rows("hdfc"))).startswith("PDF_INCOMPLETE")
+
+
+@pytest.mark.parametrize("missing", ["OPENING BALANCE", "TRANSACTION TOTAL", "CLOSING BALANCE"])
+def test_axis_without_one_of_its_closing_rows_is_incomplete(missing):
+    body = [line for line in standard_body("axis") if line[2] != missing]
+
+    assert refused(build_pdf("axis", body)).startswith("PDF_INCOMPLETE")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        "3 1 1,500.00 20,000.00",
+        "2 2 1,500.00 20,000.00",
+        "2 1 1,500.01 20,000.00",
+        "2 1 1,500.00 20,000.01",
+    ],
+)
+def test_hdfc_totals_that_differ_from_the_rows_are_refused(values):
+    block = [*summary()[:2], (30, f"10,000.00 {values} 28,500.00")]
+
+    message = refused(build_pdf("hdfc", standard_rows("hdfc") + block))
+
+    assert message.startswith("PDF_TOTALS_MISMATCH")
+    assert "500" not in message
+
+
+@pytest.mark.parametrize("totals", [("1,500.01", "20,000.00"), ("1,500.00", "20,000.01")])
+def test_axis_totals_that_differ_from_the_rows_are_refused(totals):
+    body = standard_body("axis")
+    body[-2] = special("TRANSACTION TOTAL", *totals)
+
+    message = refused(build_pdf("axis", body))
+
+    assert message.startswith("PDF_TOTALS_MISMATCH")
+    assert "500" not in message
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Ref " * 4000, "Txn Date Value Debit Credit Balance Ref " * 286],
+    ids=["x4000", "label-fragments"],
+)
+def test_a_very_long_line_is_refused_quickly(line):
+    doc = fitz.open()
+    page = doc.new_page(width=100_000, height=842)
+    page.insert_text((30, 100), line, fontsize=FONT_SIZE)
+    content = doc.tobytes()
+    started = time.perf_counter()
+
+    assert refused(content).startswith("PDF_UNKNOWN_LAYOUT")
+    assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [SBI_LAYOUT, HDFC_LAYOUT, ICICI_LAYOUT, AXIS_LAYOUT],
+    ids=BANKS,
+)
+def test_header_area_patterns_stay_fast_on_repeated_input(layout):
+    patterns = [layout.account_pattern, *layout.period_patterns, layout.opening_pattern]
+    prefixes = [
+        "balance as on ",
+        "account number : 1 ",
+        "account no : 1 ",
+        "statement of account no : 1 ",
+        "start date : 1 ",
+        "end date : ",
+        "statement from : 01/01/2026 to : ",
+        "for the period 01/01/2026 to ",
+        "from : ",
+    ]
+    for compiled in filter(None, patterns):
+        for prefix in prefixes:
+            text = prefix * 8000 + "-"
+            started = time.perf_counter()
+            compiled.search(text)
+            assert time.perf_counter() - started < 1, (compiled.pattern, prefix)
+
+
+@pytest.mark.parametrize("counter", ["9" * 5000 + " of 1", "1 of " + "9" * 5000, "12345 of 1"])
+def test_an_absurd_page_counter_is_incomplete(counter):
+    body = closed("sbi", [row("sbi", 5, "x", debit="1.00", balance="9.00")])
+    doc = fitz.open(stream=build_pdf("sbi", body), filetype="pdf")
+    doc[0].insert_text((30, 700), f"Page {counter}", fontsize=0.05)
+
+    assert refused(doc.tobytes()).startswith("PDF_INCOMPLETE")

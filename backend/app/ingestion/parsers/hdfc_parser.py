@@ -25,7 +25,7 @@ HDFC_LAYOUT = BankLayout(
     period_date_format="%d/%m/%Y",
     centred_description=True,
     footer_patterns=(*COMMON_FOOTERS, pattern(r"^hdfc bank limited"), pattern(r"^\*closing balance")),
-    summary_marker=pattern(r"statement summary *:?-?"),
+    summary_marker=pattern(r"statement\s*summary\s*:?\s*-?"),
 )
 
 

@@ -23,7 +23,7 @@ SBI_LAYOUT = BankLayout(
     account_pattern=account_pattern("account number"),
     period_patterns=(pattern(rf"start date *: *{_DATE}"), pattern(rf"end date *: *{_DATE}")),
     period_date_format="%d %b %Y",
-    opening_pattern=pattern(r"balance as on [^:\n]*: *(.+)"),
+    opening_pattern=pattern(r"balance as on [^:\n]{0,40}: *(.+)"),
     footer_patterns=COMMON_FOOTERS,
 )
 

@@ -8,6 +8,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, timedelta
 
+import fitz
 import pytest
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
@@ -130,8 +131,13 @@ def test_a_missing_row_never_reconciles(bank: str, skipped: int) -> None:
         pytest.skip("ICICI prints no opening or closing balance, so a missing end row leaves no trace")
     if bank == "SBI" and skipped == 24:
         pytest.skip("SBI prints no closing balance, so a missing last row leaves no trace")
+    content = make_statement_pdf(_spec(bank, skip_row=skipped))
+    if bank in ("HDFC", "AXIS"):
+        with pytest.raises(StatementParseError, match="^PDF_TOTALS_MISMATCH"):
+            _parse(content)
+        return
 
-    parsed = _parse(make_statement_pdf(_spec(bank, skip_row=skipped)))
+    parsed = _parse(content)
     result = IndianBankingNormalizer.normalize_and_verify_rows(
         "account", parsed.opening_balance_minor, parsed.closing_balance_minor, list(parsed.rows)
     )
@@ -160,3 +166,28 @@ def test_statement_imports_with_every_balance_verified(conn: sqlite3.Connection,
 
     assert (result.row_count, result.mismatch_count, result.reconciliation_diff_minor) == (40, 0, 0)
     assert all(row["balance_verified"] for row in get_review(conn, result.statement_id).rows)
+
+
+def _short_rows(count: int) -> tuple[TxRow, ...]:
+    return tuple(
+        TxRow(START + timedelta(days=n * 28 // count), f"ROW {n}", debit_minor=100 + n) for n in range(count)
+    )
+
+
+@pytest.mark.parametrize("bank", BANKS)
+def test_a_page_of_rows_replaced_by_an_image_is_refused(bank: str) -> None:
+    doc = fitz.open(stream=make_statement_pdf(_spec(bank, rows=_short_rows(150))), filetype="pdf")
+    assert doc.page_count == 3
+    doc.delete_page(2)
+    page = doc.new_page(width=595, height=842)
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20))
+    pixmap.clear_with(200)
+    page.insert_image(fitz.Rect(30, 40, 565, 770), pixmap=pixmap, keep_proportion=False)
+    footer = ["Page 3 of 3", "This is a computer generated statement. All names and numbers are synthetic."]
+    if bank == "HDFC":
+        footer += ["HDFC BANK LIMITED", "*Closing balance includes funds earmarked for hold"]
+    for index, text in enumerate(footer):
+        page.insert_text((30, 792 + 11 * index), text, fontsize=7)
+
+    with pytest.raises(StatementParseError, match="^PDF_SCANNED: page 3"):
+        _parse(doc.tobytes())

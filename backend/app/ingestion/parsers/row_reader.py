@@ -1,6 +1,7 @@
 """Walks the table lines of every page and collects rows and printed balances.
 
-Every line is classified; a line carrying money that cannot be placed is refused, never skipped.
+Every line from the column header to the end of the file is classified. Money, dates or figures that
+cannot be placed are refused, never skipped.
 """
 
 from collections.abc import Sequence
@@ -10,16 +11,18 @@ from app.ingestion.base_parser import StatementParseError
 from app.ingestion.csv_parser import MAX_DATA_ROWS
 from app.ingestion.normalizer import RawParsedRow
 from app.ingestion.parsers.amounts import parse_amount, parse_balance
-from app.ingestion.parsers.cells import LineCells, split_line
+from app.ingestion.parsers.cells import LineCells, holds_money, split_line
 from app.ingestion.parsers.header import Header, find_header
 from app.ingestion.parsers.layout import BankLayout
-from app.ingestion.parsers.summary import PAGE_COUNTER_RE, SummaryReader
+from app.ingestion.parsers.summary import LONG_COUNTER_RE, PAGE_COUNTER_RE, SummaryReader
 from app.ingestion.pdf_text import PdfPage, TextLine
 
 CONTINUATION_ALIGN = 4.0
 # Largest blank space, in line heights, between a row and its wrapped description.
 CONTINUATION_GAP = 1.2
 HEADER_GAP = 3.0
+# A page mostly covered by an image and yielding no row is taken to be a scanned page of rows.
+IMAGE_PAGE_SHARE = 0.3
 
 
 @dataclass
@@ -59,7 +62,8 @@ class _State:
     summary: SummaryReader = field(default_factory=SummaryReader)
     opening: int | None = None
     closing: int | None = None
-    ended: bool = False  # the closing special rows have been seen
+    totals: tuple[int, int] | None = None  # printed (debits, credits)
+    ended: bool = False  # the closing block has started
     # Per page:
     page: int = 1
     header: Header | None = None
@@ -113,12 +117,13 @@ def _take_special(state: _State, label: str, cells: LineCells) -> None:
     is_total = label == state.layout.totals_row
     expected = {"debit", "credit"} if is_total else {"balance"}
     misplaced = label == state.layout.opening_row and (state.rows or state.opening is not None)
-    if filled != expected or cells.ambiguous or misplaced or (not is_total and state.closing is not None):
+    seen = state.totals if is_total else state.closing
+    misplaced = misplaced or (label != state.layout.opening_row and seen is not None)
+    if filled != expected or cells.ambiguous or misplaced or any(holds_money(w.text) for w in cells.other):
         raise _fail("PDF_BAD_ROW", state, "is followed by a malformed summary row")
     where = f"page {state.page} {label.lower()}"
     if is_total:
-        for text in cells.amounts.values():
-            parse_amount(text, where)
+        state.totals = tuple(parse_amount(cells.amounts[role], where) for role in ("debit", "credit"))
     elif label == state.layout.opening_row:
         state.opening = parse_balance(cells.amounts["balance"], where)
     else:
@@ -144,38 +149,60 @@ def _is_outside_table(state: _State, cells: LineCells) -> bool:
     return cells.words[0].x0 < description_x0 - CONTINUATION_ALIGN
 
 
-def _take_text_line(state: _State, cells: LineCells) -> None:
-    """A line with no date and no money: a wrapped description, or the end of the table."""
-    # A lone wrapped reference number sits in a column that is not read.
-    lone_reference = len(cells.words) == 1 and cells.other and cells.date is None
-    if _is_footer(state, cells):
-        state.open = False
-    elif lone_reference and cells.words[0].x0 > state.header.span("date").x1:
-        state.bottom = max(word.y1 for word in cells.words)
-    elif _is_outside_table(state, cells):
-        state.open = False
-    elif cells.amounts:
-        raise _fail("PDF_BAD_AMOUNT", state, "is followed by text in an amount column")
-    elif (
+def _require_inert(state: _State, cells: LineCells) -> None:
+    """A line that is not part of the table may be dropped only if it cannot be a lost row."""
+    if any(holds_money(word.text) for word in cells.words):
+        raise _fail("PDF_BAD_ROW", state, "is followed by amounts that belong to no row")
+    if any(p.search(cells.text) for p in state.layout.footer_patterns):
+        return
+    if cells.date is not None or cells.has_figures:
+        raise _fail("PDF_BAD_ROW", state, "is followed by a date or figure that belongs to no row")
+
+
+def _stitch(state: _State, cells: LineCells) -> None:
+    """Adds a wrapped description line to the row above; anything else here is refused."""
+    aligned = (
         state.rows
-        and not state.ended
         and cells.description
         and not cells.ambiguous
         and abs(cells.description[0].x0 - state.rows[-1].description_x0) <= CONTINUATION_ALIGN
-    ):
-        state.rows[-1].description.extend(word.text for word in cells.description)
-        state.bottom = max(word.y1 for word in cells.words)
-        state.gap_limit = CONTINUATION_GAP
-    else:
+    )
+    if not aligned:
         raise _fail("PDF_BAD_ROW", state, "is followed by a line that cannot be placed")
+    if any(holds_money(word.text) for word in cells.other):
+        raise _fail("PDF_BAD_ROW", state, "is followed by amounts outside the description")
+    state.rows[-1].description.extend(word.text for word in cells.description)
+    state.gap_limit = CONTINUATION_GAP
+
+
+def _take_text_line(state: _State, cells: LineCells) -> None:
+    """A line inside the table with no date and no money in an amount column."""
+    # A lone wrapped reference number sits in a column that is not read.
+    lone_reference = (
+        len(cells.words) == 1
+        and cells.other
+        and cells.date is None
+        and cells.words[0].x0 > state.header.span("date").x1
+    )
+    if _is_footer(state, cells) or (not lone_reference and _is_outside_table(state, cells)):
+        state.open = False
+        _require_inert(state, cells)
+        return
+    if lone_reference:
+        _require_inert(state, cells)
+    elif cells.amounts:
+        raise _fail("PDF_BAD_AMOUNT", state, "is followed by text in an amount column")
+    else:
+        _stitch(state, cells)
+    state.bottom = max(word.y1 for word in cells.words)
 
 
 def _take_line(state: _State, line: TextLine) -> None:
     cells = _split(state, line)
-    if state.summary.take(state.layout, cells, state.header.span("desc").x0):
-        return
     usable = state.open and not state.ended
-    if cells.date is not None and usable:
+    if state.summary.take(state.layout, cells, state.header.span("desc").x0):
+        state.ended = True
+    elif cells.date is not None and usable:
         _start_row(state, cells)
     elif cells.date is None and state.open and (label := _special_label(state, cells)):
         _take_special(state, label, cells)
@@ -184,30 +211,34 @@ def _take_line(state: _State, line: TextLine) -> None:
             raise _fail("PDF_AMBIGUOUS_COLUMN", state, "is followed by a value between columns")
         raise _fail("PDF_BAD_ROW", state, "is followed by amounts that belong to no row")
     else:
-        if state.open:
+        if usable:
             _take_text_line(state, cells)
+        else:
+            _require_inert(state, cells)
         return
     state.bottom = max(word.y1 for word in cells.words)
     state.gap_limit = CONTINUATION_GAP
 
 
 def _check_above_header(state: _State, lines: Sequence[TextLine], header: Header) -> None:
-    """Lines above the column header must not look like rows."""
+    """Lines above a repeated column header must not hide rows."""
     for line in lines:
         cells = split_line(line, header, state.layout.date_format, None)
         if cells.date is not None and cells.has_money:
             raise _fail("PDF_MISSING_HEADER", state, "is followed by rows without a column header")
+        if state.page > 1:  # page 1 prints the account details and balances there
+            _require_inert(state, cells)
 
 
 def _headerless_lines(state: _State, page: PdfPage, first: Header) -> Sequence[TextLine]:
     """A repeating layout allows a page without header only for the summary block or plain text."""
     marker = state.layout.summary_marker
-    if state.summary.pending or (marker and any(marker.fullmatch(_text(line)) for line in page.lines)):
-        state.open = False
-        return page.lines
-    if any(split_line(line, first, state.layout.date_format, None).has_money for line in page.lines):
+    summary = state.summary.pending or (marker and any(marker.fullmatch(_text(line)) for line in page.lines))
+    date_format = state.layout.date_format
+    if not summary and any(split_line(line, first, date_format, None).has_money for line in page.lines):
         raise _fail("PDF_MISSING_HEADER", state, "is followed by a page without a column header")
-    return ()
+    state.open = False
+    return page.lines
 
 
 def _page_lines(state: _State, page: PdfPage, first: Header) -> Sequence[TextLine]:
@@ -230,20 +261,45 @@ def _check_page_counters(pages: Sequence[PdfPage]) -> None:
     """A printed "Page x of y" that disagrees with the file means pages are missing or reordered."""
     for page in pages:
         for line in page.lines:
-            match = PAGE_COUNTER_RE.match(_text(line))
-            if match and (int(match[1]), int(match[2])) != (page.number, len(pages)):
+            text = _text(line)
+            match = PAGE_COUNTER_RE.match(text)
+            wrong = match and (int(match[1]), int(match[2])) != (page.number, len(pages))
+            if wrong or LONG_COUNTER_RE.match(text):
                 raise StatementParseError(f"PDF_INCOMPLETE: page {page.number} does not match its page count")
+
+
+def _check_closing_block(state: _State) -> None:
+    """Where the layout prints a closing block it must be there, and its totals must match the rows."""
+    layout = state.layout
+    required = (
+        (layout.summary_marker, state.summary.totals),
+        (layout.opening_row, state.opening),
+        (layout.totals_row, state.totals),
+        (layout.closing_row, state.closing),
+    )
+    if any(expected and found is None for expected, found in required):
+        raise StatementParseError("PDF_INCOMPLETE: the closing lines of the statement are missing")
+    debits = [row.debit for row in state.rows if row.debit]
+    credits = [row.credit for row in state.rows if row.credit]
+    summed = sum(debits), sum(credits)
+    counted = (len(debits), len(credits), *summed)
+    if state.summary.totals not in (None, counted) or state.totals not in (None, summed):
+        raise StatementParseError("PDF_TOTALS_MISMATCH: the printed totals do not match the rows")
 
 
 def read_table(pages: Sequence[PdfPage], layout: BankLayout, first: Header) -> TableResult:
     _check_page_counters(pages)
     state = _State(layout)
     for page in pages:
+        rows_before = len(state.rows)
         for line in _page_lines(state, page, first):
             _take_line(state, line)
+        if page.image_share > IMAGE_PAGE_SHARE and len(state.rows) == rows_before:
+            raise StatementParseError(f"PDF_SCANNED: page {page.number} is an image without rows")
     state.summary.check_complete()
     if not state.rows:
         raise StatementParseError("PDF_NO_ROWS: the statement has no transaction rows")
+    _check_closing_block(state)
     opening, closing = state.opening, state.closing
     if state.summary.balances is not None:
         opening, closing = state.summary.balances

@@ -15,6 +15,9 @@ CLEAR_OVERLAP_RATIO = 2.0
 
 _MONEY_RE = re.compile(r"^-?\d[\d,]*\.\d+\s?(?:Dr|Cr)?\.?$", re.IGNORECASE)
 _SUFFIX_RE = re.compile(r"^(?:Dr|Cr)\.?$", re.IGNORECASE)
+# Also money glued to other text ("Rs.50.00"); dates and percentages are not money.
+_HOLDS_MONEY_RE = re.compile(r"\d\.\d{2}(?![\d.%])")
+_DIGIT_RE = re.compile(r"\d")
 
 
 @dataclass(frozen=True)
@@ -32,9 +35,19 @@ class LineCells:
     def text(self) -> str:
         return " ".join(word.text for word in self.words)
 
+    @property
+    def has_figures(self) -> bool:
+        """A digit sits in an amount column or where no column is."""
+        texts = [*self.amounts.values(), *(word.text for word in self.ambiguous)]
+        return any(_DIGIT_RE.search(text) for text in texts)
+
 
 def is_money(text: str) -> bool:
     return _MONEY_RE.match(text) is not None
+
+
+def holds_money(text: str) -> bool:
+    return is_money(text) or _HOLDS_MONEY_RE.search(text) is not None
 
 
 def _join_suffixes(words: tuple[Word, ...]) -> list[Word]:

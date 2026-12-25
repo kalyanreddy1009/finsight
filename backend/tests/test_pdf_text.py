@@ -96,3 +96,29 @@ def test_first_page_only_ignores_later_pages():
     content = _pdf(SENTENCE, "tiny", image_on=2)
 
     assert extract_first_page(content).number == 1
+
+
+def _page_with_words(*counts: int) -> bytes:
+    doc = fitz.open()
+    for count in counts:
+        page = doc.new_page(width=595, height=842)
+        for start in range(0, count, 100):
+            page.insert_text((10, 10 + start // 100 * 8), "a " * min(100, count - start), fontsize=4)
+    return doc.tobytes()
+
+
+def test_a_page_with_too_many_words_is_too_complex():
+    assert len(extract_pages(_page_with_words(5_000))) == 1
+    assert _code(_page_with_words(5_001)) == "PDF_TOO_COMPLEX"
+
+
+def test_a_document_with_too_many_words_is_too_complex():
+    assert _code(_page_with_words(*[4_800] * 21)) == "PDF_TOO_COMPLEX"
+
+
+def test_image_share_is_the_fraction_of_the_page_covered_by_images():
+    (page,) = extract_pages(_pdf(SENTENCE, image_on=1))
+    (blank,) = extract_pages(_pdf(SENTENCE))
+
+    assert page.image_share == pytest.approx(470 * 470 / (595 * 842), abs=0.01)
+    assert blank.image_share == 0

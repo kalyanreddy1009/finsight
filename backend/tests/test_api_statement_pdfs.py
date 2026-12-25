@@ -62,6 +62,7 @@ def test_bank_pdf_is_staged_and_can_be_committed(env: ApiEnv, bank: str) -> None
     [
         (_pdf(password="made-up"), "PDF_PASSWORD_REQUIRED"),
         (b"%PDF-1.7\nnot really a pdf", "PDF_UNREADABLE"),
+        (b"%PDF-2.0\n\xff\xfe not really a pdf", "PDF_UNREADABLE"),
         (CSV, "NO_PARSER"),
     ],
 )

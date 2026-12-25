@@ -60,7 +60,9 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
 - M3.1 Text PDFs of SBI, HDFC, ICICI and Axis account statements, with a synthetic test corpus.
   Layouts: `docs/STATEMENT_LAYOUTS.md`.
 - M3.2 Password-protected PDFs through the password vault (SPEC-2.1.2, SPEC-7.1.3, SPEC-13.3.1).
-- M3.3 PDF parsing in an isolated worker process (SPEC-4.1.3, SPEC-12.1.3).
+- M3.3 PDF parsing in an isolated worker process (SPEC-4.1.3, SPEC-12.1.3), with a time and memory limit.
+  Until then a PDF is read inside the server process, so other requests wait while it is read, and a
+  hostile file with a huge compressed page is limited only by the 25 MB upload size.
 - M3.4 OCR for scanned pages (SPEC-3.1.6, SPEC-7.1.6).
 - M3.5 Statement-first onboarding (SPEC-2.2.1).
 
