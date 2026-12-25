@@ -11,7 +11,7 @@ from typing import BinaryIO
 
 _TOO_COMPLEX = "PDF_TOO_COMPLEX: the file needs too much memory to read safely"
 # When memory runs out MuPDF can return a page with text missing and say nothing, so a read that came
-# close to the limit is not trusted.
+# close to the limit, or had an allocation refused, is not trusted.
 _SAFE_SHARE_PERCENT = 75
 
 
@@ -26,13 +26,14 @@ def _private_stdout() -> BinaryIO:
 def _reply(memory_bytes: int) -> bytes:
     from app.ingestion.base_parser import StatementParseError
     from app.ingestion.parsers import BANK_PDF_PARSERS
-    from app.ingestion.pdf_limits import peak_memory_bytes
+    from app.ingestion.pdf_limits import memory_limit_was_hit, peak_memory_bytes
     from app.ingestion.pdf_protocol import (
         ReadResult,
         decode_request,
         encode_error,
         encode_result,
     )
+    from app.ingestion.pdf_text import ran_out_of_memory, take_warnings
     from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
 
     try:
@@ -50,7 +51,9 @@ def _reply(memory_bytes: int) -> bytes:
             if detail.startswith(("PDF_PASSWORD_", "PDF_SAVED_PASSWORD_")):
                 return encode_error(detail)
             reply = encode_error(detail)
-        if peak_memory_bytes() * 100 > memory_bytes * _SAFE_SHARE_PERCENT:
+        take_warnings()  # reports not yet collected count too
+        near_limit = peak_memory_bytes() * 100 > memory_bytes * _SAFE_SHARE_PERCENT
+        if near_limit or memory_limit_was_hit() or ran_out_of_memory():
             return encode_error(_TOO_COMPLEX)
         return reply
     except MemoryError:

@@ -30,6 +30,10 @@ fitz.TOOLS.mupdf_display_errors(False)
 fitz.TOOLS.mupdf_display_warnings(False)
 
 
+# Set for the rest of the process, so only the one-file PDF worker asks: see ran_out_of_memory.
+_allocation_failed = False
+
+
 @dataclass(frozen=True)
 class Word:
     text: str
@@ -97,6 +101,7 @@ def _read_page(page: fitz.Page, number: int) -> tuple[PdfPage, int]:
 
 def library_failure(exc: Exception, otherwise: str) -> StatementParseError:
     """Running out of memory is not damage, and must not be reported as such."""
+    _note_allocation_failure(str(exc))  # can_parse swallows the refusal
     if "alloc" in str(exc):
         return StatementParseError("PDF_TOO_COMPLEX: the file needs too much memory to read safely")
     return StatementParseError(otherwise)
@@ -117,7 +122,20 @@ def take_warnings() -> str:
 
     PyMuPDF's own reset leaves "repeated N times" counts behind, which would then blame the next file.
     """
-    return fitz.TOOLS.mupdf_warnings(reset=True)
+    warnings = fitz.TOOLS.mupdf_warnings(reset=True)
+    _note_allocation_failure(warnings)
+    return warnings
+
+
+def _note_allocation_failure(message: str) -> None:
+    global _allocation_failed
+    if "alloc" in message:
+        _allocation_failed = True
+
+
+def ran_out_of_memory() -> bool:
+    """Whether the library ever reported a failed allocation, also where the report was discarded."""
+    return _allocation_failed
 
 
 def check_page_data(doc: fitz.Document, page_count: int | None = None) -> None:

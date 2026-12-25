@@ -67,6 +67,7 @@ class PdfReader:
         self._pending = 0
 
     async def read(self, request: ReadRequest) -> ReadResult:
+        # A native task.cancel() returns early; the thread and child run on until done or the wall limit.
         if self._pending >= self._limits.concurrent + self._limits.waiting:
             raise PdfReaderBusyError()
         self._pending += 1
@@ -119,8 +120,8 @@ class PdfReader:
             process.kill()
 
         timer = threading.Timer(self._limits.wall_seconds, expire)
-        timer.start()
         try:
+            timer.start()
             try:
                 with process.stdin as stdin:
                     stdin.write(data)
@@ -135,5 +136,6 @@ class PdfReader:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            process.stdin.close()
             process.stdout.close()
         return reply, expired.is_set()

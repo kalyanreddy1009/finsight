@@ -13,6 +13,9 @@ if sys.platform == "win32":
     _ACTIVE_PROCESS = 0x8
     _PROCESS_MEMORY = 0x100
     _EXTENDED_LIMIT_CLASS = 9
+    _COMPLETION_PORT_CLASS = 7
+    _PROCESS_MEMORY_MESSAGE = 9
+    _INVALID_HANDLE = wintypes.HANDLE(-1)
     _TICKS_PER_SECOND = 10_000_000  # job times are counted in 100 ns units
 
     class _BasicLimits(ctypes.Structure):
@@ -38,17 +41,24 @@ if sys.platform == "win32":
             ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
 
+    class _CompletionPort(ctypes.Structure):
+        _fields_ = [("CompletionKey", ctypes.c_void_p), ("CompletionPort", wintypes.HANDLE)]
+
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    _kernel32.GetCurrentProcess.argtypes = []
+    _kernel32.SetInformationJobObject.restype = wintypes.BOOL
     _kernel32.SetInformationJobObject.argtypes = [
         wintypes.HANDLE,
         ctypes.c_int,
         ctypes.c_void_p,
         wintypes.DWORD,
     ]
+    _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
     _kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _kernel32.QueryInformationJobObject.restype = wintypes.BOOL
     _kernel32.QueryInformationJobObject.argtypes = [
         wintypes.HANDLE,
         ctypes.c_int,
@@ -56,11 +66,39 @@ if sys.platform == "win32":
         wintypes.DWORD,
         ctypes.c_void_p,
     ]
+    _kernel32.CreateIoCompletionPort.restype = wintypes.HANDLE
+    _kernel32.CreateIoCompletionPort.argtypes = [
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        ctypes.c_size_t,
+        wintypes.DWORD,
+    ]
+    _kernel32.GetQueuedCompletionStatus.restype = wintypes.BOOL
+    _kernel32.GetQueuedCompletionStatus.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.DWORD,
+    ]
     _job: int | None = None
+    _port: int | None = None
+    _memory_limit_hit = False
+
+    def _report_to_new_port(job: int) -> int:
+        """A port on which the job announces refused allocations."""
+        port = _kernel32.CreateIoCompletionPort(_INVALID_HANDLE, None, 0, 1)
+        if not port:
+            raise ctypes.WinError(ctypes.get_last_error())
+        link = _CompletionPort(None, port)
+        size = ctypes.sizeof(link)
+        if not _kernel32.SetInformationJobObject(job, _COMPLETION_PORT_CLASS, ctypes.byref(link), size):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return port
 
     def apply_limits(memory_bytes: int, cpu_seconds: int) -> None:
         """Caps this process for the rest of its life; raises OSError when it cannot."""
-        global _job
+        global _job, _port
         if memory_bytes <= 0 or cpu_seconds <= 0:
             raise ValueError("limits must be positive")
         job = _kernel32.CreateJobObjectW(None, None)
@@ -75,9 +113,10 @@ if sys.platform == "win32":
         size = ctypes.sizeof(limits)
         if not _kernel32.SetInformationJobObject(job, _EXTENDED_LIMIT_CLASS, ctypes.byref(limits), size):
             raise ctypes.WinError(ctypes.get_last_error())
+        port = _report_to_new_port(job)  # before assigning, so that no event is missed
         if not _kernel32.AssignProcessToJobObject(job, _kernel32.GetCurrentProcess()):
             raise ctypes.WinError(ctypes.get_last_error())
-        _job = job
+        _job, _port = job, port
 
     def peak_memory_bytes() -> int:
         """The most memory committed so far, as the job limit counts it."""
@@ -90,6 +129,24 @@ if sys.platform == "win32":
         ):
             raise ctypes.WinError(ctypes.get_last_error())
         return limits.PeakProcessMemoryUsed
+
+    def memory_limit_was_hit() -> bool:
+        """Whether an allocation was ever refused; a single large one leaves the peak low.
+
+        Windows announces only the first refusal of a process, so the answer is remembered.
+        Windows does not guarantee that the message is delivered (it is queued before the refused
+        call returns in practice), so this adds to the other memory checks and replaces none.
+        """
+        global _memory_limit_hit
+        if _port is None:
+            raise OSError("no limits have been applied")
+        message, key, detail = wintypes.DWORD(), ctypes.c_size_t(), ctypes.c_void_p()
+        while _kernel32.GetQueuedCompletionStatus(
+            _port, ctypes.byref(message), ctypes.byref(key), ctypes.byref(detail), 0
+        ):
+            if message.value == _PROCESS_MEMORY_MESSAGE:
+                _memory_limit_hit = True
+        return _memory_limit_hit
 
 else:
     import resource
@@ -112,6 +169,10 @@ else:
         _cap(resource.RLIMIT_CPU, cpu_seconds)
         _cap(resource.RLIMIT_FSIZE, 0)
         _cap(resource.RLIMIT_CORE, 0)
+
+    def memory_limit_was_hit() -> bool:
+        """POSIX gives no sign that an allocation was refused."""
+        return False
 
     def peak_memory_bytes() -> int:
         """The most memory used so far: address space on Linux, which is what RLIMIT_AS counts."""

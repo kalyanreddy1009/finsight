@@ -488,3 +488,18 @@ def test_too_many_pdf_reads_are_turned_away(env: ApiEnv, tmp_path: Path) -> None
     response = _during_a_slow_read(env, tmp_path, account_id, probe)
 
     assert response.status_code == 201, response.text
+
+
+def test_device_revoked_during_the_read_stores_nothing(env: ApiEnv, tmp_path: Path) -> None:
+    account_id = env.account("HDFC")
+
+    async def probe(client: httpx.AsyncClient) -> None:
+        assert (await client.post(f"{API}/auth/logout")).status_code == 200
+
+    response = _during_a_slow_read(env, tmp_path, account_id, probe)
+
+    assert response.status_code == 401, response.text
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 0
+    assert _saved_column(env, account_id) is None

@@ -12,9 +12,10 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Form, Query, Response, UploadFile
 from pydantic import SecretStr
 
+from app.api import auth_service
 from app.api.deps import Conn, DeviceId, IdempotencyKey, PdfReaderDep, SettingsDep
 from app.api.envelope import ok
-from app.api.errors import ApiError, not_found
+from app.api.errors import ApiError, not_found, unauthorized
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
 from app.finance import pdf_passwords
@@ -150,6 +151,7 @@ async def _import_bank_pdf(
     settings: Settings,
     store: DocumentStore,
     reader: PdfReader,
+    device_id: str,
     upload: dict[str, Any],
     typed: str | None,
     remember: bool,
@@ -160,6 +162,9 @@ async def _import_bank_pdf(
     password, is_saved = _password_for(vault, typed, saved_hex)
     # No transaction is open here: other requests use the database while the worker reads.
     read = await reader.read(ReadRequest(checked.content, checked.filename, password, is_saved))
+    # The read can take minutes, long enough for the device to have been revoked meanwhile.
+    if auth_service.find_active_device(conn, device_id) is None:
+        raise unauthorized("Session has been revoked.")
     result = pipeline.store_parsed_statement(
         conn, checked, read.parsed, document_store=store, verify_layout=verify_layout
     )
@@ -189,7 +194,7 @@ async def upload_statement(
     conn: Conn,
     settings: SettingsDep,
     reader: PdfReaderDep,
-    _: DeviceId,
+    device_id: DeviceId,
     # Credit cards only: what was owed at the start/end of the statement, in paise.
     opening_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
     closing_outstanding_minor: Annotated[int | None, Form(ge=0, le=MAX_OUTSTANDING_MINOR)] = None,
@@ -212,7 +217,9 @@ async def upload_statement(
     with _api_errors():
         if statement_kind == pipeline.BANK_PDF_KIND:
             typed = _typed_password(pdf_password)
-            data = await _import_bank_pdf(conn, settings, store, reader, upload, typed, remember_pdf_password)
+            data = await _import_bank_pdf(
+                conn, settings, store, reader, device_id, upload, typed, remember_pdf_password
+            )
             return ok(data)
         result = pipeline.ingest_statement(
             conn,

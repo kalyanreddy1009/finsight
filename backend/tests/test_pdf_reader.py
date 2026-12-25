@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
 from datetime import date
 from functools import cache
 from pathlib import Path
@@ -247,3 +248,71 @@ def test_the_server_never_loads_the_pdf_library(tmp_path: Path) -> None:
     )
 
     assert result.stdout.strip() == "[]", result.stderr
+
+
+def _patched_worker(folder: Path, patch: str) -> Path:
+    """The real worker, with something that happens right after its limits are applied."""
+    body = f"""
+    sys.path.insert(0, {str(BACKEND)!r})
+    from app.ingestion import pdf_limits
+
+    apply = pdf_limits.apply_limits
+
+    def apply_then_patch(memory_bytes, cpu_seconds):
+        apply(memory_bytes, cpu_seconds)
+        {patch}
+
+    pdf_limits.apply_limits = apply_then_patch
+    runpy.run_path({str(WORKER_PATH)!r}, run_name="__main__")
+    """
+    return fake_worker(folder, body)
+
+
+REFUSED_ALLOCATION = """
+        try:
+            bytearray(2 * memory_bytes)
+        except MemoryError:
+            pass
+"""
+ALLOCATION_WARNING = """
+        import fitz
+        fitz.mupdf.fz_warn("calloc (64 x 8 bytes) failed")
+"""
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        pytest.param(
+            REFUSED_ALLOCATION,
+            marks=pytest.mark.skipif(sys.platform != "win32", reason="POSIX gives no such signal"),
+            id="refused allocation",
+        ),
+        pytest.param(ALLOCATION_WARNING, id="library warning"),
+    ],
+)
+def test_an_otherwise_successful_parse_is_refused_after_memory_ran_short(tmp_path: Path, patch: str) -> None:
+    reader = PdfReader(worker_path=_patched_worker(tmp_path, patch.strip()))
+
+    with pytest.raises(StatementParseError, match="^PDF_TOO_COMPLEX: "):
+        _read(_request(_pdf()), reader)
+
+
+def test_a_child_is_never_left_without_a_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[subprocess.Popen] = []
+    popen = subprocess.Popen
+
+    def record(*args: object, **kwargs: object) -> subprocess.Popen:
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    def no_thread(_: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    monkeypatch.setattr(threading.Timer, "start", no_thread)
+
+    with pytest.raises(RuntimeError):
+        _read(_request(_pdf()))
+
+    assert [process.poll() is not None for process in started] == [True]
