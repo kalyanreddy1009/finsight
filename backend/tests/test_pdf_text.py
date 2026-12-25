@@ -122,3 +122,17 @@ def test_image_share_is_the_fraction_of_the_page_covered_by_images():
 
     assert page.image_share == pytest.approx(470 * 470 / (595 * 842), abs=0.01)
     assert blank.image_share == 0
+
+
+def test_a_failure_inside_the_pdf_library_is_reported_as_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = fitz.open()
+    doc.new_page()
+    content = doc.tobytes()
+
+    def overflow(*_: object, **__: object) -> None:
+        raise RuntimeError("code=5: exception stack overflow!")
+
+    monkeypatch.setattr(fitz.Page, "get_text", overflow)
+
+    with pytest.raises(StatementParseError, match="^PDF_UNREADABLE"):
+        extract_pages(content)
