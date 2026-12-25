@@ -1,5 +1,7 @@
 """Damaged page data must be refused: a statement that silently loses rows is worse than a refused one."""
 
+import re
+
 import fitz
 import pytest
 
@@ -76,3 +78,15 @@ def test_locked_file_without_pages_is_refused() -> None:
 
     with pytest.raises(StatementParseError, match="^PDF_NO_PAGES"):
         _unlock(content.replace(b"/Count 1", b"/Count 0"))
+
+
+@pytest.mark.parametrize("password", [None, PASSWORD], ids=["plain", "locked"])
+def test_page_pointing_at_missing_data_is_refused_as_damaged(password: str | None) -> None:
+    content = compress(_pdf("SBI"), password)
+    broken, changed = re.subn(
+        rb"/Contents (\d+) 0 R", lambda match: b"/Contents " + b"9" * len(match[1]) + b" 0 R", content
+    )
+    assert changed == 1
+
+    with pytest.raises(StatementParseError, match="^PDF_UNREADABLE"):
+        extract_pages(_unlock(broken))

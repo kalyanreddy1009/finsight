@@ -18,8 +18,8 @@ MAX_PAGE_WORDS = 5_000
 MAX_DOCUMENT_WORDS = 100_000
 BASELINE_TOLERANCE = 3.0
 
-# PyMuPDF raises a plain RuntimeError for some damaged files.
-FITZ_ERRORS = (fitz.FileDataError, fitz.mupdf.FzErrorBase, RuntimeError)
+# PyMuPDF raises a plain RuntimeError or ValueError for some damaged files.
+FITZ_ERRORS = (fitz.FileDataError, fitz.mupdf.FzErrorBase, RuntimeError, ValueError)
 
 # MuPDF would otherwise write file details straight to stderr.
 fitz.TOOLS.mupdf_display_errors(False)
