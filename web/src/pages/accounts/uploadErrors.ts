@@ -10,6 +10,12 @@ export interface UploadFailure {
 const DUPLICATE_MESSAGE = "This file was already uploaded.";
 
 const KNOWN_MESSAGES: Readonly<Record<string, string>> = {
+  ACCOUNT_INACTIVE: "This statement belongs to an account you closed. Reopen the account, then upload it again.",
+  ACCOUNT_NOT_RECOGNISED:
+    "The account number in this statement could not be read. Add the account yourself, then upload the statement to it.",
+  ACCOUNT_NUMBER_MISMATCH:
+    "This statement belongs to a different account number than the account you chose. Choose the right account, or New account from this statement.",
+  ACCOUNT_REQUIRED: "Choose the account this statement belongs to.",
   FILE_TOO_LARGE: "Statement files are limited to 25 MB. Choose a smaller file.",
   LAYOUT_DRIFT: "This statement's layout differs from the last one for this account, so it was not imported.",
   PDF_READER_BUSY: "FinSight is still reading other statements. Wait a minute, then upload this one again.",

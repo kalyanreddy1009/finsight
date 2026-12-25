@@ -21,7 +21,7 @@ export function AccountsSection({ accounts, onAdd, actions, busyIds, actionError
       <section className="accounts-block" aria-label="Accounts">
         <div className="panel accounts-empty">
           <p className="row-title">No accounts yet</p>
-          <p className="caption">Add a bank, card or loan account to start tracking balances.</p>
+          <p className="caption">Add a bank, card or loan account, or upload a bank statement below and FinSight adds its account.</p>
           <Button variant="secondary" className="accounts-btn-sm" onClick={onAdd}>
             Add account
           </Button>

@@ -15,6 +15,10 @@ import { pdfPasswordMessage, uploadFailure, type UploadFailure } from "./uploadE
 const SLOW_READ_MS = 8_000;
 const SLOW_READ_TEXT = "Still reading. A scanned statement can take up to 5 minutes. Keep this page open.";
 
+// Account select value for a bank PDF that creates its account. It is never sent to the server.
+const NEW_ACCOUNT = "new";
+const NEW_ACCOUNT_HINT = "FinSight adds the account from the PDF, with its bank and opening balance.";
+
 interface FileRule {
   kind: StatementKind;
   label: string;
@@ -88,15 +92,18 @@ function passwordOptions(pdf: PdfPasswordState): UploadOptions {
 }
 
 // Three arguments unless a password was typed, so the plain upload call is unchanged.
+// The new-account choice sends a null account id, so the server creates the account.
 function sendUpload(file: File, accountId: string, kind: StatementKind, pdf: PdfPasswordState): Promise<UploadResult> {
+  const sentAccountId = accountId === NEW_ACCOUNT ? null : accountId;
   return pdf.visible
-    ? uploadStatement(file, accountId, kind, passwordOptions(pdf))
-    : uploadStatement(file, accountId, kind);
+    ? uploadStatement(file, sentAccountId, kind, passwordOptions(pdf))
+    : uploadStatement(file, sentAccountId, kind);
 }
 
 function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadFormProps) {
-  const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
-  const [rule, setRule] = useState(CSV_RULE);
+  // Without accounts, the statement creates the first one: the new-account choice and bank PDF are preselected.
+  const [accountId, setAccountId] = useState(accounts[0]?.id ?? NEW_ACCOUNT);
+  const [rule, setRule] = useState(accounts.length === 0 ? BANK_PDF_RULE : CSV_RULE);
   const [file, setFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<UploadErrors>({});
   const [uploading, setUploading] = useState(false);
@@ -162,13 +169,18 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
       <SelectField
         id="upload-account"
         label="Account"
-        hint={accounts.length === 0 ? "Add an account first." : undefined}
+        hint={accountId === NEW_ACCOUNT ? NEW_ACCOUNT_HINT : undefined}
         value={accountId}
         disabled={uploading}
         error={errors.account}
         onChange={(event) => {
-          setAccountId(event.target.value);
+          const next = event.target.value;
+          setAccountId(next);
           setPdf(HIDDEN_PASSWORD);
+          if (next === NEW_ACCOUNT) {
+            setRule(BANK_PDF_RULE);
+            setErrors((current) => ({ ...current, file: undefined }));
+          }
         }}
       >
         <option value="" disabled>
@@ -179,6 +191,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
             {account.name}
           </option>
         ))}
+        <option value={NEW_ACCOUNT}>New account from this statement</option>
       </SelectField>
       <SelectField
         id="upload-kind"
@@ -193,7 +206,9 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
           setPdf(HIDDEN_PASSWORD);
         }}
       >
-        <option value="CSV">CSV file</option>
+        <option value="CSV" disabled={accountId === NEW_ACCOUNT}>
+          CSV file
+        </option>
         <option value="BANK_PDF">Bank statement (PDF)</option>
         <option value="CARD_PDF" disabled>
           Card statement (PDF)
@@ -222,7 +237,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
             {errors.file}
           </p>
         ) : null}
-        {rule.kind === BANK_PDF_RULE.kind && accountId !== "" ? (
+        {rule.kind === BANK_PDF_RULE.kind && accountId !== "" && accountId !== NEW_ACCOUNT ? (
           <SavedPdfPassword key={accountId} accountId={accountId} accountName={accountName} disabled={uploading} />
         ) : null}
       </div>
@@ -248,7 +263,7 @@ function UploadForm({ accounts, onCancel, onUploaded, onBusyChange }: UploadForm
         <Button variant="plain" onClick={onCancel} disabled={uploading}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={uploading || accounts.length === 0}>
+        <Button type="submit" variant="primary" disabled={uploading}>
           {uploading ? "Uploading…" : "Upload"}
         </Button>
       </div>

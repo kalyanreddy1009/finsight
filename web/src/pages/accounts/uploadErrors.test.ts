@@ -51,3 +51,20 @@ describe("uploadFailure for the PDF reader", () => {
     );
   });
 });
+
+describe("uploadFailure for the statement's account", () => {
+  it.each([
+    ["ACCOUNT_REQUIRED", "Choose the account this statement belongs to."],
+    [
+      "ACCOUNT_NOT_RECOGNISED",
+      "The account number in this statement could not be read. Add the account yourself, then upload the statement to it.",
+    ],
+    [
+      "ACCOUNT_NUMBER_MISMATCH",
+      "This statement belongs to a different account number than the account you chose. Choose the right account, or New account from this statement.",
+    ],
+    ["ACCOUNT_INACTIVE", "This statement belongs to an account you closed. Reopen the account, then upload it again."],
+  ])("shows the known message for %s", (code, message) => {
+    expect(refused(422, code, `${code}: detail`)).toBe(message);
+  });
+});

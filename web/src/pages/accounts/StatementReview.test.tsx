@@ -32,6 +32,7 @@ function statementFixture(overrides: Partial<ReviewStatement> = {}): ReviewState
   return {
     id: "st-1",
     account_id: "a1",
+    account_name: "HDFC Savings",
     statement_kind: "CSV",
     original_filename: "may.csv",
     statement_start_date: "2026-05-01",
@@ -107,6 +108,18 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listCategories).mockResolvedValue([foodCategory]);
   vi.mocked(patchStatementRow).mockImplementation(async (rowId, patch) => ({ ...rowFixture({ id: rowId }), ...patch }));
+});
+
+describe("statement review account", () => {
+  it("names the account the statement belongs to first in the summary", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture(), [rowFixture({ id: "r1" })]));
+    renderReview();
+
+    const summary = (await screen.findByRole("heading", { name: "Summary" })).closest("section") as HTMLElement;
+    const first = summary.querySelector(".summary-item") as HTMLElement;
+    expect(within(first).getByText("Account")).toBeTruthy();
+    expect(within(first).getByText("HDFC Savings")).toBeTruthy();
+  });
 });
 
 describe("statement review", () => {

@@ -160,6 +160,8 @@ describe("account list", () => {
 
     expect(await screen.findByText("No accounts yet")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Add account" }).length).toBe(2);
+    expect(screen.getByText(/upload a bank statement below and FinSight adds its account/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upload statement" })).toBeTruthy();
   });
 });
 

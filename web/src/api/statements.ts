@@ -30,8 +30,9 @@ export interface Statement {
   approved_at: string | null;
 }
 
-// The statement block of GET /statements/{id}/review. The list endpoint does not send read_from_scan.
+// The statement block of GET /statements/{id}/review. The list endpoint does not send read_from_scan or account_name.
 export interface ReviewStatement extends Statement {
+  account_name: string;
   read_from_scan: boolean;
 }
 
@@ -74,6 +75,8 @@ export interface StatementReview {
 // POST /statements/upload (IngestResult)
 export interface UploadResult {
   statement_id: string;
+  account_id: string;
+  account_created: boolean;
   processing_status: StatementProcessingStatus;
   row_count: number;
   auto_approved_count: number;
@@ -106,15 +109,18 @@ export interface UploadOptions {
 }
 
 // Multipart upload through request(), so the Bearer token and 401 refresh retry apply.
+// A null accountId leaves account_id out, so the server creates the account from the statement.
 export async function uploadStatement(
   file: File,
-  accountId: string,
+  accountId: string | null,
   kind: StatementKind,
   options?: UploadOptions,
 ): Promise<UploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
-  form.append("account_id", accountId);
+  if (accountId !== null) {
+    form.append("account_id", accountId);
+  }
   form.append("statement_kind", kind);
   if (options?.password !== undefined && options.password !== "") {
     form.append("pdf_password", options.password);

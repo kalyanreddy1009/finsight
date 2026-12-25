@@ -39,6 +39,7 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
           </div>
         </dl>
         <dl className="summary-list">
+          <SummaryItem label="Account" value={statement.account_name} />
           <SummaryItem label="File" value={statement.original_filename} />
           <SummaryItem label="Period" value={periodText(statement.statement_start_date, statement.statement_end_date)} />
           <SummaryItem

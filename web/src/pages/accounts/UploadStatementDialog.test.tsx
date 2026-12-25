@@ -440,3 +440,92 @@ describe("UploadStatementDialog reading a scanned PDF", () => {
     expect(vi.getTimerCount()).toBe(timersWhileUploading - 1);
   });
 });
+
+describe("UploadStatementDialog statement-first onboarding", () => {
+  const NEW_ACCOUNT_HINT = "FinSight adds the account from the PDF, with its bank and opening balance.";
+
+  function renderWithAccounts(accounts: Account[]): HTMLElement {
+    render(
+      <MemoryRouter>
+        <UploadStatementDialog open accounts={accounts} onClose={vi.fn()} onUploaded={vi.fn()} />
+      </MemoryRouter>,
+    );
+    return screen.getByRole("dialog");
+  }
+
+  it("preselects the new account and bank PDF when there are no accounts", () => {
+    const dialog = renderWithAccounts([]);
+
+    expect((within(dialog).getByLabelText("Account") as HTMLSelectElement).value).toBe("new");
+    expect((within(dialog).getByLabelText("Statement type") as HTMLSelectElement).value).toBe("BANK_PDF");
+    expect(within(dialog).queryByText("Add an account first.")).toBeNull();
+    expect((within(dialog).getByRole("button", { name: "Upload" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("switches to bank PDF and disables CSV when the new account is chosen", async () => {
+    const user = userEvent.setup();
+    const dialog = renderDialog();
+
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "new");
+
+    expect((within(dialog).getByLabelText("Statement type") as HTMLSelectElement).value).toBe("BANK_PDF");
+    expect((within(dialog).getByRole("option", { name: "CSV file" }) as HTMLOptionElement).disabled).toBe(true);
+    expect(within(dialog).getByText(NEW_ACCOUNT_HINT)).toBeTruthy();
+  });
+
+  it("does not show the saved password status for the new account", async () => {
+    vi.mocked(getPdfPasswordStatus).mockResolvedValue({ saved: true });
+    const user = userEvent.setup();
+    const dialog = renderWithAccounts([]);
+
+    fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [pdfFile("may.pdf")] } });
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+    await act(async () => undefined);
+
+    expect(getPdfPasswordStatus).not.toHaveBeenCalled();
+    expect(within(dialog).queryByText(/A PDF password is saved/)).toBeNull();
+  });
+
+  it("sends no account id and BANK_PDF for a statement that creates the account", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWithAccounts([]);
+    fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [pdfFile("may.pdf")] } });
+    vi.mocked(uploadStatement).mockReturnValueOnce(pending());
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(uploadStatement).toHaveBeenCalledWith(expect.any(File), null, "BANK_PDF");
+  });
+
+  it("still refuses a file that does not end in .pdf for the new account", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWithAccounts([]);
+    fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [pdfFile("may.csv")] } });
+
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(within(dialog).getByText("Choose a file that ends in .pdf.")).toBeTruthy();
+    expect(uploadStatement).not.toHaveBeenCalled();
+  });
+
+  it("names the account as this account in the password fields for the new account", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWithAccounts([]);
+    fireEvent.change(within(dialog).getByLabelText("Statement file (PDF)"), { target: { files: [pdfFile("may.pdf")] } });
+    vi.mocked(uploadStatement).mockRejectedValueOnce(new ApiError(422, "PDF_PASSWORD_REQUIRED", "locked"));
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+
+    expect(await within(dialog).findByRole("switch", { name: "Remember this password for this account" })).toBeTruthy();
+  });
+
+  it("re-enables CSV when a real account is chosen again", async () => {
+    const user = userEvent.setup();
+    const dialog = renderDialog();
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "new");
+
+    await user.selectOptions(within(dialog).getByLabelText("Account"), "axis");
+
+    expect((within(dialog).getByRole("option", { name: "CSV file" }) as HTMLOptionElement).disabled).toBe(false);
+    expect(within(dialog).queryByText(NEW_ACCOUNT_HINT)).toBeNull();
+  });
+});
