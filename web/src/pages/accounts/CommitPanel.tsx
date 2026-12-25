@@ -1,7 +1,11 @@
 import { useRef, useState } from "react";
 import { commitStatement, type CommitResult, type Statement, type StatementRow } from "../../api/statements";
 import { Button } from "../../components/Button";
+import { hasErrorCode } from "../transactions/transactionErrors";
 import { messageFor } from "./format";
+
+const MISMATCH_MESSAGE =
+  "This statement shows another account number than this account has. Discard it, then upload it to the right account.";
 
 interface CommitPanelProps {
   statement: Statement;
@@ -55,7 +59,7 @@ export function CommitPanel({ statement, rows, scanUnconfirmed, onCommitted }: C
     } catch (failure) {
       inFlight.current = false;
       setCommitting(false);
-      setError(messageFor(failure));
+      setError(hasErrorCode(failure, "ACCOUNT_NUMBER_MISMATCH") ? MISMATCH_MESSAGE : messageFor(failure));
     }
   }
 

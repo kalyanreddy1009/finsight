@@ -4,6 +4,7 @@ import { listCategories } from "../../api/categories";
 import { getStatementReview } from "../../api/statements";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { CommitPanel } from "./CommitPanel";
+import { DiscardStatement } from "./DiscardStatement";
 import { LoadError } from "../../components/LoadError";
 import { PageHeader } from "../../components/PageHeader";
 import { StatementRows } from "./StatementRows";
@@ -70,6 +71,11 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
             rows={state.data.rows}
             scanUnconfirmed={isScanUnderReview(state.data.statement) && !scanChecked}
             onCommitted={review.reload}
+          />
+          <DiscardStatement
+            statement={state.data.statement}
+            rowCount={state.data.rows.length}
+            onChanged={review.reload}
           />
         </>
       ) : null}

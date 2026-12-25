@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
 import { commitStatement, type Statement } from "../../api/statements";
 import { CommitPanel, commitBlocker } from "./CommitPanel";
 
@@ -115,3 +116,20 @@ describe("CommitPanel scan confirmation", () => {
   });
 });
 
+
+describe("CommitPanel account number mismatch", () => {
+  it("tells the person to discard the statement and upload it to the right account", async () => {
+    vi.mocked(commitStatement).mockReset();
+    vi.mocked(commitStatement).mockRejectedValue(new ApiError(409, "ACCOUNT_NUMBER_MISMATCH", "mismatch"));
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+
+    expect(
+      await screen.findByText(
+        "This statement shows another account number than this account has. Discard it, then upload it to the right account.",
+      ),
+    ).toBeTruthy();
+  });
+});

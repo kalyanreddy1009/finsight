@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
 import {
   commitStatement,
+  discardStatement,
   getStatementReview,
   listStatements,
   patchStatementRow,
@@ -82,5 +83,18 @@ describe("statements API", () => {
     await commitStatement("st-1");
 
     expect(requestMock).toHaveBeenCalledWith("POST", "/statements/st-1/commit", { idempotent: true });
+  });
+});
+
+describe("discardStatement", () => {
+  beforeEach(() => {
+    requestMock.mockReset();
+    requestMock.mockResolvedValue({ data: {}, meta: null });
+  });
+
+  it("deletes the statement by its encoded id", async () => {
+    await discardStatement("st 1");
+
+    expect(requestMock).toHaveBeenCalledWith("DELETE", "/statements/st%201");
   });
 });

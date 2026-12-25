@@ -148,6 +148,11 @@ export async function patchStatementRow(rowId: string, patch: RowPatch): Promise
   return data;
 }
 
+// DELETE /statements/{id}: removes an uploaded statement before it is committed.
+export async function discardStatement(statementId: string): Promise<void> {
+  await request<{ deleted: boolean }>("DELETE", `/statements/${encodeURIComponent(statementId)}`);
+}
+
 export async function commitStatement(statementId: string): Promise<CommitResult> {
   const path = `/statements/${encodeURIComponent(statementId)}/commit`;
   const { data } = await request<CommitResult>("POST", path, { idempotent: true });
