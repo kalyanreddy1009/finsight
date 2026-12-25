@@ -12,6 +12,9 @@ const DUPLICATE_MESSAGE = "This file was already uploaded.";
 const KNOWN_MESSAGES: Readonly<Record<string, string>> = {
   FILE_TOO_LARGE: "Statement files are limited to 25 MB. Choose a smaller file.",
   LAYOUT_DRIFT: "This statement's layout differs from the last one for this account, so it was not imported.",
+  PDF_READER_BUSY: "FinSight is still reading other statements. Wait a minute, then upload this one again.",
+  PDF_READ_TIMEOUT:
+    "This PDF took too long to read, so nothing was imported. Try once more, or upload the CSV from your bank instead.",
   PDF_SCANNED: "This PDF is a scanned image, so its text cannot be read. Download the statement or a CSV from your bank instead.",
   PDF_UNKNOWN_LAYOUT:
     "This PDF is not a statement layout FinSight knows. It reads SBI, HDFC, ICICI and Axis account statements. Upload the CSV from your bank instead.",
