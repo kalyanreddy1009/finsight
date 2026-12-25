@@ -32,6 +32,7 @@ PROVISIONAL_WINDOW_DAYS = 3
 CARD_SUBTYPE = "CREDIT_CARD"
 MAX_OUTSTANDING_MINOR = 10**15
 STATEMENT_KINDS = ("BANK_PDF", "CARD_PDF", "CSV", "CAS_PDF")
+BANK_PDF_KIND = "BANK_PDF"
 _PDF_SIGNATURE = b"%PDF-1."
 _EDITABLE_STATUSES = ("PENDING_REVIEW", "AUTO_APPROVED", "USER_APPROVED", "REJECTED", "DUPLICATE")
 _DUPLICATE_OVERRIDE_TARGETS = ("PENDING_REVIEW", "USER_APPROVED")
@@ -108,11 +109,18 @@ def _validate_upload(conn: sqlite3.Connection, account_id: str, content: bytes, 
             content.decode("utf-8")
         except UnicodeDecodeError:
             raise StatementRejectedError("UNSUPPORTED_FILE_TYPE: expected a PDF or UTF-8 text") from None
-    account = conn.execute("SELECT is_active FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    account = conn.execute(
+        "SELECT is_active, account_subtype FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
     if account is None:
         raise StatementRejectedError("ACCOUNT_NOT_FOUND: unknown account")
     if not account["is_active"]:
         raise StatementRejectedError("ACCOUNT_INACTIVE: account is not active")
+    # A card owes its balance, so a bank statement's amounts would be booked the wrong way round.
+    if kind == BANK_PDF_KIND and account["account_subtype"] == CARD_SUBTYPE:
+        raise StatementRejectedError(
+            "STATEMENT_KIND_MISMATCH: a bank statement cannot be imported into a credit card account"
+        )
 
 
 def _validate_outstanding(subtype: str, opening: int | None, closing: int | None) -> None:

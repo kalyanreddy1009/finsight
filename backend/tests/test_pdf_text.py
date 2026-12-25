@@ -1,0 +1,98 @@
+import fitz
+import pytest
+
+from app.ingestion.base_parser import StatementParseError
+from app.ingestion.pdf_text import MAX_PAGES, extract_first_page, extract_pages
+
+SENTENCE = "A sentence that is comfortably longer than forty characters in total"
+
+
+def _pdf(*page_texts: str, image_on: int | None = None, rotation: int = 0, **save) -> bytes:
+    doc = fitz.open()
+    for number, text in enumerate(page_texts, start=1):
+        page = doc.new_page(width=595, height=842)
+        if text:
+            page.insert_text((30, 100), text, fontsize=8)
+        if number == image_on:
+            pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20))
+            pixmap.clear_with(128)
+            page.insert_image(fitz.Rect(30, 200, 500, 700), pixmap=pixmap)
+        page.set_rotation(rotation)
+    content = doc.tobytes(**save)
+    doc.close()
+    return content
+
+
+def _code(content: bytes, **kwargs) -> str:
+    with pytest.raises(StatementParseError) as caught:
+        extract_pages(content, **kwargs)
+    return str(caught.value).split(":")[0]
+
+
+def test_words_on_one_baseline_form_a_line_sorted_left_to_right():
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((300, 100), "right", fontsize=8)
+    page.insert_text((30, 100.8), "left", fontsize=8)
+    page.insert_text((30, 130), "below", fontsize=8)
+
+    (result,) = extract_pages(doc.tobytes())
+
+    assert [[w.text for w in line.words] for line in result.lines] == [["left", "right"], ["below"]]
+    assert (result.number, result.width, result.height) == (1, 595, 842)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"%PDF-1.7\ngarbage", b"%PDF-1.7", b"", b"not a pdf at all"],
+)
+def test_corrupt_content_is_unreadable_and_quiet(content, capfd):
+    assert _code(content) in {"PDF_UNREADABLE", "PDF_NO_PAGES"}
+    assert capfd.readouterr().err == ""
+
+
+def test_truncated_file_is_refused_rather_than_repaired():
+    content = _pdf(SENTENCE, SENTENCE, SENTENCE)
+
+    assert _code(content[: len(content) - 60]) == "PDF_UNREADABLE"
+
+
+def test_password_protected_file():
+    content = _pdf(SENTENCE, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
+
+    assert _code(content) == "PDF_PASSWORD_REQUIRED"
+
+
+def test_owner_password_only_file_opens():
+    content = _pdf(SENTENCE, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner")
+
+    assert len(extract_pages(content)) == 1
+
+
+def test_page_limit():
+    content = _pdf(*[SENTENCE] * 3)
+
+    assert MAX_PAGES == 100
+    assert _code(content, max_pages=2) == "PDF_TOO_MANY_PAGES"
+
+
+def test_scanned_page_is_named():
+    content = _pdf(SENTENCE, "tiny", image_on=2)
+
+    with pytest.raises(StatementParseError, match="PDF_SCANNED: page 2"):
+        extract_pages(content)
+
+
+def test_nearly_blank_page_without_images_and_text_page_with_image_are_fine():
+    assert len(extract_pages(_pdf(SENTENCE, "end"))) == 2
+    assert len(extract_pages(_pdf(SENTENCE, image_on=1))) == 1
+
+
+def test_rotated_page_is_refused():
+    assert _code(_pdf(SENTENCE, rotation=90)) == "PDF_ROTATED_PAGE"
+
+
+def test_first_page_only_ignores_later_pages():
+    content = _pdf(SENTENCE, "tiny", image_on=2)
+
+    assert extract_first_page(content).number == 1
