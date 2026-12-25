@@ -4,9 +4,6 @@ import { formatMinor } from "../../lib/money";
 import { periodText } from "./format";
 import { ReconciliationWarning } from "./ReconciliationWarning";
 
-const SCAN_REVIEW_NOTICE =
-  "This statement was read from a scan. Dates and descriptions can be misread, so compare every row with the original before you approve it.";
-
 interface StatementSummaryProps {
   statement: ReviewStatement;
   rows: readonly StatementRow[];
@@ -50,11 +47,6 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
           />
           <SummaryItem label="Reconciliation" value={reconciliationText(difference)} />
         </dl>
-        {statement.read_from_scan && statement.processing_status === "REVIEW_REQUIRED" ? (
-          <div className="card notice">
-            <p>{SCAN_REVIEW_NOTICE}</p>
-          </div>
-        ) : null}
         {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
       </div>
     </section>

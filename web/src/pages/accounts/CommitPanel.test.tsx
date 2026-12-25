@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { commitStatement, type Statement } from "../../api/statements";
-import { CommitPanel } from "./CommitPanel";
+import { CommitPanel, commitBlocker } from "./CommitPanel";
 
 vi.mock("../../api/statements", () => ({ commitStatement: vi.fn() }));
 
@@ -22,7 +22,7 @@ const STATEMENT: Statement = {
 };
 
 function renderPanel() {
-  render(<CommitPanel statement={STATEMENT} rows={[]} onCommitted={vi.fn()} />);
+  render(<CommitPanel statement={STATEMENT} rows={[]} scanUnconfirmed={false} onCommitted={vi.fn()} />);
 }
 
 describe("CommitPanel button while the commit is in flight", () => {
@@ -63,7 +63,7 @@ describe("CommitPanel button while the commit is in flight", () => {
     });
     const onCommitted = vi.fn();
     const user = userEvent.setup();
-    render(<CommitPanel statement={STATEMENT} rows={[]} onCommitted={onCommitted} />);
+    render(<CommitPanel statement={STATEMENT} rows={[]} scanUnconfirmed={false} onCommitted={onCommitted} />);
 
     await user.click(screen.getByRole("button", { name: "Commit Statement" }));
     await vi.waitFor(() => expect(onCommitted).toHaveBeenCalledTimes(1));
@@ -78,9 +78,40 @@ describe("CommitPanel button while the commit is in flight", () => {
 
   it("stays disabled, with the reason, when the statement is not reconciled", () => {
     vi.mocked(commitStatement).mockReset();
-    render(<CommitPanel statement={{ ...STATEMENT, reconciliation_diff_minor: null }} rows={[]} onCommitted={vi.fn()} />);
+    render(
+      <CommitPanel statement={{ ...STATEMENT, reconciliation_diff_minor: null }} rows={[]} scanUnconfirmed={false} onCommitted={vi.fn()} />,
+    );
 
     const button = screen.getByRole("button", { name: "Commit Statement" });
     expect(button.hasAttribute("disabled")).toBe(true);
   });
 });
+
+describe("commitBlocker", () => {
+  it("names pending rows before a missing scan check", () => {
+    expect(commitBlocker(2, 0, true)).toBe("2 rows still need a decision. Approve or reject every pending row to commit.");
+  });
+
+  it("names a reconciliation problem before a missing scan check", () => {
+    expect(commitBlocker(0, null, true)).toBe("This statement has not been reconciled yet, so it cannot be committed.");
+  });
+
+  it("asks for the scan check when everything else is in order", () => {
+    expect(commitBlocker(0, 0, true)).toBe("Confirm above that the scan matches the original.");
+  });
+
+  it("allows the commit when the scan is confirmed", () => {
+    expect(commitBlocker(0, 0, false)).toBeNull();
+  });
+});
+
+describe("CommitPanel scan confirmation", () => {
+  it("disables the commit button and shows the reason while the scan is unconfirmed", () => {
+    vi.mocked(commitStatement).mockReset();
+    render(<CommitPanel statement={STATEMENT} rows={[]} scanUnconfirmed onCommitted={vi.fn()} />);
+
+    expect(screen.getByText("Confirm above that the scan matches the original.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+

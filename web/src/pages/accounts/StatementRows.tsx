@@ -9,12 +9,17 @@ interface StatementRowsProps {
   categories: readonly Category[];
   readOnly: boolean;
   fromScan: boolean;
+  // A scan under review must be confirmed against the original before rows are approved in bulk.
+  scanUnconfirmed: boolean;
   actions: RowActions;
 }
 
-export function StatementRows({ rows, categories, readOnly, fromScan, actions }: StatementRowsProps) {
+const SCAN_HINT_ID = "approve-all-scan-hint";
+
+export function StatementRows({ rows, categories, readOnly, fromScan, scanUnconfirmed, actions }: StatementRowsProps) {
   const pending = rows.filter((row) => row.row_status === "PENDING_REVIEW").length;
   const approving = actions.progress !== null;
+  const bulkBlocked = scanUnconfirmed && !readOnly;
   return (
     <section className="accounts-block" aria-labelledby="rows-heading">
       <div className="accounts-block-head">
@@ -25,13 +30,19 @@ export function StatementRows({ rows, categories, readOnly, fromScan, actions }:
           <Button
             className="accounts-btn-sm"
             onClick={() => void actions.approveAll(rows)}
-            disabled={approving || pending === 0}
+            disabled={approving || pending === 0 || bulkBlocked}
+            aria-describedby={bulkBlocked ? SCAN_HINT_ID : undefined}
           >
             {approving ? "Approving…" : "Approve All Pending"}
           </Button>
         )}
       </div>
       <div className="panel">
+        {bulkBlocked ? (
+          <p id={SCAN_HINT_ID} className="caption">
+            Confirm the scan check above first.
+          </p>
+        ) : null}
         {actions.progress ? (
           <p className="caption" role="status">
             Approved {actions.progress.done} of {actions.progress.total}…

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { listCategories } from "../../api/categories";
 import { getStatementReview } from "../../api/statements";
@@ -9,6 +10,7 @@ import { StatementRows } from "./StatementRows";
 import { StatementSummary } from "./StatementSummary";
 import { useLoader } from "../../hooks/useLoader";
 import { useRowActions } from "./useRowActions";
+import { ScanCheck, isScanUnderReview } from "./ScanCheck";
 
 interface StatementReviewViewProps {
   statementId: string;
@@ -21,6 +23,9 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
   const rowActions = useRowActions(review.update);
   const state = review.state;
   const categoryList = categories.state.status === "ready" ? categories.state.data : [];
+  // The scan check is remembered for the statement it was ticked on, so it resets when the statement changes.
+  const [checkedStatementId, setCheckedStatementId] = useState<string | null>(null);
+  const scanChecked = checkedStatementId === statementId;
   return (
     <div className="accounts-page">
       <PageHeader
@@ -46,16 +51,23 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
             rows={state.data.rows}
             importErrors={state.data.import_errors}
           />
+          <ScanCheck
+            statement={state.data.statement}
+            checked={scanChecked}
+            onCheckedChange={(checked) => setCheckedStatementId(checked ? statementId : null)}
+          />
           <StatementRows
             rows={state.data.rows}
             categories={categoryList}
             readOnly={state.data.statement.processing_status !== "REVIEW_REQUIRED"}
             fromScan={state.data.statement.read_from_scan}
+            scanUnconfirmed={isScanUnderReview(state.data.statement) && !scanChecked}
             actions={rowActions}
           />
           <CommitPanel
             statement={state.data.statement}
             rows={state.data.rows}
+            scanUnconfirmed={isScanUnderReview(state.data.statement) && !scanChecked}
             onCommitted={review.reload}
           />
         </>

@@ -347,7 +347,7 @@ describe("statement review categories and committed rows", () => {
 
 describe("statement review read from a scan", () => {
   const SCAN_NOTICE =
-    "This statement was read from a scan. Dates and descriptions can be misread, so compare every row with the original before you approve it.";
+    "This statement was read from a scan. Text recognition can misread dates and descriptions or miss a faint row, so compare it with the original before you approve anything.";
 
   it("warns to compare every row when a scan awaits review", async () => {
     vi.mocked(getStatementReview).mockResolvedValue(
@@ -422,3 +422,84 @@ describe("statement review read from a scan", () => {
     expect(screen.queryByText(/Page 2/)).toBeNull();
   });
 });
+
+describe("statement review scan confirmation", () => {
+  const CHECK_LABEL =
+    "The rows, the opening balance of ₹1,000.00 and the closing balance of ₹1,500.00 match the original.";
+  const CONFIRM_HINT = "Confirm the scan check above first.";
+
+  function renderScan(rows: StatementRow[], overrides: Partial<ReviewStatement> = {}) {
+    vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture({ read_from_scan: true, ...overrides }), rows));
+    renderReview();
+  }
+
+  it("blocks Approve All Pending and commit until the scan check is ticked", async () => {
+    renderScan([rowFixture({ id: "r1", row_status: "PENDING_REVIEW" })]);
+
+    const approveAll = await screen.findByRole("button", { name: "Approve All Pending" });
+    expect((approveAll as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(CONFIRM_HINT).id).toBe(approveAll.getAttribute("aria-describedby"));
+    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("allows bulk approve once the scan check is ticked, and removes the hint", async () => {
+    const user = userEvent.setup();
+    renderScan([rowFixture({ id: "r1", row_status: "PENDING_REVIEW" })]);
+
+    await user.click(await screen.findByRole("switch", { name: CHECK_LABEL }));
+
+    const approveAll = screen.getByRole("button", { name: "Approve All Pending" }) as HTMLButtonElement;
+    expect(approveAll.disabled).toBe(false);
+    expect(screen.queryByText(CONFIRM_HINT)).toBeNull();
+    await user.click(approveAll);
+    expect(patchStatementRow).toHaveBeenCalledWith("r1", { row_status: "USER_APPROVED" });
+  });
+
+  it("allows commit once the scan check is ticked", async () => {
+    const user = userEvent.setup();
+    renderScan([rowFixture({ id: "r1", row_status: "USER_APPROVED" })]);
+
+    await user.click(await screen.findByRole("switch", { name: CHECK_LABEL }));
+
+    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText("Confirm above that the scan matches the original.")).toBeNull();
+  });
+
+  it("blocks again when the scan check is unticked", async () => {
+    const user = userEvent.setup();
+    renderScan([rowFixture({ id: "r1", row_status: "USER_APPROVED" })]);
+    const checkbox = (await screen.findByRole("switch", { name: CHECK_LABEL })) as HTMLInputElement;
+
+    await user.click(checkbox);
+    await user.click(checkbox);
+
+    expect(checkbox.checked).toBe(false);
+    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps single-row approve available while the scan check is unticked", async () => {
+    const user = userEvent.setup();
+    renderScan([rowFixture({ id: "r1", row_status: "PENDING_REVIEW" })]);
+
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+    expect(patchStatementRow).toHaveBeenCalledWith("r1", { row_status: "USER_APPROVED" });
+  });
+
+  it("shows nothing about the scan check for a statement read from a CSV", async () => {
+    vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture(), [rowFixture({ id: "r1", row_status: "USER_APPROVED" })]));
+    renderReview();
+
+    expect(await screen.findByRole("button", { name: "Commit Statement" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: CHECK_LABEL })).toBeNull();
+    expect(screen.queryByText("Confirm above that the scan matches the original.")).toBeNull();
+  });
+
+  it("shows nothing about the scan check for an approved scan", async () => {
+    renderScan([rowFixture({ id: "r1", row_status: "COMMITTED" })], { processing_status: "APPROVED" });
+
+    expect(await screen.findByText("Committed", { selector: ".status-text" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: CHECK_LABEL })).toBeNull();
+  });
+});
+

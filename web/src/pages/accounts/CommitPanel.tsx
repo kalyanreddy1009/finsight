@@ -6,11 +6,13 @@ import { messageFor } from "./format";
 interface CommitPanelProps {
   statement: Statement;
   rows: readonly StatementRow[];
+  // True while a scan under review has not been confirmed against the original.
+  scanUnconfirmed: boolean;
   onCommitted: () => void;
 }
 
 // Returns why the statement cannot be committed yet, or null when it can.
-export function commitBlocker(pending: number, difference: number | null): string | null {
+export function commitBlocker(pending: number, difference: number | null, scanUnconfirmed: boolean): string | null {
   if (pending > 0) {
     const noun = pending === 1 ? "row still needs" : "rows still need";
     return `${pending} ${noun} a decision. Approve or reject every pending row to commit.`;
@@ -21,10 +23,13 @@ export function commitBlocker(pending: number, difference: number | null): strin
   if (difference !== 0) {
     return "The statement does not reconcile with its closing balance, so it cannot be committed yet.";
   }
+  if (scanUnconfirmed) {
+    return "Confirm above that the scan matches the original.";
+  }
   return null;
 }
 
-export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) {
+export function CommitPanel({ statement, rows, scanUnconfirmed, onCommitted }: CommitPanelProps) {
   const [committing, setCommitting] = useState(false);
   // Synchronous re-entry guard: a second click before the state update must not send a second commit.
   const inFlight = useRef(false);
@@ -32,7 +37,7 @@ export function CommitPanel({ statement, rows, onCommitted }: CommitPanelProps) 
   const [error, setError] = useState<string | null>(null);
   const pending = rows.filter((row) => row.row_status === "PENDING_REVIEW").length;
   const readOnly = statement.processing_status !== "REVIEW_REQUIRED";
-  const blocker = commitBlocker(pending, statement.reconciliation_diff_minor);
+  const blocker = commitBlocker(pending, statement.reconciliation_diff_minor, scanUnconfirmed);
 
   // Busy until the commit fails: a success keeps the guard set and hides the button (see below), so a
   // repeat click cannot commit again.
