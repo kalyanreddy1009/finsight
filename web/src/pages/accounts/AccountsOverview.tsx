@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { listAccounts } from "../../api/accounts";
 import { Button } from "../../components/Button";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -14,12 +15,42 @@ import { useAccountActions } from "./useAccountActions";
 import { useLoader } from "../../hooks/useLoader";
 import { NetWorthSection } from "./NetWorthSection";
 
+// DiscardStatement returns here with this router state once a statement is discarded.
+function wasStatementDiscarded(routerState: unknown): boolean {
+  return typeof routerState === "object" && routerState !== null && (routerState as { statementDiscarded?: unknown }).statementDiscarded === true;
+}
+
 export function AccountsOverview() {
   useDocumentTitle("Accounts");
   const accounts = useLoader(listAccounts, "accounts");
   const [addOpen, setAddOpen] = useState(false);
   const actions = useAccountActions(accounts);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const discarded = wasStatementDiscarded(location.state);
+  // The visit that brought a discard confirmation; the notice shows, and takes focus, once for each discard.
+  const [discardVisit, setDiscardVisit] = useState<string | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const state = accounts.state;
+
+  // Record the visit during render, which React allows, rather than from an effect.
+  if (discarded && discardVisit !== location.key) {
+    setDiscardVisit(location.key);
+  }
+
+  useEffect(() => {
+    if (!discarded) {
+      return;
+    }
+    // Clear the state so a reload or Back does not confirm the discard again. The notice stays until the user leaves.
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [discarded, location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    if (discardVisit !== null) {
+      noticeRef.current?.focus();
+    }
+  }, [discardVisit]);
   return (
     <div className="accounts-page" data-enter>
       <PageHeader
@@ -30,6 +61,11 @@ export function AccountsOverview() {
           </Button>
         }
       />
+      {discardVisit !== null ? (
+        <div className="card notice" role="status" tabIndex={-1} ref={noticeRef}>
+          Statement discarded. Your balances did not change.
+        </div>
+      ) : null}
       <p className="visually-hidden" role="status">
         {actions.status}
       </p>

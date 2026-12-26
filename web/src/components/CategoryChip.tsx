@@ -13,17 +13,21 @@ const GLYPHS: Record<CategoryFamily, string> = {
   travel: "M3 13l18-7-7 18-2-8z",
   income: "M12 19V5M6 11l6-6 6 6",
   other: "M5 12h.01M12 12h.01M19 12h.01",
+  home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+  transfer: "M4 9h15M15 5l4 4-4 4M20 15H5M9 11l-4 4 4 4",
 };
 
 interface CategoryChipProps {
   // The category's display name; it picks the hue and glyph. Null means uncategorised.
   name: string | null;
   size?: "sm" | "md";
+  // Overrides the family derived from the name, e.g. transfers, which have no category name.
+  family?: CategoryFamily;
 }
 
 // A round chip with the category glyph in the category hue on --surface-2. Hidden from assistive technology.
-export function CategoryChip({ name, size = "md" }: CategoryChipProps) {
-  const family = categoryFamily(name);
+export function CategoryChip({ name, size = "md", family: familyOverride }: CategoryChipProps) {
+  const family = familyOverride ?? categoryFamily(name);
   const style = { "--chip-hue": categoryHueVar(family) } as CSSProperties;
   return (
     <span className={`category-chip is-${size}`} style={style} data-family={family} aria-hidden="true">

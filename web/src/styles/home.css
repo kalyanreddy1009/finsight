@@ -281,6 +281,10 @@
   color: var(--positive);
 }
 
+.month-overspent {
+  color: var(--negative);
+}
+
 /* Coming up. */
 .bill-list {
   display: flex;

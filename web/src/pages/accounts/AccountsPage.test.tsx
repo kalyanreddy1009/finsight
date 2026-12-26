@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { StrictMode } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAccount, getPdfPasswordStatus, listAccounts, updateAccount } from "../../api/accounts";
 import { ApiError } from "../../api/client";
@@ -116,6 +117,23 @@ function renderPage() {
   );
 }
 
+// Shows the router state, so the test can check that the discard notice was cleared from it.
+function RouterStateProbe() {
+  const location = useLocation();
+  return <p data-testid="router-state">{JSON.stringify(location.state)}</p>;
+}
+
+function renderAfterDiscard() {
+  return render(
+    <StrictMode>
+      <MemoryRouter initialEntries={[{ pathname: "/accounts", state: { statementDiscarded: true } }]}>
+        <AccountsPage />
+        <RouterStateProbe />
+      </MemoryRouter>
+    </StrictMode>,
+  );
+}
+
 const netWorthHistory: NetWorthHistory = {
   as_of: "2026-11-12",
   points: [
@@ -138,6 +156,34 @@ beforeEach(() => {
 function balanceOf(text: string): (content: string, element: Element | null) => boolean {
   return (_content, element) => element !== null && element.classList.contains("account-balance") && element.textContent === text;
 }
+
+describe("discard notice", () => {
+  const NOTICE = "Statement discarded. Your balances did not change.";
+
+  it("confirms the discard, focuses the confirmation once, and keeps it visible", async () => {
+    renderAfterDiscard();
+
+    const notice = screen.getByText(NOTICE);
+    expect(notice.getAttribute("role")).toBe("status");
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+    expect(await screen.findByRole("heading", { name: "Cards" })).toBeTruthy();
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it("clears the router state, so a reload or Back does not confirm it again", async () => {
+    renderAfterDiscard();
+
+    await waitFor(() => expect(screen.getByTestId("router-state").textContent).toBe("null"));
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it("does not show the notice on a normal visit", async () => {
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Cards" })).toBeTruthy();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
 
 describe("account list", () => {
   it("groups accounts by subtype and shows liabilities as owed", async () => {

@@ -113,6 +113,10 @@
   font-weight: 450;
 }
 
+.account-due-soon {
+  color: var(--warning);
+}
+
 /* The row menu sits in the last column of the first line; its button keeps the 44px target from menu.css. */
 .account-menu {
   display: inline-flex;
@@ -121,6 +125,13 @@
 
 .account-error {
   grid-column: 2 / -1;
+}
+
+/* A statement row quoted under its import error: plain text, wrapped even when it has no spaces. */
+.stmt-raw-row {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
 }
 
 /* Card utilisation: a 4px bar, accent then warning from 30% then negative from 75%. The caption carries the number. */

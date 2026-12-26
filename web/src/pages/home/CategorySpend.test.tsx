@@ -36,7 +36,7 @@ describe("CategorySpend", () => {
       expect(fill.getAttribute("style")).not.toContain("width");
     }
     expect(fills[0]?.getAttribute("style")).toContain("scaleX(0.6)");
-    expect(rows()[0]?.style.getPropertyValue("--chip-hue")).toBe("var(--cat-utilities)");
+    expect(rows()[0]?.style.getPropertyValue("--chip-hue")).toBe("var(--cat-home)");
   });
 
   it("shows at most six rows and folds the rest into one Other row", () => {

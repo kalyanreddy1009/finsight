@@ -98,7 +98,7 @@
   padding: 0 var(--s-4);
   border: 1px solid var(--control-edge);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.08);
   color: var(--text);
   font-size: 0.875rem;
   line-height: 1.25rem;
@@ -112,10 +112,11 @@
 .tx-toolbar select.field-input {
   max-width: 12rem;
   text-overflow: ellipsis;
+  padding-inline-end: var(--s-6);
 }
 
 .tx-toolbar select.field-input[data-active] {
-  background: rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.16);
   font-weight: 600;
 }
 

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "../../api/types";
 import { AccountRow, type AccountRowActions } from "./AccountRow";
 
@@ -38,6 +38,48 @@ function renderRow(isActive: boolean, rowActions: AccountRowActions = actions(),
   );
   return { row, rowActions };
 }
+
+describe("AccountRow card payment due", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderCard(overrides: Partial<Account>) {
+    const card: Account = {
+      ...account(true),
+      account_class: "LIABILITY",
+      account_subtype: "CREDIT_CARD",
+      current_balance_minor: -50000,
+      credit_limit_minor: 100000,
+      billing_day: 12,
+      due_day: 2,
+      ...overrides,
+    };
+    render(
+      <ul>
+        <AccountRow account={card} busy={false} actions={actions()} />
+      </ul>,
+    );
+  }
+
+  it("shows the next payment due under the utilisation caption", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 26, 10));
+    renderCard({});
+
+    const due = screen.getByText("Payment due 2 Jan · in 7 days");
+    expect(due.classList.contains("caption")).toBe(true);
+    expect(due.classList.contains("account-due-soon")).toBe(false);
+  });
+
+  it("marks a payment due within three days as due soon", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 26, 10));
+    renderCard({ billing_day: null, due_day: 28 });
+
+    expect(screen.getByText("Payment due 28 Dec · in 2 days").classList.contains("account-due-soon")).toBe(true);
+  });
+});
 
 describe("AccountRow", () => {
   it("shows the text Closed on an inactive account", () => {

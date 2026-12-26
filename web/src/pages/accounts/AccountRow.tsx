@@ -2,6 +2,7 @@ import type { Account } from "../../api/types";
 import { Menu, type MenuItem } from "../../components/Menu";
 import { Money } from "../../components/Money";
 import { institutionInitial, institutionOrType, isOwed, utilisationFor } from "./accountOptions";
+import { cardDue } from "./cardDue";
 
 export interface AccountRowActions {
   onEdit(account: Account): void;
@@ -21,6 +22,7 @@ interface AccountRowProps {
 export function AccountRow({ account, busy, error, actions }: AccountRowProps) {
   const utilisation = utilisationFor(account);
   const owed = isOwed(account);
+  const due = cardDue(account, new Date());
   return (
     <li className="account-row" id={`account-${account.id}`}>
       <span className="account-chip" aria-hidden="true">
@@ -29,6 +31,7 @@ export function AccountRow({ account, busy, error, actions }: AccountRowProps) {
       <div className="account-main">
         <span className="row-title">{account.name}</span>
         <span className="caption">{utilisation ? utilisation.text : institutionOrType(account)}</span>
+        {due ? <span className={due.soon ? "caption account-due-soon" : "caption"}>{due.text}</span> : null}
         {account.is_active ? null : <span className="caption">Closed</span>}
       </div>
       <span className="account-balance">

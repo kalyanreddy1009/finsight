@@ -6,6 +6,8 @@ export type CategoryFamily =
   | "transport"
   | "shopping"
   | "utilities"
+  | "home"
+  | "transfer"
   | "health"
   | "entertainment"
   | "travel"
@@ -19,7 +21,9 @@ const FAMILY_BY_KEYWORD: ReadonlyArray<readonly [RegExp, CategoryFamily]> = [
   [/fuel|transport|cab|taxi|metro/i, "transport"],
   [/travel|flight|hotel/i, "travel"],
   [/shop/i, "shopping"],
-  [/util|rent|bill|electric|internet|phone|insurance/i, "utilities"],
+  // Before utilities, so rent and housing are not read as bills. Word starts only: "Parental" and "Current" hold "rent".
+  [/\b(rent|hous|home|mortgage)/i, "home"],
+  [/util|bill|electric|internet|phone|insurance/i, "utilities"],
   [/health|medic|pharma|fitness/i, "health"],
   [/entertain|subscription|movie|stream/i, "entertainment"],
 ];

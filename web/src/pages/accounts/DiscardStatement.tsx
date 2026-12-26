@@ -53,7 +53,7 @@ export function DiscardStatement({ statement, rowCount, onCommittedMeanwhile }: 
       setError(FAILED_MESSAGE);
       return;
     }
-    navigate(".");
+    navigate(".", { state: { statementDiscarded: true } });
   }
 
   return (

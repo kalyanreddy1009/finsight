@@ -13,6 +13,12 @@ describe("displayName", () => {
     ["BUNDL TECHNOLOGIES PVT LTD", "Bundl Technologies PVT LTD"],
     ["UPI MUM IN", "UPI"],
     ["  ZOMATO  BLR  IN  ", "Zomato"],
+    ["NETFLIX.COM", "Netflix.com"],
+    ["BOOKING.CO.IN", "Booking.co.in"],
+    ["AMAZON.IN BLR IN", "Amazon.in"],
+    ["WIKIPEDIA.ORG", "Wikipedia.org"],
+    ["NOTION.IO", "Notion.io"],
+    ["SUPPORT.NET", "Support.net"],
   ])("turns %j into %j", (raw, expected) => {
     expect(displayName(raw)).toBe(expected);
   });

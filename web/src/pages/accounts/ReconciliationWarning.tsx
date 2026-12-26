@@ -28,9 +28,10 @@ export function ReconciliationWarning({ difference, importErrors }: Reconciliati
           <ol className="error-list">
             {importErrors.map((error) => (
               <li key={error.id}>
-                {error.row_index === null ? "Unknown row" : `Row ${error.row_index}`}: {error.error_message}. Expected{" "}
+                {errorLocation(error)}: {error.error_message}. Expected{" "}
                 {minorOrDash(error.expected_running_balance_minor)}, statement states{" "}
                 {minorOrDash(error.actual_running_balance_minor)}.
+                {error.raw_row_text ? <q className="stmt-raw-row">{error.raw_row_text}</q> : null}
               </li>
             ))}
           </ol>
@@ -38,6 +39,15 @@ export function ReconciliationWarning({ difference, importErrors }: Reconciliati
       ) : null}
     </div>
   );
+}
+
+// "Page 2, row 5" when the page is known; "Row 5" or "Unknown row" when it is not.
+function errorLocation(error: StatementImportError): string {
+  const page = error.page_number === null ? null : `Page ${error.page_number}`;
+  if (error.row_index === null) {
+    return page === null ? "Unknown row" : `${page}, unknown row`;
+  }
+  return page === null ? `Row ${error.row_index}` : `${page}, row ${error.row_index}`;
 }
 
 function minorOrDash(minor: number | null): string {

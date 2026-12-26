@@ -102,7 +102,7 @@ for (const [place, page] of pages) {
 const TEXT_ROLES = ["text", "text-2", "text-3", "accent", "positive", "negative", "warning"] as const;
 const CATEGORY_HUES = [
   "cat-food", "cat-groceries", "cat-transport", "cat-shopping", "cat-utilities",
-  "cat-health", "cat-entertainment", "cat-travel", "cat-income", "cat-other",
+  "cat-health", "cat-entertainment", "cat-travel", "cat-income", "cat-other", "cat-home", "cat-transfer",
 ] as const;
 
 describe("dark-only tokens", () => {

@@ -35,6 +35,14 @@ describe("ThisMonth", () => {
     expect(within(row("Spent this month")).getByText("100% of income")).toBeTruthy();
   });
 
+  it("shows the overspend in the negative colour when spending is above income", () => {
+    render(<ThisMonth netWorthMinor={0} monthExpenseMinor={1050000} monthIncomeMinor={1000000} />);
+
+    const overspent = within(row("Income this month")).getByText("Overspent ₹500");
+    expect(overspent.classList.contains("month-overspent")).toBe(true);
+    expect(within(row("Income this month")).queryByText("Nothing saved yet")).toBeNull();
+  });
+
   it("draws no progress bars", () => {
     const { container } = render(<ThisMonth netWorthMinor={1} monthExpenseMinor={1} monthIncomeMinor={2} />);
 

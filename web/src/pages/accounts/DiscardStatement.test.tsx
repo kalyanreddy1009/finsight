@@ -47,7 +47,12 @@ const FAILED_TEXT = "Could not discard the statement. Check your connection and 
 // Shows where the app has navigated, so the tests can check the return to Accounts.
 function Location() {
   const location = useLocation();
-  return <p data-testid="location">{`${location.pathname}${location.search}`}</p>;
+  return (
+    <>
+      <p data-testid="location">{`${location.pathname}${location.search}`}</p>
+      <p data-testid="state">{JSON.stringify(location.state)}</p>
+    </>
+  );
 }
 
 function renderDiscard(statement: Statement = STATEMENT, onCommittedMeanwhile = vi.fn()) {
@@ -99,6 +104,17 @@ describe("DiscardStatement", () => {
 
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/accounts"));
     expect(discardStatement).toHaveBeenCalledWith("st-1");
+  });
+
+  it("tells Accounts that the statement was discarded", async () => {
+    vi.mocked(discardStatement).mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderDiscard();
+
+    const dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole("button", { name: "Discard statement" }));
+
+    await waitFor(() => expect(screen.getByTestId("state").textContent).toBe('{"statementDiscarded":true}'));
   });
 
   it("returns to Accounts when the statement is already gone", async () => {

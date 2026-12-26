@@ -61,6 +61,42 @@ describe("TransactionRow content", () => {
   });
 });
 
+describe("TransactionRow transfers", () => {
+  const transfer = {
+    transaction_type: "TRANSFER" as const,
+    category_name: null,
+    account_name: "Salary account",
+    counterparty_account_name: "Everyday card",
+    direction: "DEBIT",
+  };
+
+  it("names both accounts in the caption when a transfer has no category", () => {
+    const { container } = renderRow(transfer);
+
+    expect(screen.getByText("Transfer · Salary account to Everyday card")).toBeTruthy();
+    expect(screen.queryByText(/No category/)).toBeNull();
+    expect(container.querySelector(".category-chip")?.getAttribute("data-family")).toBe("transfer");
+  });
+
+  it("lists the money-in side as the source of a credit", () => {
+    renderRow({ ...transfer, direction: "CREDIT" });
+
+    expect(screen.getByText("Transfer · Everyday card to Salary account")).toBeTruthy();
+  });
+
+  it("keeps status badges ahead of the route", () => {
+    renderRow({ ...transfer, transaction_type: "CARD_SETTLEMENT", review_status: "PENDING_REVIEW" });
+
+    expect(screen.getByText("Needs review · Card payment · Salary account to Everyday card")).toBeTruthy();
+  });
+
+  it("keeps No category for an uncategorised expense", () => {
+    renderRow({ transaction_type: "EXPENSE", category_name: null, account_name: "SBI Salary Account" });
+
+    expect(screen.getByText("No category · SBI Salary Account")).toBeTruthy();
+  });
+});
+
 describe("TransactionRow split expenses", () => {
   it("shows Your share when the user's share differs from the expense amount", () => {
     renderRow({ transaction_type: "EXPENSE", amount_minor: 100000, user_share_minor: 40000 });

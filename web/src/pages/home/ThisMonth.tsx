@@ -32,11 +32,13 @@ function spentContext(spent: number, income: number) {
 function incomeContext(spent: number, income: number) {
   if (income <= 0) return <span className="caption is-quiet">{NOTHING_YET}</span>;
   const saved = income - spent;
-  return saved > 0 ? (
-    <span className="caption month-saved">Saved {formatWholeRupees(saved)}</span>
-  ) : (
-    <span className="caption is-quiet">Nothing saved yet</span>
-  );
+  if (saved > 0) {
+    return <span className="caption month-saved">Saved {formatWholeRupees(saved)}</span>;
+  }
+  if (saved < 0) {
+    return <span className="caption month-overspent">Overspent {formatWholeRupees(-saved)}</span>;
+  }
+  return <span className="caption is-quiet">Nothing saved yet</span>;
 }
 
 // Three stacked figures in one panel: no bars, one context line each (docs/ui-v3-spec.md §4).

@@ -10,6 +10,8 @@ const SHORT_WORD_MAX_LETTERS = 3;
 const SHORT_TOKEN_MAX_LETTERS = 2;
 const VOWELS = /[AEIOU]/;
 const WORD_START = /(^|[-/.])([a-z])/g;
+// "NETFLIX.COM", "BOOKING.CO.IN": the name is titled, the domain ending is lower case.
+const WEB_DOMAIN = /^([A-Z0-9-]+)((?:\.(?:COM|IN|NET|ORG|IO|CO))+)$/;
 
 function lettersOnly(token: string): string {
   return token.replace(/[^A-Za-z]/g, "");
@@ -37,6 +39,10 @@ function titleCase(token: string): string {
 }
 
 function convertToken(token: string, index: number): string {
+  const domain = WEB_DOMAIN.exec(token);
+  if (domain !== null) {
+    return titleCase(domain[1] ?? "") + (domain[2] ?? "").toLowerCase();
+  }
   const letters = lettersOnly(token);
   if (letters === "") {
     return token;

@@ -64,6 +64,20 @@ export function otherAccountName(transaction: Transaction): string | null {
   return type === "EXPENSE" || type === "INCOME" ? null : transaction.counterparty_account_name;
 }
 
+// Transfers and card payments with no category name both accounts, so the row shows the route instead of "No category".
+const ROUTED_TYPES: ReadonlySet<string> = new Set(["TRANSFER", "CARD_SETTLEMENT"]);
+
+// "Salary account to Everyday card": money out goes from this account, money in comes to it.
+export function transferRoute(transaction: Transaction): string | null {
+  if (!ROUTED_TYPES.has(transaction.transaction_type) || transaction.category_name !== null) {
+    return null;
+  }
+  const [from, to] = isMoneyIn(transaction)
+    ? [transaction.counterparty_account_name, transaction.account_name]
+    : [transaction.account_name, transaction.counterparty_account_name];
+  return `${from} to ${to}`;
+}
+
 // Text badges shown on a row. Status never relies on color alone.
 export function badgesFor(transaction: Transaction): string[] {
   switch (transaction.review_status) {

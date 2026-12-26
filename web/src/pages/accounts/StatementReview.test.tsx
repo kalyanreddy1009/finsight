@@ -135,7 +135,26 @@ describe("statement review", () => {
 
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText(/The difference is ₹1.50/)).toBeTruthy();
-    expect(within(alert).getByText(/Row 4: Balance mismatch/)).toBeTruthy();
+    expect(within(alert).getByText(/Page 1, row 4: Balance mismatch/)).toBeTruthy();
+  });
+
+  it("names the page and shows the raw row text as plain text under each error", async () => {
+    const raw = "01/05 UPI/SWIGGY <b>450.00</b> Dr";
+    vi.mocked(getStatementReview).mockResolvedValue(
+      reviewFixture(statementFixture({ reconciliation_diff_minor: 150 }), [rowFixture({ id: "r1", row_status: "USER_APPROVED" })], [
+        { ...importErrorFixture(), page_number: 2, row_index: 5, raw_row_text: raw },
+        { ...importErrorFixture(), id: "e2", page_number: null, row_index: null, error_message: "Unreadable", raw_row_text: "" },
+      ]),
+    );
+    const { container } = renderReview();
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(/Page 2, row 5: Balance mismatch/)).toBeTruthy();
+    expect(within(alert).getByText(/Unknown row: Unreadable/)).toBeTruthy();
+    const quoted = container.querySelectorAll("q.stmt-raw-row");
+    expect(quoted).toHaveLength(1);
+    expect(quoted[0]?.textContent).toBe(raw);
+    expect(container.querySelector("b")).toBeNull();
   });
 
   it("sends approve, reject and not-a-duplicate as PATCH bodies", async () => {
