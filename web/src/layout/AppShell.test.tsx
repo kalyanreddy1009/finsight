@@ -24,6 +24,7 @@ function renderShell(path: string, signOut: AuthContextValue["signOut"] = vi.fn(
             <Route path="accounts" element={<p>accounts body</p>} />
             <Route path="plan" element={<p>plan body</p>} />
             <Route path="assistant" element={<p>assistant body</p>} />
+            <Route path="privacy" element={<p>privacy body</p>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -125,5 +126,32 @@ describe("AppShell", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     const button = (await screen.findByRole("button", { name: "Sign out" })) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
+  });
+
+  it("links to Privacy above Sign out, outside the five primary tabs", () => {
+    renderShell("/");
+
+    const header = screen.getByRole("banner");
+    const link = within(header).getByRole("link", { name: "Privacy" });
+    const signOut = within(header).getByRole("button", { name: "Sign out" });
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+
+    expect(link.getAttribute("href")).toBe("/privacy");
+    expect(link.getAttribute("aria-current")).toBeNull();
+    expect(nav.contains(link)).toBe(false);
+    expect(within(nav).getAllByRole("link")).toHaveLength(5);
+    expect(link.compareDocumentPosition(signOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("marks the Privacy link as the current page when open, and no primary tab", async () => {
+    const user = userEvent.setup();
+    renderShell("/");
+
+    await user.click(screen.getByRole("link", { name: "Privacy" }));
+
+    expect(screen.getByText("privacy body")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Privacy" }).getAttribute("aria-current")).toBe("page");
+    const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
+    expect(tabs.filter((tab) => tab.hasAttribute("aria-current"))).toEqual([]);
   });
 });

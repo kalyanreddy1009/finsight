@@ -3,12 +3,14 @@ export const loadTransactionsPage = () => import("./pages/transactions/Transacti
 export const loadAccountsPage = () => import("./pages/accounts/AccountsPage");
 export const loadPlanPage = () => import("./pages/plan/PlanPage");
 export const loadAssistantPage = () => import("./pages/AssistantPage");
+export const loadPrivacyPage = () => import("./pages/privacy/PrivacyPage");
 
 const preloaders = new Map<string, () => Promise<unknown>>([
   ["/transactions", loadTransactionsPage],
   ["/accounts", loadAccountsPage],
   ["/plan", loadPlanPage],
   ["/assistant", loadAssistantPage],
+  ["/privacy", loadPrivacyPage],
 ]);
 
 const started = new Set<string>();

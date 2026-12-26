@@ -1,0 +1,61 @@
+/* Privacy and devices (pages/privacy): three blocks, each a section title over one panel (.panel, base.css).
+   Entrance, reduced motion, reduced transparency and more contrast come from the shared stylesheets and tokens. */
+
+.privacy-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.privacy-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+  max-width: 44rem;
+}
+
+/* The live region stays mounted; while empty it takes no room. */
+.privacy-status:empty {
+  position: absolute;
+}
+
+/* Rows carry the vertical padding, so the panel adds none of its own above and below them. */
+.panel.privacy-panel {
+  gap: 0;
+  padding-block: var(--s-2);
+}
+
+.privacy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  min-width: 0;
+  padding-block: var(--s-3);
+}
+
+.privacy-row + .privacy-row {
+  border-top: 1px solid var(--line);
+}
+
+.privacy-row-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.btn.privacy-row-action {
+  min-height: 2.75rem;
+  margin-inline-start: auto;
+}
+
+.privacy-only {
+  padding-block: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+
+.privacy-dialog-text {
+  overflow-wrap: anywhere;
+}
