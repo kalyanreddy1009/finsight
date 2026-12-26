@@ -59,3 +59,8 @@
 .privacy-dialog-text {
   overflow-wrap: anywhere;
 }
+
+/* A problem with the backups: the sentence carries the meaning, the warning colour only marks it. */
+.caption.privacy-problem {
+  color: var(--warning);
+}
