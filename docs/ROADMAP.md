@@ -64,8 +64,8 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
 - M3.3 PDF parsing in an isolated worker process (SPEC-4.1.3, SPEC-12.1.3): done, except for the air gap.
   Each PDF is read by its own process, limited to 60 seconds and 512 MB (1 GB of address space on Linux),
   two at a time. A file that comes close to the memory limit is refused, because the PDF library can
-  silently leave text out when memory runs out. Still open: blocking the worker's network and file access,
-  planned with the Docker release, and running the PDF tests on Linux.
+  silently leave text out when memory runs out. Still open: a container of its own for the worker (M7), blocking its network and file access,
+  and running the PDF tests on Linux.
 - M3.4 OCR for scanned pages (SPEC-3.1.6, SPEC-7.1.6): done, tried on made-up scans only. RapidOCR runs in the
   same kind of process, one scan at a time, limited to 10 pages, 280 seconds and 1.5 GB (4 GB of address space on
   Linux, untested). A scan is refused unless every running balance holds and nothing below the table header is
@@ -89,7 +89,32 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   exist (SPEC-10.1.15). The assistant refuses models with Ollama's cloud names.
 - M6.5 `docs/web-design-rules.md` rewritten from the shipped design. The colours that differ from ui-v3-spec.md stay.
 
-Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5), receipts, and backup status (M7).
+Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5) and receipts (SPEC-10.1.7).
+
+## M7: operations and security (in progress)
+
+- M7.1 Encrypted backups (SPEC-12.1.5, SPEC-13.3.11): done. The database is copied with `VACUUM INTO`, the copy is
+  checked, and the backup is encrypted with age through pyrage. A backup is published only when every check passes.
+  `python -m app.backup` has create, status, verify, restore and keygen. Restore and verify use a private folder and
+  never touch the live data. Newest 14 kept; an older backup is deleted only when the new one is at least as complete.
+  A second folder replaces the planned rclone sync, so nothing is sent off the PC yet (SPEC-12.1.5 stays partial).
+- M7.2 Nightly schedule and status (SPEC-13.3.11): done. The schedule runs inside the API server, one backup at a time,
+  with a retry after an hour when a run fails. The status reports the newest backup, whether it is late, the second
+  copy and warnings from old-backup checks. Missed backups run after the next start.
+- M7.3 Privacy page backup section (SPEC-10.1.15): done. It shows the status, a "Back up now" button and each problem
+  in plain words. The messages and their actions are in `docs/BACKUPS.md`.
+- M7.4 Docker (SPEC-3.1.13, SPEC-12.2.1, SPEC-13.1.7): done, tested on Windows with Docker Desktop. Root
+  `docker-compose.yml` and `.env.example`; the API has no route to the internet; the web container publishes port
+  8080 on `127.0.0.1` by default; the assistant bridge is optional. Setup and restore steps are in `docs/DOCKER.md`.
+  Resource caps are set per container (SPEC-3.2.1 partial: no `.wslconfig`).
+
+Still open:
+- Caddy with Tailscale HTTPS (SPEC-3.1.12, SPEC-4.2.1). Caddy serves the web build over plain HTTP on this PC. Sign-in
+  cookies need HTTPS on any address other than localhost, so other devices cannot be used yet.
+- CI: the test and lint suites run on every change.
+- The release workflow: building and publishing the images (RELEASING in M8).
+- The PDF reader in its own container, without network or file access (SPEC-12.1.3, SPEC-4.1.3).
+- Running the PDF tests on Linux, where the memory limit is address space.
 
 ## M2 to M8
 
