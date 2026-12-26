@@ -20,7 +20,7 @@ interface RepaymentDialogProps {
 export function RepaymentDialog({ split, bankAccounts, onClose, onSettled }: RepaymentDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={split !== null} title="Record Repayment" onClose={onClose} busy={busy}>
+    <Dialog open={split !== null} title="Record repayment" onClose={onClose} busy={busy}>
       {split !== null ? (
         <RepaymentForm
           split={split}
@@ -131,7 +131,7 @@ function RepaymentForm({ split, bankAccounts, onCancel, onSettled, onBusyChange 
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving || noBankAccount}>
-          {saving ? "Recording…" : "Record Repayment"}
+          {saving ? "Recording…" : "Record repayment"}
         </Button>
       </div>
     </form>

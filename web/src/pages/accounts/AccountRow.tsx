@@ -55,7 +55,7 @@ export function AccountRow({ account, busy, error, actions }: AccountRowProps) {
 function menuItemsFor(account: Account, actions: AccountRowActions): MenuItem[] {
   const edit: MenuItem = { label: "Edit", onSelect: () => actions.onEdit(account) };
   if (account.is_active) {
-    return [edit, { label: "Close Account", onSelect: () => actions.onClose(account) }];
+    return [edit, { label: "Close account", onSelect: () => actions.onClose(account) }];
   }
-  return [edit, { label: "Reopen Account", onSelect: () => actions.onReopen(account) }];
+  return [edit, { label: "Reopen account", onSelect: () => actions.onReopen(account) }];
 }

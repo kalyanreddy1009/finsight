@@ -7,7 +7,7 @@ interface AuthLayoutProps {
   children: ReactNode;
 }
 
-// Shared frame for the Setup and Sign In screens: one column, no navigation.
+// Shared frame for the Setup and Sign in screens: one column, no navigation.
 export function AuthLayout({ title, intro, children }: AuthLayoutProps) {
   return (
     <main className="auth-page">

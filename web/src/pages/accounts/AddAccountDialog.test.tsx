@@ -30,7 +30,7 @@ async function fillForm(user: ReturnType<typeof userEvent.setup>) {
   const dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText("Account name"), "Goa Trip Cash");
   await user.selectOptions(within(dialog).getByLabelText("Account type"), "CASH");
-  return within(dialog).getByRole("button", { name: "Add Account" });
+  return within(dialog).getByRole("button", { name: "Add account" });
 }
 
 describe("AddAccountDialog retries", () => {

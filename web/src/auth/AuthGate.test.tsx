@@ -32,14 +32,14 @@ describe("AuthGate", () => {
   it("renders the setup screen when no owner account exists yet", () => {
     renderGate("setup");
 
-    expect(screen.getByText("Set Up FinSight")).toBeTruthy();
+    expect(screen.getByText("Set up FinSight")).toBeTruthy();
     expect(screen.queryByText("Signed-in content")).toBeNull();
   });
 
   it("renders the sign-in screen when signed out", () => {
     renderGate("signedOut");
 
-    expect(screen.getByText("Sign In to FinSight")).toBeTruthy();
+    expect(screen.getByText("Sign in to FinSight")).toBeTruthy();
     expect(screen.queryByText("Signed-in content")).toBeNull();
   });
 
@@ -50,13 +50,13 @@ describe("AuthGate", () => {
     expect(screen.queryByText("Signed-in content")).toBeNull();
   });
 
-  it("explains that the server is unreachable and offers Try Again, which retries", async () => {
+  it("explains that the server is unreachable and offers Try again, which retries", async () => {
     const user = userEvent.setup();
     const retry = vi.fn();
     renderGate("unavailable", retry);
 
     expect(screen.getByText("FinSight is not reachable")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(retry).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Signed-in content")).toBeNull();

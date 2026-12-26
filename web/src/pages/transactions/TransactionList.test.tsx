@@ -141,23 +141,23 @@ describe("TransactionList", () => {
     expect(onSelect).toHaveBeenCalledWith(transaction);
   });
 
-  it("shows Load More only while a next cursor exists and calls loadMore", async () => {
+  it("shows Load more only while a next cursor exists and calls loadMore", async () => {
     const user = userEvent.setup();
     const loadMore = vi.fn();
     renderList(view({ items: [makeTransaction()], nextCursor: "abc", loadMore }));
 
-    await user.click(screen.getByRole("button", { name: "Load More" }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
 
     expect(loadMore).toHaveBeenCalledTimes(1);
   });
 
-  it("hides Load More when there is no next cursor", () => {
+  it("hides Load more when there is no next cursor", () => {
     renderList(view({ items: [makeTransaction()], nextCursor: null }));
 
-    expect(screen.queryByRole("button", { name: "Load More" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
-  it("keeps the busy Load More button focusable (aria-disabled, not disabled) so keyboard focus is not lost", () => {
+  it("keeps the busy Load more button focusable (aria-disabled, not disabled) so keyboard focus is not lost", () => {
     renderList(view({ items: [makeTransaction()], nextCursor: "abc", isLoadingMore: true }));
 
     const busy = screen.getByRole("button", { name: "Loading…" });
@@ -189,13 +189,13 @@ describe("TransactionList", () => {
     expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 
-  it("shows an inline error with Try Again that reloads", async () => {
+  it("shows an inline error with Try again that reloads", async () => {
     const user = userEvent.setup();
     const reload = vi.fn();
     renderList(view({ status: "error", reload }));
 
     expect(screen.getByRole("alert").textContent).toContain("Could not load transactions");
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(reload).toHaveBeenCalledTimes(1);
   });

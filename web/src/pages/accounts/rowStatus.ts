@@ -27,7 +27,7 @@ export function rowActionsFor(status: StatementRowStatus): RowAction[] {
     case "USER_APPROVED":
       return [{ label: "Reject", target: "REJECTED" }];
     case "DUPLICATE":
-      return [{ label: "Not a Duplicate", target: "USER_APPROVED" }];
+      return [{ label: "Not a duplicate", target: "USER_APPROVED" }];
     case "COMMITTED":
       return [];
   }

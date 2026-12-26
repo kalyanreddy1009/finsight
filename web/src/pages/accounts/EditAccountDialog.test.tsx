@@ -51,12 +51,12 @@ function renderDialog(account: Account | null = savedAccount()) {
   return { onSaved, onRefresh, rerenderWith };
 }
 
-// Types a new name and returns the Save Changes button.
+// Types a new name and returns the Save changes button.
 async function rename(user: ReturnType<typeof userEvent.setup>, name: string) {
   const dialog = screen.getByRole("dialog");
   await user.clear(within(dialog).getByLabelText("Account name"));
   await user.type(within(dialog).getByLabelText("Account name"), name);
-  return within(dialog).getByRole("button", { name: "Save Changes" });
+  return within(dialog).getByRole("button", { name: "Save changes" });
 }
 
 describe("EditAccountDialog", () => {
@@ -81,7 +81,7 @@ describe("EditAccountDialog", () => {
     const user = userEvent.setup();
     const { onSaved } = renderDialog(account);
 
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(updateAccount).not.toHaveBeenCalled();
     expect(onSaved).toHaveBeenCalledWith(account);

@@ -29,7 +29,7 @@ interface EditAccountDialogProps {
 export function EditAccountDialog({ account, onClose, onSaved, onRefresh }: EditAccountDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={account !== null} title="Edit Account" onClose={onClose} busy={busy}>
+    <Dialog open={account !== null} title="Edit account" onClose={onClose} busy={busy}>
       {account !== null ? (
         <EditAccountForm
           key={account.id}
@@ -120,7 +120,7 @@ function EditAccountForm({ account, onCancel, onSaved, onRefresh, onBusyChange }
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? "Saving…" : "Save Changes"}
+          {saving ? "Saving…" : "Save changes"}
         </Button>
       </div>
     </form>

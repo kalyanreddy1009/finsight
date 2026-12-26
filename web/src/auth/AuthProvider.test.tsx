@@ -34,10 +34,10 @@ function Probe() {
       <p data-testid="status">{auth.status}</p>
       <p data-testid="notice">{auth.signOutNotice ?? "none"}</p>
       <button type="button" onClick={() => void auth.signIn("pw-123").catch(() => undefined)}>
-        Sign In
+        Sign in
       </button>
       <button type="button" onClick={() => void auth.signOut()}>
-        Sign Out
+        Sign out
       </button>
       <button type="button" onClick={() => void auth.setUp("pw-123", "Laptop", "setup-code")}>
         Set Up
@@ -100,7 +100,7 @@ describe("AuthProvider", () => {
     await expectStatus("signedOut");
   });
 
-  it("shows unavailable when the status check fails, and Try Again checks once more", async () => {
+  it("shows unavailable when the status check fails, and Try again checks once more", async () => {
     const user = userEvent.setup();
     configuredMock.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "unreachable"));
     configuredMock.mockResolvedValueOnce(true);
@@ -122,7 +122,7 @@ describe("AuthProvider", () => {
     renderProvider();
     await expectStatus("signedOut");
 
-    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     await expectStatus("signedIn");
     expect(signInMock).toHaveBeenCalledWith("pw-123");
@@ -136,7 +136,7 @@ describe("AuthProvider", () => {
     renderProvider();
     await expectStatus("signedOut");
 
-    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => expect(signInMock).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("status").textContent).toBe("signedOut");
@@ -163,7 +163,7 @@ describe("AuthProvider", () => {
     renderProvider();
     await expectStatus("signedIn");
 
-    await user.click(screen.getByRole("button", { name: "Sign Out" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
 
     await expectStatus("signedOut");
     expect(screen.getByTestId("notice").textContent).toBe("none");
@@ -178,7 +178,7 @@ describe("AuthProvider", () => {
     renderProvider();
     await expectStatus("signedIn");
 
-    await user.click(screen.getByRole("button", { name: "Sign Out" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
 
     await expectStatus("signedOut");
     expect(screen.getByTestId("notice").textContent).toBe(SIGN_OUT_FAILED_NOTICE);

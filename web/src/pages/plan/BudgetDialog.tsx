@@ -28,7 +28,7 @@ interface BudgetDialogProps {
 }
 
 export function BudgetDialog({ open, month, budget, categories, onClose, onSaved }: BudgetDialogProps) {
-  const title = budget === null ? "Set Budget" : "Edit Budget";
+  const title = budget === null ? "Set budget" : "Edit budget";
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} title={title} onClose={onClose} busy={busy}>
@@ -147,7 +147,7 @@ function BudgetForm({ month, budget, categories, onCancel, onSaved, onBusyChange
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving || categories === null}>
-          {saving ? "Saving…" : "Save Budget"}
+          {saving ? "Saving…" : "Save budget"}
         </Button>
       </div>
     </form>

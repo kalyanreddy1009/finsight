@@ -33,7 +33,7 @@ describe("CommitPanel button while the commit is in flight", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await user.click(screen.getByRole("button", { name: "Commit statement" }));
 
     const busy = screen.getByRole("button", { name: "Committing…" });
     expect(busy.hasAttribute("disabled")).toBe(false);
@@ -47,7 +47,7 @@ describe("CommitPanel button while the commit is in flight", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await user.click(screen.getByRole("button", { name: "Commit statement" }));
     await user.click(screen.getByRole("button", { name: "Committing…" }));
 
     expect(commitStatement).toHaveBeenCalledTimes(1);
@@ -66,10 +66,10 @@ describe("CommitPanel button while the commit is in flight", () => {
     const user = userEvent.setup();
     render(<CommitPanel statement={STATEMENT} rows={[]} scanUnconfirmed={false} onCommitted={onCommitted} />);
 
-    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await user.click(screen.getByRole("button", { name: "Commit statement" }));
     await vi.waitFor(() => expect(onCommitted).toHaveBeenCalledTimes(1));
     // After success the button is either gone or still busy; a click on whichever is present must not commit again.
-    const after = screen.queryByRole("button", { name: /Commit Statement|Committing…/ });
+    const after = screen.queryByRole("button", { name: /Commit statement|Committing…/ });
     if (after !== null) {
       await user.click(after);
     }
@@ -83,7 +83,7 @@ describe("CommitPanel button while the commit is in flight", () => {
       <CommitPanel statement={{ ...STATEMENT, reconciliation_diff_minor: null }} rows={[]} scanUnconfirmed={false} onCommitted={vi.fn()} />,
     );
 
-    const button = screen.getByRole("button", { name: "Commit Statement" });
+    const button = screen.getByRole("button", { name: "Commit statement" });
     expect(button.hasAttribute("disabled")).toBe(true);
   });
 });
@@ -112,7 +112,7 @@ describe("CommitPanel scan confirmation", () => {
     render(<CommitPanel statement={STATEMENT} rows={[]} scanUnconfirmed onCommitted={vi.fn()} />);
 
     expect(screen.getByText("Confirm above that the scan matches the original.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -124,7 +124,7 @@ describe("CommitPanel account number mismatch", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(screen.getByRole("button", { name: "Commit Statement" }));
+    await user.click(screen.getByRole("button", { name: "Commit statement" }));
 
     expect(
       await screen.findByText(

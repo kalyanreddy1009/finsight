@@ -21,7 +21,7 @@ describe("BudgetRemoveDialog confirm button while the removal is in flight", () 
     const user = userEvent.setup();
     renderDialog();
 
-    await user.click(screen.getByRole("button", { name: "Yes, Remove Budget" }));
+    await user.click(screen.getByRole("button", { name: "Yes, remove budget" }));
 
     const busy = screen.getByRole("button", { name: "Removing…" });
     expect(busy.hasAttribute("disabled")).toBe(false);
@@ -35,7 +35,7 @@ describe("BudgetRemoveDialog confirm button while the removal is in flight", () 
     const user = userEvent.setup();
     renderDialog();
 
-    await user.click(screen.getByRole("button", { name: "Yes, Remove Budget" }));
+    await user.click(screen.getByRole("button", { name: "Yes, remove budget" }));
     await user.click(screen.getByRole("button", { name: "Removing…" }));
 
     expect(deleteBudget).toHaveBeenCalledTimes(1);
@@ -49,7 +49,7 @@ describe("BudgetRemoveDialog confirm button while the removal is in flight", () 
     installDialogStub();
     render(<BudgetRemoveDialog open month="2026-11" monthName="November 2026" onClose={vi.fn()} onRemoved={onRemoved} />);
 
-    await user.click(screen.getByRole("button", { name: "Yes, Remove Budget" }));
+    await user.click(screen.getByRole("button", { name: "Yes, remove budget" }));
     await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole("button", { name: "Removing…" }));
 

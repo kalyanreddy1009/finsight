@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe("RouteErrorBoundary", () => {
-  it("shows the message and a Try Again button when a child throws", () => {
+  it("shows the message and a Try again button when a child throws", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(
       <RouteErrorBoundary>
@@ -21,10 +21,10 @@ describe("RouteErrorBoundary", () => {
     );
 
     expect(screen.getByText("This page could not load. Check your connection and try again.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try Again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("reloads the page when Try Again is clicked", async () => {
+  it("reloads the page when Try again is clicked", async () => {
     const user = userEvent.setup();
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const reload = vi.fn();
@@ -37,7 +37,7 @@ describe("RouteErrorBoundary", () => {
         </RouteErrorBoundary>,
       );
 
-      await user.click(screen.getByRole("button", { name: "Try Again" }));
+      await user.click(screen.getByRole("button", { name: "Try again" }));
 
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
@@ -53,6 +53,6 @@ describe("RouteErrorBoundary", () => {
     );
 
     expect(screen.getByText("Page content")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Try Again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });

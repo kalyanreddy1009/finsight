@@ -20,7 +20,7 @@ export function AppShell() {
     }
   }
 
-  const signOutLabel = signingOut ? "Signing Out…" : "Sign Out";
+  const signOutLabel = signingOut ? "Signing out…" : "Sign out";
 
   return (
     <div className="app-shell">

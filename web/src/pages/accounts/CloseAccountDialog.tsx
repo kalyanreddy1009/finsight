@@ -20,7 +20,7 @@ interface CloseAccountDialogProps {
 export function CloseAccountDialog({ account, onClose, onClosed, onRefresh }: CloseAccountDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={account !== null} title="Close Account" onClose={onClose} busy={busy}>
+    <Dialog open={account !== null} title="Close account" onClose={onClose} busy={busy}>
       {account !== null ? (
         <CloseAccountBody
           key={account.id}
@@ -103,7 +103,7 @@ function CloseAccountBody({ account, onDismiss, onClosed, onRefresh, onBusyChang
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? "Closing…" : "Close Account"}
+          {saving ? "Closing…" : "Close account"}
         </Button>
       </div>
     </form>

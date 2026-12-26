@@ -55,7 +55,7 @@ export function GoalsSection() {
         ) : null}
       </div>
       <div className="panel">
-        <p className="caption">Money set aside for active goals is held back from Safe to Spend.</p>
+        <p className="caption">Money set aside for active goals is held back from safe to spend.</p>
         {state.status === "loading" ? (
           <p className="empty-state" role="status">
             Loading goals…

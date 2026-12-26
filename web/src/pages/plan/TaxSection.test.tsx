@@ -67,7 +67,7 @@ describe("TaxSection", () => {
     render(<TaxSection />);
 
     expect(await screen.findByText("Could not load your tax summary. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("80C")).toBeTruthy();
   });
 

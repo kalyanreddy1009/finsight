@@ -40,10 +40,10 @@ beforeEach(() => {
 });
 
 describe("MerchantNameDialog", () => {
-  it("is labelled Name Merchant and shows the statement name it will link", async () => {
+  it("is labelled Name merchant and shows the statement name it will link", async () => {
     renderDialog();
 
-    expect(screen.getByRole("dialog", { name: "Name Merchant" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Name merchant" })).toBeTruthy();
     expect(screen.getByText(/BUNDL TECHNOLOGIES PVT/)).toBeTruthy();
     await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(2));
   });

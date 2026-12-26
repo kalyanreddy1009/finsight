@@ -151,7 +151,7 @@ describe("statement review", () => {
     await user.click(await screen.findByRole("button", { name: "Approve" }));
     expect(patchStatementRow).toHaveBeenLastCalledWith("r1", { row_status: "USER_APPROVED" });
 
-    await user.click(screen.getByRole("button", { name: "Not a Duplicate" }));
+    await user.click(screen.getByRole("button", { name: "Not a duplicate" }));
     expect(patchStatementRow).toHaveBeenLastCalledWith("r2", { row_status: "USER_APPROVED" });
   });
 
@@ -182,7 +182,7 @@ describe("statement review", () => {
     expect(screen.queryByText("Approved", { selector: ".status-text" })).toBeNull();
   });
 
-  it("approves every pending row sequentially with Approve All Pending", async () => {
+  it("approves every pending row sequentially with Approve all pending", async () => {
     vi.mocked(getStatementReview).mockResolvedValue(
       reviewFixture(statementFixture(), [
         rowFixture({ id: "r1", row_status: "PENDING_REVIEW" }),
@@ -192,7 +192,7 @@ describe("statement review", () => {
     const user = userEvent.setup();
     renderReview();
 
-    await user.click(await screen.findByRole("button", { name: "Approve All Pending" }));
+    await user.click(await screen.findByRole("button", { name: "Approve all pending" }));
 
     await waitFor(() => expect(patchStatementRow).toHaveBeenCalledTimes(2));
     expect(patchStatementRow).toHaveBeenNthCalledWith(1, "r1", { row_status: "USER_APPROVED" });
@@ -206,13 +206,13 @@ describe("statement review", () => {
     const user = userEvent.setup();
     renderReview();
 
-    const commit = (await screen.findByRole("button", { name: "Commit Statement" })) as HTMLButtonElement;
+    const commit = (await screen.findByRole("button", { name: "Commit statement" })) as HTMLButtonElement;
     expect(commit.disabled).toBe(true);
     expect(screen.getByText(/1 row still needs a decision/)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => {
-      const enabled = screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement;
+      const enabled = screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement;
       expect(enabled.disabled).toBe(false);
     });
   });
@@ -231,7 +231,7 @@ describe("statement review", () => {
     const user = userEvent.setup();
     renderReview();
 
-    await user.click(await screen.findByRole("button", { name: "Commit Statement" }));
+    await user.click(await screen.findByRole("button", { name: "Commit statement" }));
 
     expect(await screen.findByText("Committed 3 transactions")).toBeTruthy();
     expect(screen.getByText("The ledger balance does not match this statement's closing balance.")).toBeTruthy();
@@ -247,7 +247,7 @@ describe("statement review", () => {
     const user = userEvent.setup();
     renderReview();
 
-    await user.click(await screen.findByRole("button", { name: "Commit Statement" }));
+    await user.click(await screen.findByRole("button", { name: "Commit statement" }));
 
     expect(await screen.findByText("The statement does not reconcile yet.")).toBeTruthy();
   });
@@ -259,8 +259,8 @@ describe("statement review", () => {
     renderReview();
 
     expect(await screen.findByText("This statement is already committed.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Commit Statement" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Approve All Pending" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Commit statement" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve all pending" })).toBeNull();
   });
 });
 
@@ -338,7 +338,7 @@ describe("statement review categories and committed rows", () => {
     });
     renderReview();
 
-    await user.click(await screen.findByRole("button", { name: "Commit Statement" }));
+    await user.click(await screen.findByRole("button", { name: "Commit statement" }));
 
     await waitFor(() => expect(getStatementReview).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("Committed", { selector: ".status-text" })).toBeTruthy();
@@ -448,13 +448,13 @@ describe("statement review scan confirmation", () => {
     renderReview();
   }
 
-  it("blocks Approve All Pending and commit until the scan check is ticked", async () => {
+  it("blocks Approve all pending and commit until the scan check is ticked", async () => {
     renderScan([rowFixture({ id: "r1", row_status: "PENDING_REVIEW" })]);
 
-    const approveAll = await screen.findByRole("button", { name: "Approve All Pending" });
+    const approveAll = await screen.findByRole("button", { name: "Approve all pending" });
     expect((approveAll as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(CONFIRM_HINT).id).toBe(approveAll.getAttribute("aria-describedby"));
-    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("allows bulk approve once the scan check is ticked, and removes the hint", async () => {
@@ -463,7 +463,7 @@ describe("statement review scan confirmation", () => {
 
     await user.click(await screen.findByRole("switch", { name: CHECK_LABEL }));
 
-    const approveAll = screen.getByRole("button", { name: "Approve All Pending" }) as HTMLButtonElement;
+    const approveAll = screen.getByRole("button", { name: "Approve all pending" }) as HTMLButtonElement;
     expect(approveAll.disabled).toBe(false);
     expect(screen.queryByText(CONFIRM_HINT)).toBeNull();
     await user.click(approveAll);
@@ -476,7 +476,7 @@ describe("statement review scan confirmation", () => {
 
     await user.click(await screen.findByRole("switch", { name: CHECK_LABEL }));
 
-    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText("Confirm above that the scan matches the original.")).toBeNull();
   });
 
@@ -489,7 +489,7 @@ describe("statement review scan confirmation", () => {
     await user.click(checkbox);
 
     expect(checkbox.checked).toBe(false);
-    expect((screen.getByRole("button", { name: "Commit Statement" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps single-row approve available while the scan check is unticked", async () => {
@@ -505,7 +505,7 @@ describe("statement review scan confirmation", () => {
     vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture(), [rowFixture({ id: "r1", row_status: "USER_APPROVED" })]));
     renderReview();
 
-    expect(await screen.findByRole("button", { name: "Commit Statement" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Commit statement" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: CHECK_LABEL })).toBeNull();
     expect(screen.queryByText("Confirm above that the scan matches the original.")).toBeNull();
   });

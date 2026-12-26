@@ -82,16 +82,16 @@ describe("TransactionDetailDialog", () => {
     const { onSaved } = renderDetail();
 
     await user.type(screen.getByLabelText("Notes"), "Team lunch");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(updated));
     expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, { notes: "Team lunch" });
   });
 
-  it("keeps Save Changes disabled until something changes", () => {
+  it("keeps Save changes disabled until something changes", () => {
     renderDetail();
 
-    expect((screen.getByRole("button", { name: "Save Changes" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("shows the conflict message on 409 and Reload refetches the row", async () => {
@@ -102,7 +102,7 @@ describe("TransactionDetailDialog", () => {
     const { onSaved } = renderDetail();
 
     await user.selectOptions(screen.getByLabelText("Category"), "cat-fuel");
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByText(CONFLICT_TEXT)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Reload" }));
@@ -116,12 +116,12 @@ describe("TransactionDetailDialog", () => {
     reverseTransaction.mockResolvedValue(makeTransaction({ id: "rev-1" }));
     const { onReversed } = renderDetail();
 
-    await user.click(screen.getByRole("button", { name: "Reverse Transaction" }));
+    await user.click(screen.getByRole("button", { name: "Reverse transaction" }));
 
     expect(screen.getByText("Reverse this transaction? This posts an opposite entry and cannot be undone.")).toBeTruthy();
     expect(reverseTransaction).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
 
     await waitFor(() => expect(onReversed).toHaveBeenCalledTimes(1));
     expect(reverseTransaction).toHaveBeenCalledWith("tx-1", expect.any(String));
@@ -131,18 +131,18 @@ describe("TransactionDetailDialog", () => {
     const user = userEvent.setup();
     renderDetail();
 
-    await user.click(screen.getByRole("button", { name: "Reverse Transaction" }));
-    await user.click(screen.getByRole("button", { name: "Keep Transaction" }));
+    await user.click(screen.getByRole("button", { name: "Reverse transaction" }));
+    await user.click(screen.getByRole("button", { name: "Keep transaction" }));
 
     expect(reverseTransaction).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Reverse Transaction" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reverse transaction" })).toBeTruthy();
   });
 
   it("hides edit and reverse for a reversed row", () => {
     renderDetail(makeTransaction({ review_status: "SUPERSEDED" }));
 
-    expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Reverse Transaction" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reverse transaction" })).toBeNull();
     expect(screen.getByText("This transaction was reversed, so it can no longer be changed.")).toBeTruthy();
   });
 
@@ -173,7 +173,7 @@ describe("TransactionDetailDialog", () => {
       const owed = await screen.findByLabelText("Person 1 owes (₹)");
       await user.clear(owed);
       await user.type(owed, "250");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
       expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, {
@@ -189,10 +189,10 @@ describe("TransactionDetailDialog", () => {
       patchTransaction.mockResolvedValue(makeTransaction());
       renderDetail();
 
-      await user.click(screen.getByRole("button", { name: "Add Person" }));
+      await user.click(screen.getByRole("button", { name: "Add person" }));
       await user.type(screen.getByLabelText("Person 1 name"), "Ravi");
       await user.type(screen.getByLabelText("Person 1 owes (₹)"), "50");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
       expect(listTransactionSplits).not.toHaveBeenCalled();
@@ -208,7 +208,7 @@ describe("TransactionDetailDialog", () => {
       renderDetail(splitExpense);
 
       await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
       expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, {
@@ -216,14 +216,14 @@ describe("TransactionDetailDialog", () => {
       });
     });
 
-    it("moves focus to Add Person after a person is removed", async () => {
+    it("moves focus to Add person after a person is removed", async () => {
       const user = userEvent.setup();
       listTransactionSplits.mockResolvedValue([asha, ravi]);
       renderDetail(splitExpense);
 
       await user.click(await screen.findByRole("button", { name: "Remove person 2" }));
 
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Person" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add person" }));
     });
 
     it("hides Remove for a person who has repaid, shows the paid-back amount and the reason", async () => {
@@ -249,7 +249,7 @@ describe("TransactionDetailDialog", () => {
       const owed = await screen.findByLabelText("Person 1 owes (₹)");
       await user.clear(owed);
       await user.type(owed, "100");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("Asha has already paid back ₹150.00. Enter that amount or more.")).toBeTruthy();
       expect(patchTransaction).not.toHaveBeenCalled();
@@ -263,7 +263,7 @@ describe("TransactionDetailDialog", () => {
       const owed = await screen.findByLabelText("Person 1 owes (₹)");
       await user.clear(owed);
       await user.type(owed, "1200");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(
         await screen.findByText("Friends' shares add up to more than the total. Reduce them by ₹400.00."),
@@ -279,7 +279,7 @@ describe("TransactionDetailDialog", () => {
 
       expect(await screen.findByText(PEOPLE_ERROR_TEXT)).toBeTruthy();
       await user.type(screen.getByLabelText("Notes"), "Dinner");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(patchTransaction).toHaveBeenCalledTimes(1));
       expect(patchTransaction).toHaveBeenCalledWith("tx-1", 3, { notes: "Dinner" });
@@ -290,7 +290,7 @@ describe("TransactionDetailDialog", () => {
       listTransactionSplits.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([asha]);
       renderDetail(splitExpense);
 
-      await user.click(await screen.findByRole("button", { name: "Try Again" }));
+      await user.click(await screen.findByRole("button", { name: "Try again" }));
 
       expect(await screen.findByDisplayValue("Asha")).toBeTruthy();
       expect(listTransactionSplits).toHaveBeenCalledTimes(2);
@@ -305,13 +305,13 @@ describe("TransactionDetailDialog", () => {
       expect(screen.getByText("UPI ID: asha@upi")).toBeTruthy();
     });
 
-    it("disables Add Person at 20 people", async () => {
+    it("disables Add person at 20 people", async () => {
       const twenty = Array.from({ length: 20 }, (_, index) => makeSplit({ id: `s-${index}`, counterparty_name: `P${index}`, owed_amount_minor: 100 }));
       listTransactionSplits.mockResolvedValue(twenty);
       renderDetail(splitExpense);
 
       await screen.findByDisplayValue("P0");
-      expect((screen.getByRole("button", { name: "Add Person" }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByRole("button", { name: "Add person" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it("reloads the people when the server rejects a split save, and shows the refreshed people", async () => {
@@ -325,7 +325,7 @@ describe("TransactionDetailDialog", () => {
 
       await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
       await user.type(screen.getByLabelText("Notes"), "Dinner");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("Paid back ₹150.00")).toBeTruthy();
       expect(screen.getByText("Someone who has already paid you back cannot be removed.")).toBeTruthy();
@@ -342,10 +342,10 @@ describe("TransactionDetailDialog", () => {
       );
       renderDetail();
 
-      await user.click(screen.getByRole("button", { name: "Add Person" }));
+      await user.click(screen.getByRole("button", { name: "Add person" }));
       await user.type(screen.getByLabelText("Person 1 name"), "Ravi");
       await user.type(screen.getByLabelText("Person 1 owes (₹)"), "50");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("Reverse the refunds of this transaction first.")).toBeTruthy();
       expect(screen.getByDisplayValue("Ravi")).toBeTruthy();
@@ -362,7 +362,7 @@ describe("TransactionDetailDialog", () => {
       await user.clear(owed);
       await user.type(owed, "250");
       await user.type(screen.getByLabelText("Notes"), "Dinner");
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("This split cannot be saved as entered.")).toBeTruthy();
       expect((screen.getByLabelText("Person 1 owes (₹)") as HTMLInputElement).value).toBe("250");
@@ -370,7 +370,7 @@ describe("TransactionDetailDialog", () => {
       expect(listTransactionSplits).toHaveBeenCalledTimes(1);
     });
 
-    it("moves focus to Add Person after a removal from a list of 20", async () => {
+    it("moves focus to Add person after a removal from a list of 20", async () => {
       const user = userEvent.setup();
       const twenty = Array.from({ length: 20 }, (_, index) =>
         makeSplit({ id: `s-${index}`, counterparty_name: `P${index}`, owed_amount_minor: 100 }),
@@ -380,7 +380,7 @@ describe("TransactionDetailDialog", () => {
 
       await user.click(await screen.findByRole("button", { name: "Remove person 1" }));
 
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Person" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add person" }));
     });
 
     it("focuses the offending name, marks it invalid and shows the message once, again on each Save", async () => {
@@ -390,14 +390,14 @@ describe("TransactionDetailDialog", () => {
 
       const name = await screen.findByLabelText("Person 1 name");
       await user.clear(name);
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(document.activeElement).toBe(name);
       expect(name.getAttribute("aria-invalid")).toBe("true");
       expect(screen.getAllByText("Enter a name for each person you split with.")).toHaveLength(1);
 
       await user.click(screen.getByLabelText("Notes"));
-      await user.click(screen.getByRole("button", { name: "Save Changes" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(document.activeElement).toBe(name);
       expect(patchTransaction).not.toHaveBeenCalled();
@@ -414,7 +414,7 @@ describe("TransactionDetailDialog", () => {
         const owed = await screen.findByLabelText("Person 1 owes (₹)");
         await user.clear(owed);
         await user.type(owed, "1200");
-        await user.click(screen.getByRole("button", { name: "Save Changes" }));
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
 
         const message = "Friends' shares add up to more than the total. Reduce them by ₹400.00.";
         expect(await screen.findAllByText(message)).toHaveLength(1);

@@ -83,7 +83,7 @@ export function CommitPanel({ statement, rows, scanUnconfirmed, onCommitted }: C
                 aria-disabled={committing || undefined}
                 onClick={() => void handleCommit()}
               >
-                {committing ? "Committing…" : "Commit Statement"}
+                {committing ? "Committing…" : "Commit statement"}
               </Button>
             </div>
           </>

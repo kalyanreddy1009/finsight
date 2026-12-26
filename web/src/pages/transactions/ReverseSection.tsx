@@ -44,7 +44,7 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
     return (
       <div className="tx-action-row">
         <Button variant="plain" className="tx-destructive" onClick={() => setConfirming(true)}>
-          Reverse Transaction
+          Reverse transaction
         </Button>
       </div>
     );
@@ -60,10 +60,10 @@ export function ReverseSection({ transaction, onReversed, onBusyChange }: Revers
       ) : null}
       <div className="tx-action-row">
         <Button variant="secondary" className="tx-destructive" onClick={handlePost} aria-disabled={posting || undefined}>
-          {posting ? "Posting…" : "Post Reversal"}
+          {posting ? "Posting…" : "Post reversal"}
         </Button>
         <Button variant="plain" onClick={() => setConfirming(false)} disabled={posting}>
-          Keep Transaction
+          Keep transaction
         </Button>
       </div>
     </div>

@@ -28,7 +28,7 @@ interface GoalDialogProps {
 }
 
 export function GoalDialog({ open, goal, onClose, onSaved }: GoalDialogProps) {
-  const title = goal === null ? "Add Goal" : "Edit Goal";
+  const title = goal === null ? "Add goal" : "Edit goal";
   return (
     <Dialog open={open} title={title} onClose={onClose}>
       {open ? <GoalForm goal={goal} onCancel={onClose} onSaved={onSaved} /> : null}
@@ -152,7 +152,7 @@ function GoalForm({ goal, onCancel, onSaved }: GoalFormProps) {
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? "Saving…" : goal === null ? "Add Goal" : "Save Goal"}
+          {saving ? "Saving…" : goal === null ? "Add goal" : "Save goal"}
         </Button>
       </div>
     </form>

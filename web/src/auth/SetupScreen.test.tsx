@@ -29,11 +29,11 @@ describe("SetupScreen", () => {
 
     await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
     await user.type(screen.getByLabelText("Confirm password"), "correct-horse-battery");
-    await user.type(screen.getByLabelText("Setup Code"), "wrong-code");
-    await user.click(screen.getByRole("button", { name: "Finish Setup" }));
+    await user.type(screen.getByLabelText("Setup code"), "wrong-code");
+    await user.click(screen.getByRole("button", { name: "Finish setup" }));
 
     expect(setUp).toHaveBeenCalledWith("correct-horse-battery", "Web browser", "wrong-code");
-    const codeField = screen.getByLabelText("Setup Code");
+    const codeField = screen.getByLabelText("Setup code");
     expect(codeField.getAttribute("aria-invalid")).toBe("true");
     expect(codeField.getAttribute("autocomplete")).toBe("off");
     expect((await screen.findByRole("alert")).textContent).toBe("That setup code is not correct.");

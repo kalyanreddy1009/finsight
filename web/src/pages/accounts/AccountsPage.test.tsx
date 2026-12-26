@@ -189,13 +189,13 @@ describe("add account", () => {
     await user.type(within(dialog).getByLabelText("Account name"), "Goa Trip Cash");
     await user.selectOptions(within(dialog).getByLabelText("Account type"), "CASH");
     await user.type(within(dialog).getByLabelText("Opening balance"), "5000.50");
-    await user.click(within(dialog).getByRole("button", { name: "Add Account" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add account" }));
 
     expect(within(dialog).getByText("Enter the date this balance is as of.")).toBeTruthy();
     expect(createAccount).not.toHaveBeenCalled();
 
     fireEvent.change(within(dialog).getByLabelText("Opening date"), { target: { value: "2026-04-01" } });
-    await user.click(within(dialog).getByRole("button", { name: "Add Account" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add account" }));
 
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(1));
     expect(createAccount).toHaveBeenCalledWith({
@@ -223,7 +223,7 @@ describe("owed to you", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "Record Repayment" }));
+    await user.click(await screen.findByRole("button", { name: "Record repayment" }));
     const dialog = screen.getByRole("dialog");
     const amount = within(dialog).getByLabelText("Amount (₹)") as HTMLInputElement;
     expect(amount.value).toBe("500.00");
@@ -231,13 +231,13 @@ describe("owed to you", () => {
 
     await user.clear(amount);
     await user.type(amount, "600");
-    await user.click(within(dialog).getByRole("button", { name: "Record Repayment" }));
+    await user.click(within(dialog).getByRole("button", { name: "Record repayment" }));
     expect(within(dialog).getByText("The amount cannot be more than ₹500.00.")).toBeTruthy();
     expect(settleSplit).not.toHaveBeenCalled();
 
     await user.clear(amount);
     await user.type(amount, "200");
-    await user.click(within(dialog).getByRole("button", { name: "Record Repayment" }));
+    await user.click(within(dialog).getByRole("button", { name: "Record repayment" }));
 
     await waitFor(() => expect(settleSplit).toHaveBeenCalledTimes(1));
     expect(settleSplit).toHaveBeenCalledWith(
@@ -413,7 +413,7 @@ describe("net worth section", () => {
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Account name"), "Goa Trip Cash");
     await user.selectOptions(within(dialog).getByLabelText("Account type"), "CASH");
-    await user.click(within(dialog).getByRole("button", { name: "Add Account" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add account" }));
 
     expect(await screen.findByText("₹9,87,654")).toBeTruthy();
     expect(getNetWorthHistory).toHaveBeenCalledTimes(2);
@@ -460,7 +460,7 @@ describe("edit, close and reopen", () => {
     const dialog = screen.getByRole("dialog");
     await user.clear(within(dialog).getByLabelText("Account name"));
     await user.type(within(dialog).getByLabelText("Account name"), "Main Savings");
-    await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(updateAccount).toHaveBeenCalledWith("a1", 1, { name: "Main Savings" }));
     expect(await screen.findByText("Main Savings")).toBeTruthy();
@@ -473,9 +473,9 @@ describe("edit, close and reopen", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "More actions for Old Wallet" }));
-    await user.click(screen.getByRole("menuitem", { name: "Close Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close account" }));
     const dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Close Account" }));
+    await user.click(within(dialog).getByRole("button", { name: "Close account" }));
 
     await waitFor(() => expect(sectionOf("Closed").textContent).toContain("Old Wallet"));
     expect(updateAccount).toHaveBeenCalledWith("w1", 1, { is_active: false });
@@ -492,7 +492,7 @@ describe("edit, close and reopen", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "More actions for Dormant Savings" }));
-    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen account" }));
 
     await waitFor(() => expect(sectionOf("Bank & cash").textContent).toContain("Dormant Savings"));
     expect(updateAccount).toHaveBeenCalledWith("d1", 1, { is_active: true });
@@ -515,7 +515,7 @@ describe("edit, close and reopen", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "More actions for Dormant Savings" }));
-    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen account" }));
     const menuButton = screen.getByRole("button", { name: "More actions for Dormant Savings" });
     expect(menuButton.hasAttribute("disabled")).toBe(true);
     // Browsers drop focus from a button that becomes disabled; jsdom keeps it.
@@ -538,7 +538,7 @@ describe("edit, close and reopen", () => {
     const loads = vi.mocked(listAccounts).mock.calls.length;
 
     await user.click(menuButton);
-    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen account" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "This account was changed somewhere else. Check it and try again.",
@@ -555,7 +555,7 @@ describe("edit, close and reopen", () => {
     renderPage();
     for (const name of ["Dormant Savings", "Spare Savings"]) {
       await user.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
-      await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+      await user.click(screen.getByRole("menuitem", { name: "Reopen account" }));
     }
     const isDisabled = (name: string) =>
       screen.getByRole("button", { name: `More actions for ${name}` }).hasAttribute("disabled");

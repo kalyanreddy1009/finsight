@@ -34,7 +34,7 @@ export function MerchantReviewSection({ onLinked }: MerchantReviewSectionProps) 
   const review = useLoader(() => listMerchantReview(REVIEW_LIMIT), REVIEW_CACHE_KEY);
   // The statement being named; null while the dialog is closed.
   const [naming, setNaming] = useState<MerchantReviewItem | null>(null);
-  // The one-tap link in flight, if any. Every "Use" and "Name Merchant" button stays aria-disabled until it finishes.
+  // The one-tap link in flight, if any. Every "Use" and "Name merchant" button stays aria-disabled until it finishes.
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
@@ -95,7 +95,7 @@ export function MerchantReviewSection({ onLinked }: MerchantReviewSectionProps) 
   return (
     <section className="panel tx-merchant-review" aria-labelledby={HEADING_ID}>
       <h2 id={HEADING_ID} className="section-title">
-        Merchants to Review
+        Merchants to review
       </h2>
       <p className="caption tx-review-help">{HELP_TEXT}</p>
       <p ref={statusRef} role="status" tabIndex={-1} className="tx-review-status">
@@ -201,7 +201,7 @@ function ReviewRow({ item, pendingKey, onUse, onName }: ReviewRowProps) {
           aria-disabled={busy || undefined}
           onClick={() => onName(item)}
         >
-          Name Merchant
+          Name merchant
         </Button>
       </div>
     </li>

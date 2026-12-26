@@ -29,7 +29,7 @@ export function displayTitle(transaction: Transaction): string {
 
 const STATUS_LABELS: Record<ReviewStatus, string> = {
   PROVISIONAL: "Provisional",
-  PENDING_REVIEW: "Needs Review",
+  PENDING_REVIEW: "Needs review",
   AUTO_APPROVED: "Approved",
   USER_APPROVED: "Approved",
   SUPERSEDED: "Reversed",
@@ -72,7 +72,7 @@ export function badgesFor(transaction: Transaction): string[] {
     case "PROVISIONAL":
       return ["Provisional"];
     case "PENDING_REVIEW":
-      return ["Needs Review"];
+      return ["Needs review"];
     default:
       return [];
   }

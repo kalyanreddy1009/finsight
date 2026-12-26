@@ -57,17 +57,17 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
 
-    await user.click(screen.getByRole("button", { name: "Add Person" }));
+    await user.click(screen.getByRole("button", { name: "Add person" }));
     await user.type(screen.getByLabelText("Person 1 name"), "Asha");
     await user.type(screen.getByLabelText("Person 1 owes (₹)"), "600");
     expect(screen.getByText("Your share: ₹400.00")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Add Person" }));
+    await user.click(screen.getByRole("button", { name: "Add person" }));
     await user.type(screen.getByLabelText("Person 2 name"), "Ravi");
     await user.type(screen.getByLabelText("Person 2 owes (₹)"), "500");
     expect(screen.getByText("Your share: −₹100.00")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     expect(screen.getByText("Friends' shares add up to more than the total. Reduce them by ₹100.00.")).toBeTruthy();
     expect(createTransaction).not.toHaveBeenCalled();
@@ -79,11 +79,11 @@ describe("QuickAddDialog", () => {
     await fillAmountAndDate(user, "1,000.50");
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
-    await user.click(screen.getByRole("button", { name: "Add Person" }));
+    await user.click(screen.getByRole("button", { name: "Add person" }));
     await user.type(screen.getByLabelText("Person 1 name"), "Asha");
     await user.type(screen.getByLabelText("Person 1 owes (₹)"), "300");
 
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
     expect(createTransaction).toHaveBeenCalledWith({
@@ -111,7 +111,7 @@ describe("QuickAddDialog", () => {
     );
 
     await user.click(provisional);
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
     expect(createTransaction).toHaveBeenCalledWith(
@@ -132,7 +132,7 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("Account"), "acc-cash");
     expect(screen.queryByRole("switch")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     await waitFor(() => expect(createTransaction).toHaveBeenCalledTimes(1));
     expect(createTransaction.mock.calls[0]?.[0]).toMatchObject({ account_id: "acc-cash", is_provisional: false });
@@ -157,7 +157,7 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await user.selectOptions(category, "cat-salary");
 
-    await user.click(screen.getByRole("button", { name: "Add Income" }));
+    await user.click(screen.getByRole("button", { name: "Add income" }));
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
     expect(createTransaction).toHaveBeenCalledWith({
@@ -178,7 +178,7 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("To account"), "acc-2");
     await user.type(screen.getByLabelText("Description (optional)"), "  Card bill ");
 
-    await user.click(screen.getByRole("button", { name: "Add Transfer" }));
+    await user.click(screen.getByRole("button", { name: "Add transfer" }));
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
     expect(createTransaction).toHaveBeenCalledWith({
@@ -201,11 +201,11 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
 
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     expect(await screen.findByText("FinSight cannot be reached. Check your connection and try again.")).toBeTruthy();
     expect(onAdded).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Add Expense" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add expense" })).toBeTruthy();
   });
 
   it("shows Adding while the request is in flight", async () => {
@@ -216,7 +216,7 @@ describe("QuickAddDialog", () => {
     await user.selectOptions(screen.getByLabelText("Account"), "acc-1");
     await user.selectOptions(screen.getByLabelText("Category"), "cat-food");
 
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
 
     const button = await screen.findByRole("button", { name: "Adding…" });
     expect(button.hasAttribute("disabled")).toBe(true);

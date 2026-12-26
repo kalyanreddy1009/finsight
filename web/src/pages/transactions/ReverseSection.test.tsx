@@ -9,17 +9,17 @@ vi.mock("../../api/transactions", () => ({ reverseTransaction: vi.fn() }));
 
 async function openConfirmation(user: ReturnType<typeof userEvent.setup>) {
   render(<ReverseSection transaction={makeTransaction()} onReversed={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Reverse Transaction" }));
+  await user.click(screen.getByRole("button", { name: "Reverse transaction" }));
 }
 
-describe("ReverseSection Post Reversal button while the request is in flight", () => {
+describe("ReverseSection Post reversal button while the request is in flight", () => {
   it("keeps focus on the button and leaves it enabled (aria-disabled, not disabled)", async () => {
     vi.mocked(reverseTransaction).mockReset();
     vi.mocked(reverseTransaction).mockReturnValue(new Promise(() => {}));
     const user = userEvent.setup();
     await openConfirmation(user);
 
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
 
     const busy = screen.getByRole("button", { name: "Posting…" });
     expect(busy.hasAttribute("disabled")).toBe(false);
@@ -33,7 +33,7 @@ describe("ReverseSection Post Reversal button while the request is in flight", (
     const user = userEvent.setup();
     await openConfirmation(user);
 
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
     await user.click(screen.getByRole("button", { name: "Posting…" }));
 
     expect(reverseTransaction).toHaveBeenCalledTimes(1);
@@ -45,9 +45,9 @@ describe("ReverseSection Post Reversal button while the request is in flight", (
     const onReversed = vi.fn();
     const user = userEvent.setup();
     render(<ReverseSection transaction={makeTransaction()} onReversed={onReversed} />);
-    await user.click(screen.getByRole("button", { name: "Reverse Transaction" }));
+    await user.click(screen.getByRole("button", { name: "Reverse transaction" }));
 
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
     await vi.waitFor(() => expect(onReversed).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole("button", { name: "Posting…" }));
 

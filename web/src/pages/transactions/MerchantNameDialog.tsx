@@ -33,7 +33,7 @@ interface MerchantNameDialogProps {
 export function MerchantNameDialog({ open, item, onClose, onLinked }: MerchantNameDialogProps) {
   const [saving, setSaving] = useState(false);
   return (
-    <Dialog open={open} title="Name Merchant" onClose={onClose} busy={saving}>
+    <Dialog open={open} title="Name merchant" onClose={onClose} busy={saving}>
       {open && item !== null ? (
         <MerchantNameForm item={item} onCancel={onClose} onBusyChange={setSaving} onLinked={onLinked} />
       ) : null}

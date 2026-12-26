@@ -14,7 +14,7 @@ interface BudgetRemoveDialogProps {
 
 export function BudgetRemoveDialog({ open, month, monthName, onClose, onRemoved }: BudgetRemoveDialogProps) {
   return (
-    <Dialog open={open} title="Remove Budget" onClose={onClose}>
+    <Dialog open={open} title="Remove budget" onClose={onClose}>
       {open ? <RemoveBudgetForm month={month} monthName={monthName} onCancel={onClose} onRemoved={onRemoved} /> : null}
     </Dialog>
   );
@@ -62,7 +62,7 @@ function RemoveBudgetForm({ month, monthName, onCancel, onRemoved }: RemoveBudge
       ) : null}
       <div className="dialog-actions">
         <Button variant="plain" onClick={onCancel} disabled={removing}>
-          Keep Budget
+          Keep budget
         </Button>
         <Button
           variant="secondary"
@@ -70,7 +70,7 @@ function RemoveBudgetForm({ month, monthName, onCancel, onRemoved }: RemoveBudge
           onClick={() => void handleRemove()}
           aria-disabled={removing || undefined}
         >
-          {removing ? "Removing…" : "Yes, Remove Budget"}
+          {removing ? "Removing…" : "Yes, remove budget"}
         </Button>
       </div>
     </div>

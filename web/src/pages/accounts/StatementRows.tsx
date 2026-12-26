@@ -33,7 +33,7 @@ export function StatementRows({ rows, categories, readOnly, fromScan, scanUnconf
             disabled={approving || pending === 0 || bulkBlocked}
             aria-describedby={bulkBlocked ? SCAN_HINT_ID : undefined}
           >
-            {approving ? "Approving…" : "Approve All Pending"}
+            {approving ? "Approving…" : "Approve all pending"}
           </Button>
         )}
       </div>

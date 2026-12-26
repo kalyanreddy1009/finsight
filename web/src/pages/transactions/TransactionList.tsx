@@ -37,7 +37,7 @@ export function TransactionList({ view, filtersActive, onSelect, onAdd, onClearF
       ) : null}
       {view.nextCursor !== null ? (
         <Button className="tx-load-more" onClick={view.loadMore} aria-disabled={view.isLoadingMore || undefined}>
-          {view.isLoadingMore ? "Loading…" : "Load More"}
+          {view.isLoadingMore ? "Loading…" : "Load more"}
         </Button>
       ) : null}
     </div>

@@ -91,7 +91,7 @@ function SplitList({ state, onRetry, onRecord }: SplitListProps) {
               <span className="caption"> outstanding</span>
             </span>
             <Button variant="secondary" className="accounts-btn-sm" onClick={() => onRecord(split)}>
-              Record Repayment
+              Record repayment
             </Button>
           </div>
         </li>

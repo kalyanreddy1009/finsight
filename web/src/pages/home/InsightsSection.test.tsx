@@ -132,7 +132,7 @@ describe("InsightsSection", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("shows an error with Try Again that reloads the insights", async () => {
+  it("shows an error with Try again that reloads the insights", async () => {
     getInsightsMock.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "offline"));
     getInsightsMock.mockResolvedValueOnce(insightsFixture());
     const user = userEvent.setup();
@@ -140,7 +140,7 @@ describe("InsightsSection", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not load your insights.");
-    await user.click(within(alert).getByRole("button", { name: "Try Again" }));
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByRole("heading", { name: "Highlights" })).toBeTruthy();
     expect(getInsightsMock).toHaveBeenCalledTimes(2);

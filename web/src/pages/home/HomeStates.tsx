@@ -19,7 +19,7 @@ export function HomeLoadError({ onRetry }: { onRetry: () => void }) {
     <div className="panel notice" role="alert">
       <p>Could not load your summary. Check your connection and try again.</p>
       <Button variant="secondary" onClick={onRetry}>
-        Try Again
+        Try again
       </Button>
     </div>
   );

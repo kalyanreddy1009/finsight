@@ -55,28 +55,28 @@ describe("AccountRow", () => {
     expect(document.getElementById("account-a1")?.tagName).toBe("LI");
   });
 
-  it("offers Edit and Close Account for an active account, and passes the account to the action", async () => {
+  it("offers Edit and Close account for an active account, and passes the account to the action", async () => {
     const user = userEvent.setup();
     const { row, rowActions } = renderRow(true);
 
     await user.click(screen.getByRole("button", { name: "More actions for Old Savings" }));
     expect(screen.getByRole("menuitem", { name: "Edit" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Close Account" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "Reopen Account" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Close account" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Reopen account" })).toBeNull();
 
-    await user.click(screen.getByRole("menuitem", { name: "Close Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close account" }));
     expect(rowActions.onClose).toHaveBeenCalledWith(row);
     expect(rowActions.onEdit).not.toHaveBeenCalled();
   });
 
-  it("offers Edit and Reopen Account for a closed account", async () => {
+  it("offers Edit and Reopen account for a closed account", async () => {
     const user = userEvent.setup();
     const { row, rowActions } = renderRow(false);
 
     await user.click(screen.getByRole("button", { name: "More actions for Old Savings" }));
-    expect(screen.queryByRole("menuitem", { name: "Close Account" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Close account" })).toBeNull();
 
-    await user.click(screen.getByRole("menuitem", { name: "Reopen Account" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen account" }));
     expect(rowActions.onReopen).toHaveBeenCalledWith(row);
   });
 

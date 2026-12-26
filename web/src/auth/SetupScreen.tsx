@@ -55,7 +55,7 @@ export function SetupScreen() {
 
   return (
     <AuthLayout
-      title="Set Up FinSight"
+      title="Set up FinSight"
       intro="Choose the password you will use to open FinSight. You can sign in again from any browser later."
     >
       <form className="form-stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
@@ -93,7 +93,7 @@ export function SetupScreen() {
         />
         <Field
           id={ids.setupCode}
-          label="Setup Code"
+          label="Setup code"
           type="text"
           autoComplete="off"
           hint="Shown in the server configuration as FINSIGHT_SETUP_TOKEN"
@@ -108,7 +108,7 @@ export function SetupScreen() {
           </p>
         ) : null}
         <Button variant="primary" type="submit" disabled={submitting}>
-          {submitting ? "Setting Up…" : "Finish Setup"}
+          {submitting ? "Setting up…" : "Finish setup"}
         </Button>
       </form>
     </AuthLayout>

@@ -117,7 +117,7 @@ describe("BillsSection", () => {
     await screen.findByText("Netflix");
 
     await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Edit bill" });
     const merchant = within(dialog).getByLabelText("Merchant") as HTMLInputElement;
     expect(merchant.value).toBe("Netflix");
     expect(merchant.disabled).toBe(true);
@@ -125,13 +125,13 @@ describe("BillsSection", () => {
     expect(amount.value).toBe("499.00");
     await user.clear(amount);
     await user.type(amount, "649");
-    await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save bill" }));
 
     await waitFor(() =>
       expect(updateRecurring).toHaveBeenCalledWith("netflix", { expected_amount_minor: 64900 }),
     );
     expect(await screen.findByText(moneyText("₹649.00"))).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Edit bill" })).toBeNull();
   });
 
   it("sends no request when an edit changes nothing", async () => {
@@ -142,24 +142,24 @@ describe("BillsSection", () => {
     await screen.findByText("Netflix");
 
     await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
-    await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit bill" });
+    await user.click(within(dialog).getByRole("button", { name: "Save bill" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit Bill" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit bill" })).toBeNull());
     expect(updateRecurring).not.toHaveBeenCalled();
   });
 
-  it("keeps the Edit Bill title while the dialog closes", async () => {
+  it("keeps the Edit bill title while the dialog closes", async () => {
     const user = userEvent.setup();
     vi.mocked(listRecurring).mockResolvedValue(rules);
     render(<BillsSection categories={categories} />);
     await screen.findByText("Netflix");
 
     await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Edit bill" });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
 
-    expect(dialog.querySelector(".dialog-title")?.textContent).toBe("Edit Bill");
+    expect(dialog.querySelector(".dialog-title")?.textContent).toBe("Edit bill");
   });
 
   it("shows the server error and keeps the edit dialog open when saving fails", async () => {
@@ -170,11 +170,11 @@ describe("BillsSection", () => {
     await screen.findByText("Netflix");
 
     await chooseMenuAction(user, rowOf("Netflix"), "Netflix", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Edit bill" });
     const amount = within(dialog).getByLabelText("Amount (₹)");
     await user.clear(amount);
     await user.type(amount, "649");
-    await user.click(within(dialog).getByRole("button", { name: "Save Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save bill" }));
 
     expect(await within(dialog).findByText("Could not save. Try again.")).toBeTruthy();
   });
@@ -205,7 +205,7 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
 
     expect(await screen.findByText("Could not load your bills. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Netflix")).toBeTruthy();
   });
 
@@ -216,13 +216,13 @@ describe("BillsSection", () => {
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add bill" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     await user.type(within(dialog).getByLabelText("Merchant"), "  Electricity ");
     await user.type(within(dialog).getByLabelText("Amount (₹)"), "1,250.50");
     await user.selectOptions(within(dialog).getByLabelText("Category"), "food");
     fireEvent.change(within(dialog).getByLabelText("Next due date"), { target: { value: "2026-12-01" } });
     await user.click(within(dialog).getByLabelText("Mandatory"));
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
 
     await waitFor(() =>
       expect(createRecurring).toHaveBeenCalledWith({
@@ -279,7 +279,7 @@ describe("BillsSection", () => {
     const confirm = within(rowOf("Gym")).getByRole("group", { name: "Delete Gym?" });
     expect(deleteRecurring).not.toHaveBeenCalled();
 
-    await user.click(within(confirm).getByRole("button", { name: "Confirm Delete" }));
+    await user.click(within(confirm).getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(deleteRecurring).toHaveBeenCalledWith("gym"));
     await waitFor(() => expect(screen.queryByText("Gym")).toBeNull());
   });
@@ -470,13 +470,13 @@ describe("BillsSection bill views", () => {
     expect(getBillCalendar).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "Add bill" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     await user.type(within(dialog).getByLabelText("Merchant"), "Electricity");
     await user.type(within(dialog).getByLabelText("Amount (₹)"), "1,250.50");
     await user.selectOptions(within(dialog).getByLabelText("Category"), "food");
     fireEvent.change(within(dialog).getByLabelText("Next due date"), { target: { value: "2026-12-01" } });
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Bill" })).toBeNull());
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add bill" })).toBeNull());
     expect(createRecurring).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(getBillCalendar).toHaveBeenCalledTimes(2));
   });

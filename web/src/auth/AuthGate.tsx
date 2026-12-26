@@ -21,7 +21,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <h1 className="page-title">FinSight is not reachable</h1>
             <p className="caption">Check that the FinSight server is running, then try again.</p>
             <Button variant="primary" onClick={retry}>
-              Try Again
+              Try again
             </Button>
           </div>
         </main>

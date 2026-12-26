@@ -9,7 +9,7 @@ interface TransactionRowProps {
   onSelect: (transaction: Transaction) => void;
 }
 
-// "Needs Review" reads as "Needs review" inside the caption.
+// "Needs review" reads as "Needs review" inside the caption.
 function sentenceCase(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
 }

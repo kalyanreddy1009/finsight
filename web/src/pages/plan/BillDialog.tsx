@@ -22,13 +22,13 @@ interface BillDialogProps {
 }
 
 export function BillDialog({ open, rule, suggestion, categories, onClose, onSaved }: BillDialogProps) {
-  // The title keeps the last mode while the dialog closes, so it does not flip to "Add Bill" mid-close.
+  // The title keeps the last mode while the dialog closes, so it does not flip to "Add bill" mid-close.
   const [editing, setEditing] = useState(rule !== null);
   if (open && editing !== (rule !== null)) {
     setEditing(rule !== null);
   }
   return (
-    <Dialog open={open} title={editing ? "Edit Bill" : "Add Bill"} onClose={onClose}>
+    <Dialog open={open} title={editing ? "Edit bill" : "Add bill"} onClose={onClose}>
       {open ? <BillForm rule={rule} suggestion={suggestion} categories={categories} onCancel={onClose} onSaved={onSaved} /> : null}
     </Dialog>
   );
@@ -174,7 +174,7 @@ function BillForm({ rule, suggestion, categories, onCancel, onSaved }: BillFormP
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? (rule === null ? "Adding…" : "Saving…") : rule === null ? "Add Bill" : "Save Bill"}
+          {saving ? (rule === null ? "Adding…" : "Saving…") : rule === null ? "Add bill" : "Save bill"}
         </Button>
       </div>
     </form>

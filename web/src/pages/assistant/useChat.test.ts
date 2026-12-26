@@ -59,7 +59,7 @@ describe("useChat history", () => {
 });
 
 describe("useChat replies", () => {
-  it("shows the empty-reply error with Try Again and does not add a blank message", async () => {
+  it("shows the empty-reply error with Try again and does not add a blank message", async () => {
     const { result } = renderHook(() => useChat(vi.fn()));
     chatMock.mockResolvedValueOnce(reply("   "));
     await ask(result, "Am I on track?");

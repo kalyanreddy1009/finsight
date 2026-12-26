@@ -36,7 +36,7 @@ export function SplitSection({ rows, totalMinor, error, problem, onChange }: Spl
   const messageRef = useRef<HTMLParagraphElement>(null);
   const updateRow = (id: string, patch: Partial<SplitRowDraft>) =>
     onChange(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
-  // Focus moves to Add Person after the rows have rendered, so the button is enabled again at 20 people.
+  // Focus moves to Add person after the rows have rendered, so the button is enabled again at 20 people.
   const removeRow = (id: string) => {
     flushSync(() => onChange(rows.filter((row) => row.id !== id)));
     addAreaRef.current?.querySelector("button")?.focus();
@@ -85,7 +85,7 @@ export function SplitSection({ rows, totalMinor, error, problem, onChange }: Spl
           disabled={rows.length >= MAX_SPLIT_PEOPLE}
           onClick={() => onChange([...rows, newSplitRow()])}
         >
-          Add Person
+          Add person
         </Button>
       </div>
       {totalMinor !== null ? (

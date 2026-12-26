@@ -7,7 +7,7 @@ import { signInErrorMessage } from "./authErrors";
 import { useAuth } from "./useAuth";
 
 export function SignInScreen() {
-  useDocumentTitle("Sign In");
+  useDocumentTitle("Sign in");
   const { signIn, signOutNotice } = useAuth();
   const passwordId = useId();
   const [password, setPassword] = useState("");
@@ -34,7 +34,7 @@ export function SignInScreen() {
   }
 
   return (
-    <AuthLayout title="Sign In to FinSight" intro="Enter your password to open FinSight in this browser.">
+    <AuthLayout title="Sign in to FinSight" intro="Enter your password to open FinSight in this browser.">
       {signOutNotice === null ? null : (
         <p className="field-error" role="status">
           {signOutNotice}
@@ -51,7 +51,7 @@ export function SignInScreen() {
           error={error}
         />
         <Button variant="primary" type="submit" disabled={submitting}>
-          {submitting ? "Signing In…" : "Sign In"}
+          {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
     </AuthLayout>

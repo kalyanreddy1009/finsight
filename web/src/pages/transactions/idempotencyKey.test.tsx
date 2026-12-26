@@ -26,7 +26,7 @@ describe("idempotency keys on keyed forms", () => {
   });
 
   async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(screen.getByRole("button", { name: "Add Expense" }));
+    await user.click(screen.getByRole("button", { name: "Add expense" }));
   }
 
   function renderAdd() {
@@ -65,11 +65,11 @@ describe("idempotency keys on keyed forms", () => {
     reverseTransaction.mockRejectedValueOnce(networkError).mockResolvedValue(makeTransaction());
     const user = userEvent.setup();
     render(<ReverseSection transaction={makeTransaction({ id: "tx-1" })} onReversed={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "Reverse Transaction" }));
+    await user.click(screen.getByRole("button", { name: "Reverse transaction" }));
 
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
     await screen.findByText(networkError.message);
-    await user.click(screen.getByRole("button", { name: "Post Reversal" }));
+    await user.click(screen.getByRole("button", { name: "Post reversal" }));
     await waitFor(() => expect(reverseTransaction).toHaveBeenCalledTimes(2));
 
     expect(keyOfCall(reverseTransaction, 1)).toBe(keyOfCall(reverseTransaction, 0));

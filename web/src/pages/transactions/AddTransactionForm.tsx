@@ -196,7 +196,7 @@ export function AddTransactionForm({ accounts, categories, onCancel, onAdded, on
       ) : null}
       <div className="tx-action-row">
         <Button variant="primary" type="submit" disabled={submitting}>
-          {submitting ? "Adding…" : `Add ${label}`}
+          {submitting ? "Adding…" : `Add ${label.toLowerCase()}`}
         </Button>
         <Button variant="plain" onClick={onCancel}>
           Cancel

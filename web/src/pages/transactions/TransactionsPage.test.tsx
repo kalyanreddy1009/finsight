@@ -108,19 +108,19 @@ describe("TransactionsPage", () => {
     await waitFor(() => expect(currentSearch()).toBe(""));
   });
 
-  it("appends the next page on Load More", async () => {
+  it("appends the next page on Load more", async () => {
     const user = userEvent.setup();
     listTransactions
       .mockResolvedValueOnce({ items: [makeTransaction({ id: "t1", clean_description: "First" })], nextCursor: "cursor-2" })
       .mockResolvedValueOnce({ items: [makeTransaction({ id: "t2", clean_description: "Second" })], nextCursor: null });
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "Load More" }));
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
 
     expect(await screen.findByRole("button", { name: /Second/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /First/ })).toBeTruthy();
     expect(listTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "cursor-2" }));
-    expect(screen.queryByRole("button", { name: "Load More" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
   it("writes filters to the URL and refetches from the first page", async () => {
@@ -164,13 +164,13 @@ describe("TransactionsPage", () => {
     expect(await screen.findByText("No transactions yet")).toBeTruthy();
   });
 
-  it("shows an error with Try Again that retries the list", async () => {
+  it("shows an error with Try again that retries the list", async () => {
     const user = userEvent.setup();
     listTransactions.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "FinSight cannot be reached."));
     renderPage();
 
     expect(await screen.findByRole("alert")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByRole("button", { name: /Swiggy/ })).toBeTruthy();
   });

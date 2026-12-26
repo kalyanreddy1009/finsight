@@ -28,7 +28,7 @@ export function ConfirmDelete({ question, busy, onConfirm, onCancel }: ConfirmDe
       <span className="caption">{question}</span>
       <div className="plan-confirm-actions">
         <Button variant="secondary" className="plan-danger plan-btn-sm" onClick={onConfirm} disabled={busy}>
-          {busy ? "Deleting…" : "Confirm Delete"}
+          {busy ? "Deleting…" : "Confirm delete"}
         </Button>
         <Button variant="plain" className="plan-btn-sm" data-cancel="" onClick={handleCancel} disabled={busy}>
           Cancel

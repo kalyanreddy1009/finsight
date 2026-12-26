@@ -9,7 +9,7 @@ export function LoadError({ message = "Could not load this section. Check your c
   return (
     <div className="card notice" role="alert">
       <p>{message}</p>
-      <Button onClick={onRetry}>Try Again</Button>
+      <Button onClick={onRetry}>Try again</Button>
     </div>
   );
 }

@@ -13,7 +13,7 @@ export const SETUP_CODE_INCORRECT = "That setup code is not correct.";
 const SETUP_CODE_NOT_CONFIGURED =
   "The server has no setup code configured. Set FINSIGHT_SETUP_TOKEN and restart it.";
 
-// INVALID_SETUP_TOKEN is shown beside the Setup Code field, not as a form-level message.
+// INVALID_SETUP_TOKEN is shown beside the Setup code field, not as a form-level message.
 export function isInvalidSetupCode(error: unknown): boolean {
   return error instanceof ApiError && error.code === "INVALID_SETUP_TOKEN";
 }

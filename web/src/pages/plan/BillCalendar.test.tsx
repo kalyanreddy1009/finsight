@@ -309,7 +309,7 @@ describe("BillCalendar loading and errors", () => {
     render(<BillCalendar />);
 
     expect(await screen.findByText("Could not load the calendar. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByText("December 2026")).toBeTruthy());
     expect(dayButton("5 December, 2 bills")).toBeTruthy();
   });

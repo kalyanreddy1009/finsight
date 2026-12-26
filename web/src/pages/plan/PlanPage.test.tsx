@@ -90,7 +90,7 @@ describe("PlanPage categories", () => {
     expect(headings).toEqual(["Budget", "Bills", "Goals", "Categories", "Tax"]);
   });
 
-  it("uses the standard bordered button for Add Category, not the filled primary one", async () => {
+  it("uses the standard bordered button for Add category, not the filled primary one", async () => {
     vi.mocked(listCategories).mockResolvedValue(categories);
     render(<PlanPage />);
 
@@ -106,10 +106,10 @@ describe("PlanPage categories", () => {
     render(<PlanPage />);
 
     await user.click(await screen.findByRole("button", { name: "Add category" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Category" });
+    const dialog = screen.getByRole("dialog", { name: "Add category" });
     await user.type(within(dialog).getByLabelText("Name"), "  Gym  ");
     await user.click(within(dialog).getByLabelText("Essential spending"));
-    await user.click(within(dialog).getByRole("button", { name: "Add Category" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add category" }));
 
     await waitFor(() =>
       expect(createCategory).toHaveBeenCalledWith({
@@ -128,8 +128,8 @@ describe("PlanPage categories", () => {
     render(<PlanPage />);
 
     await user.click(await screen.findByRole("button", { name: "Add category" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Category" });
-    await user.click(within(dialog).getByRole("button", { name: "Add Category" }));
+    const dialog = screen.getByRole("dialog", { name: "Add category" });
+    await user.click(within(dialog).getByRole("button", { name: "Add category" }));
 
     expect(within(dialog).getByText("Enter a name for the category.")).toBeTruthy();
     expect(createCategory).not.toHaveBeenCalled();
@@ -155,7 +155,7 @@ describe("PlanPage categories", () => {
     render(<PlanPage />);
 
     await user.click(await screen.findByRole("button", { name: "Add category" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Category" });
+    const dialog = screen.getByRole("dialog", { name: "Add category" });
     const essential = within(dialog).getByRole("switch", { name: "Essential spending" }) as HTMLInputElement;
     expect(essential.type).toBe("checkbox");
     expect(essential.checked).toBe(false);

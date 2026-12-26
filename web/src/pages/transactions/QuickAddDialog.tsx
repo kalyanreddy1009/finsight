@@ -19,7 +19,7 @@ export function QuickAddDialog({ open, accounts, categories, onClose, onAdded }:
     onAdded();
   };
   return (
-    <Dialog open={open} title="New Transaction" onClose={onClose} busy={busy}>
+    <Dialog open={open} title="New transaction" onClose={onClose} busy={busy}>
       <div className="tx-dialog-body">
         {open ? (
           <AddTransactionForm

@@ -98,7 +98,7 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
 
     expect(await screen.findByText("Could not load this budget. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("of ₹50,000 · ₹42,000 spent")).toBeTruthy();
   });
 
@@ -121,10 +121,10 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "50000.50");
     await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1,000");
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
@@ -140,17 +140,17 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "1000");
     await user.type(within(dialog).getByLabelText("Food limit (₹)"), "600");
     await user.type(within(dialog).getByLabelText("Rent limit (₹)"), "500");
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     expect(await within(dialog).findByText(/Category limits add up to ₹1,100.00/)).toBeTruthy();
     expect(saveBudget).not.toHaveBeenCalled();
   });
 
-  it("disables Set Budget and Edit Budget while the categories are not loaded", async () => {
+  it("disables Set budget and Edit budget while the categories are not loaded", async () => {
     vi.mocked(getBudget).mockResolvedValueOnce({ month: "2026-11", budget: null });
     const { unmount } = render(<BudgetSection categories={null} />);
     expect(((await screen.findByRole("button", { name: "Set budget" })) as HTMLButtonElement).disabled).toBe(true);
@@ -172,8 +172,8 @@ describe("BudgetSection", () => {
     await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit budget" });
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
@@ -195,10 +195,10 @@ describe("BudgetSection", () => {
 
     await user.click(screen.getByRole("button", { name: "More actions for the November 2026 budget" }));
     await user.click(screen.getByRole("menuitem", { name: "Remove budget" }));
-    const dialog = screen.getByRole("dialog", { name: "Remove Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Remove budget" });
     expect(deleteBudget).not.toHaveBeenCalled();
 
-    await user.click(within(dialog).getByRole("button", { name: "Yes, Remove Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Yes, remove budget" }));
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledWith("2026-11"));
     expect(await screen.findByText(/No budget for November 2026/)).toBeTruthy();
   });
@@ -210,11 +210,11 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "5000");
     await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1000");
     await user.selectOptions(within(dialog).getByLabelText("Food: alert at"), "60");
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
@@ -238,11 +238,11 @@ describe("BudgetSection", () => {
     await user.click(await screen.findByRole("button", { name: "More actions for the November 2026 budget" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Edit budget" });
     const level = within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement;
     expect(level.value).toBe("85");
     expect(within(level).getByRole("option", { name: "85%" })).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
@@ -258,7 +258,7 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     const limit = within(dialog).getByLabelText("Food limit (₹)");
     expect(within(dialog).queryByLabelText("Food: alert at")).toBeNull();
     await user.type(limit, "1000");
@@ -285,10 +285,10 @@ describe("BudgetSection", () => {
 
     rerender(<BudgetSection categories={categories} />);
 
-    const dialog = screen.getByRole("dialog", { name: "Edit Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Edit budget" });
     expect((within(dialog).getByLabelText("Food limit (₹)") as HTMLInputElement).value).not.toBe("");
     expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).value).toBe("85");
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
     await waitFor(() =>
       expect(saveBudget).toHaveBeenCalledWith("2026-11", {
         total_limit_minor: 5000000,
@@ -303,7 +303,7 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     expect(within(dialog).getByText("Home warns you when spending reaches the alert level.")).toBeTruthy();
   });
 
@@ -314,10 +314,10 @@ describe("BudgetSection", () => {
     render(<BudgetSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Set budget" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Set Budget" });
+    const dialog = screen.getByRole("dialog", { name: "Set budget" });
     await user.type(within(dialog).getByLabelText("Total limit (₹)"), "5000");
     await user.type(within(dialog).getByLabelText("Food limit (₹)"), "1000");
-    await user.click(within(dialog).getByRole("button", { name: "Save Budget" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save budget" }));
 
     await waitFor(() =>
       expect((within(dialog).getByLabelText("Food: alert at") as HTMLSelectElement).disabled).toBe(true),

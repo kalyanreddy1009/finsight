@@ -60,7 +60,7 @@ describe("CloseAccountDialog", () => {
     const { onClose } = renderDialog(account({ current_balance_minor: 2500005 }));
 
     expect(screen.getByText("HDFC Savings still has a balance of ₹25,000.05. Bring it to ₹0.00 before closing the account.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Close Account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close account" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -94,7 +94,7 @@ describe("CloseAccountDialog", () => {
         "HDFC Savings will move to Closed, and you will not be able to add transactions or statements to it. Its history stays, and you can reopen it at any time.",
       ),
     ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Close Account" }));
+    await user.click(screen.getByRole("button", { name: "Close account" }));
 
     await waitFor(() => expect(onClosed).toHaveBeenCalledWith(closed));
     expect(updateAccount).toHaveBeenCalledWith("a1", 3, { is_active: false });
@@ -107,7 +107,7 @@ describe("CloseAccountDialog", () => {
     const user = userEvent.setup();
     const { onClosed, onRefresh } = renderDialog(account({}));
 
-    await user.click(screen.getByRole("button", { name: "Close Account" }));
+    await user.click(screen.getByRole("button", { name: "Close account" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "This account was changed somewhere else. Close this window and open it again to see the latest details.",
@@ -123,7 +123,7 @@ describe("CloseAccountDialog", () => {
     const { rerenderWith } = renderDialog(account({}));
 
     rerenderWith(account({ version: 4 }));
-    await user.click(screen.getByRole("button", { name: "Close Account" }));
+    await user.click(screen.getByRole("button", { name: "Close account" }));
 
     expect(updateAccount).toHaveBeenCalledWith("a1", 3, { is_active: false });
   });
@@ -135,7 +135,7 @@ describe("CloseAccountDialog", () => {
     const user = userEvent.setup();
     const { onClosed, onRefresh } = renderDialog(account({}));
 
-    await user.click(screen.getByRole("button", { name: "Close Account" }));
+    await user.click(screen.getByRole("button", { name: "Close account" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe("Move its transactions to another account first.");
     expect(onRefresh).toHaveBeenCalledTimes(1);

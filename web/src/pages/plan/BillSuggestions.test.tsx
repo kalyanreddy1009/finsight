@@ -210,7 +210,7 @@ describe("BillSuggestions: Add", () => {
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     const merchant = within(dialog).getByLabelText("Merchant") as HTMLInputElement;
     expect(merchant.value).toBe("Netflix");
     expect(merchant.disabled).toBe(true);
@@ -227,8 +227,8 @@ describe("BillSuggestions: Add", () => {
     vi.mocked(createRecurring).mockResolvedValue(ruleFixture({ id: "new-netflix", merchant_name: "Netflix", next_expected_date: "2027-01-05", is_mandatory: false }));
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
 
     await waitFor(() =>
       expect(createRecurring).toHaveBeenCalledWith({
@@ -240,7 +240,7 @@ describe("BillSuggestions: Add", () => {
         is_mandatory: false,
       }),
     );
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Bill" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add bill" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull();
     expect(suggestedHeading()).toBeNull();
     expect(screen.getByText("Netflix").className).toContain("row-title");
@@ -251,9 +251,9 @@ describe("BillSuggestions: Add", () => {
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
 
-    await user.click(within(screen.getByRole("dialog", { name: "Add Bill" })).getByRole("button", { name: "Cancel" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Add bill" })).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog", { name: "Add Bill" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Add bill" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add Netflix" })).toBeTruthy();
     expect(createRecurring).not.toHaveBeenCalled();
   });
@@ -263,11 +263,11 @@ describe("BillSuggestions: Add", () => {
     vi.mocked(createRecurring).mockRejectedValue(new ApiError(500, "SERVER_ERROR", "Could not save the bill."));
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
 
     expect(await within(dialog).findByText("Could not save the bill.")).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Add Bill" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Add bill" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add Netflix" })).toBeTruthy();
   });
 
@@ -276,10 +276,10 @@ describe("BillSuggestions: Add", () => {
     vi.mocked(listRecurringSuggestions).mockResolvedValue([suggestionFixture({ merchant_id: "m-pay", merchant_name: "Payroll", category_id: "salary" })]);
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Payroll" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("");
 
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
 
     expect(await within(dialog).findByText("Choose a spending category.")).toBeTruthy();
     expect(createRecurring).not.toHaveBeenCalled();
@@ -290,7 +290,7 @@ describe("BillSuggestions: Add", () => {
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add bill" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     expect((within(dialog).getByLabelText("Merchant") as HTMLInputElement).value).toBe("");
     expect((within(dialog).getByLabelText("Merchant") as HTMLInputElement).disabled).toBe(false);
     expect(within(dialog).queryByText("This bill is linked to the merchant in your transactions.")).toBeNull();
@@ -411,13 +411,13 @@ describe("BillSuggestions: Dismiss", () => {
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Dismiss Netflix" }));
     await user.click(screen.getByRole("button", { name: "Add Insurance" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
 
     await act(async () => {
       pending.resolve();
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
-    expect(screen.getByRole("dialog", { name: "Add Bill" })).toBe(dialog);
+    expect(screen.getByRole("dialog", { name: "Add bill" })).toBe(dialog);
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Insurance" }));
@@ -465,9 +465,9 @@ describe("BillSuggestions: focus after a row leaves", () => {
     vi.mocked(createRecurring).mockResolvedValue(ruleFixture({ id: "new-netflix", merchant_name: "Netflix", is_mandatory: false }));
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Add Bill" })).getByRole("button", { name: "Add Bill" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Add bill" })).getByRole("button", { name: "Add bill" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Bill" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add bill" })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add Gym" }));
   });
 });
@@ -498,7 +498,7 @@ describe("BillSuggestions: a saved bill removes its suggestion", () => {
     render(<BillsSection categories={categories} />);
     const billRow = (await screen.findByRole("button", { name: "More actions for Netflix" })).closest("li") as HTMLElement;
     await chooseMenuAction(user, billRow, "Netflix", "Edit");
-    await user.click(within(screen.getByRole("dialog", { name: "Edit Bill" })).getByRole("button", { name: "Save Bill" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Edit bill" })).getByRole("button", { name: "Save bill" }));
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
     expect(suggestedHeading()).toBeNull();
@@ -509,11 +509,11 @@ describe("BillSuggestions: a saved bill removes its suggestion", () => {
     vi.mocked(createRecurring).mockResolvedValue(ruleFixture({ id: "typed", merchant_name: "Netflix", merchant_id: "m-netflix", is_mandatory: false }));
     render(<BillsSection categories={categories} />);
     await user.click(await screen.findByRole("button", { name: "Add bill" }));
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     await user.type(within(dialog).getByLabelText("Merchant"), "Netflix");
     await user.type(within(dialog).getByLabelText("Amount (₹)"), "499");
     await user.selectOptions(within(dialog).getByLabelText("Category"), "food");
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Add Netflix" })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add bill" }));
@@ -576,7 +576,7 @@ describe("BillSuggestions: categories that load after the form opens", () => {
     const user = userEvent.setup();
     const { rerender } = render(<BillsSection categories={null} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
-    const select = within(screen.getByRole("dialog", { name: "Add Bill" })).getByLabelText("Category") as HTMLSelectElement;
+    const select = within(screen.getByRole("dialog", { name: "Add bill" })).getByLabelText("Category") as HTMLSelectElement;
     expect(select.value).toBe("");
 
     rerender(<BillsSection categories={categories} />);
@@ -588,7 +588,7 @@ describe("BillSuggestions: categories that load after the form opens", () => {
     const { rerender } = render(<BillsSection categories={null} />);
     await user.click(await screen.findByRole("button", { name: "Add Netflix" }));
     rerender(<BillsSection categories={[...categories, rent]} />);
-    const select = within(screen.getByRole("dialog", { name: "Add Bill" })).getByLabelText("Category") as HTMLSelectElement;
+    const select = within(screen.getByRole("dialog", { name: "Add bill" })).getByLabelText("Category") as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("food"));
 
     await user.selectOptions(select, "rent");
@@ -603,10 +603,10 @@ describe("BillSuggestions: categories that load after the form opens", () => {
     await user.click(await screen.findByRole("button", { name: "Add Payroll" }));
     rerender(<BillsSection categories={categories} />);
 
-    const dialog = screen.getByRole("dialog", { name: "Add Bill" });
+    const dialog = screen.getByRole("dialog", { name: "Add bill" });
     expect((within(dialog).getByLabelText("Category") as HTMLSelectElement).value).toBe("");
     await settle();
-    await user.click(within(dialog).getByRole("button", { name: "Add Bill" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add bill" }));
     expect(await within(dialog).findByText("Choose a spending category.")).toBeTruthy();
     expect(createRecurring).not.toHaveBeenCalled();
   });

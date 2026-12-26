@@ -55,7 +55,7 @@ interface UploadStatementDialogProps {
 export function UploadStatementDialog({ open, accounts, onClose, onUploaded }: UploadStatementDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={open} title="Upload Statement" onClose={onClose} busy={busy}>
+    <Dialog open={open} title="Upload statement" onClose={onClose} busy={busy}>
       {open ? (
         <UploadForm accounts={activeAccounts(accounts)} onCancel={onClose} onUploaded={onUploaded} onBusyChange={setBusy} />
       ) : null}

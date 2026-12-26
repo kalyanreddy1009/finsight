@@ -22,7 +22,7 @@ interface AddAccountDialogProps {
 export function AddAccountDialog({ open, onClose, onCreated, onRefresh }: AddAccountDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={open} title="Add Account" onClose={onClose} busy={busy}>
+    <Dialog open={open} title="Add account" onClose={onClose} busy={busy}>
       {open ? <AddAccountForm onCancel={onClose} onCreated={onCreated} onRefresh={onRefresh} onBusyChange={setBusy} /> : null}
     </Dialog>
   );
@@ -91,7 +91,7 @@ function AddAccountForm({ onCancel, onCreated, onRefresh, onBusyChange }: AddAcc
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? "Adding…" : "Add Account"}
+          {saving ? "Adding…" : "Add account"}
         </Button>
       </div>
     </form>

@@ -47,7 +47,7 @@ describe("AppShell", () => {
     ]);
   });
 
-  it("renders the rail with all five destinations, the active one marked, and Sign Out in the same rail", () => {
+  it("renders the rail with all five destinations, the active one marked, and Sign out in the same rail", () => {
     const { container } = renderShell("/accounts");
 
     const rail = screen.getByRole("banner");
@@ -57,7 +57,7 @@ describe("AppShell", () => {
 
     expect(links.map((link) => link.textContent)).toEqual(["Home", "Transactions", "Accounts", "Plan", "Assistant"]);
     expect(current.map((link) => link.textContent)).toEqual(["Accounts"]);
-    expect(within(rail).getByRole("button", { name: "Sign Out" })).toBeTruthy();
+    expect(within(rail).getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(container.querySelectorAll(".brand-word")).toHaveLength(1);
   });
 
@@ -93,11 +93,11 @@ describe("AppShell", () => {
     expect(screen.getByText("home body")).toBeTruthy();
   });
 
-  it("puts a Sign Out button in the header, outside the navigation", () => {
+  it("puts a Sign out button in the header, outside the navigation", () => {
     renderShell("/");
 
     const header = screen.getByRole("banner");
-    const button = within(header).getByRole("button", { name: "Sign Out" });
+    const button = within(header).getByRole("button", { name: "Sign out" });
 
     expect(button).toBeTruthy();
     expect(within(screen.getByRole("navigation", { name: "Primary" })).queryByRole("button")).toBeNull();
@@ -108,22 +108,22 @@ describe("AppShell", () => {
     const signOut = vi.fn(() => new Promise<void>(() => undefined));
     renderShell("/", signOut);
 
-    await user.click(screen.getByRole("button", { name: "Sign Out" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
 
     expect(signOut).toHaveBeenCalledTimes(1);
-    const pending = await screen.findByRole("button", { name: "Signing Out…" });
+    const pending = await screen.findByRole("button", { name: "Signing out…" });
     expect((pending as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("re-enables the Sign Out button when signing out is rejected", async () => {
+  it("re-enables the Sign out button when signing out is rejected", async () => {
     const user = userEvent.setup();
     const signOut = vi.fn(() => Promise.reject(new Error("offline")));
     renderShell("/", signOut);
 
-    await user.click(screen.getByRole("button", { name: "Sign Out" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
 
     expect(signOut).toHaveBeenCalledTimes(1);
-    const button = (await screen.findByRole("button", { name: "Sign Out" })) as HTMLButtonElement;
+    const button = (await screen.findByRole("button", { name: "Sign out" })) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
   });
 });

@@ -197,7 +197,7 @@ export function TransactionEditForm({ transaction, categories, onSaved, onBusyCh
       ) : null}
       <div className="tx-action-row">
         <Button variant="primary" type="submit" disabled={!canSave}>
-          {saving ? "Saving…" : "Save Changes"}
+          {saving ? "Saving…" : "Save changes"}
         </Button>
       </div>
     </form>

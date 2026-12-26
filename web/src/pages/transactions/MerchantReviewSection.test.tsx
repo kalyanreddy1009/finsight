@@ -75,7 +75,7 @@ describe("MerchantReviewSection loading and states", () => {
     reviewMock.mockReturnValue(new Promise(() => {}));
     renderSection();
 
-    expect(screen.getByRole("heading", { name: "Merchants to Review" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Merchants to review" })).toBeTruthy();
     expect(screen.getByText(/Statement names often differ from brand names/)).toBeTruthy();
     expect(screen.getByText("Loading merchants…")).toBeTruthy();
   });
@@ -104,7 +104,7 @@ describe("MerchantReviewSection loading and states", () => {
     expect(await screen.findByText("Every merchant is recognised.")).toBeTruthy();
   });
 
-  it("shows an error message, and Try Again loads the list once more", async () => {
+  it("shows an error message, and Try again loads the list once more", async () => {
     const user = userEvent.setup();
     reviewMock
       .mockRejectedValueOnce(new ApiError(500, "HTTP_ERROR", "Server detail"))
@@ -112,7 +112,7 @@ describe("MerchantReviewSection loading and states", () => {
     renderSection();
 
     expect(await screen.findByText("Could not load merchants to review. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByText("ACME STORES")).toBeTruthy();
     expect(reviewMock).toHaveBeenCalledTimes(2);
@@ -302,7 +302,7 @@ describe("MerchantReviewSection focus, retry and pending state", () => {
     expect(linkMock).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks Name Merchant on every row while a one-tap link is pending", async () => {
+  it("blocks Name merchant on every row while a one-tap link is pending", async () => {
     const user = userEvent.setup();
     reviewMock.mockResolvedValue([withSuggestion, withoutSuggestion]);
     linkMock.mockReturnValue(new Promise(() => {}));
@@ -339,7 +339,7 @@ describe("MerchantReviewSection naming dialog", () => {
     renderSection();
 
     await user.click(await screen.findByRole("button", { name: "Name merchant for ACME STORES" }));
-    expect(screen.getByRole("dialog", { name: "Name Merchant" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Name merchant" })).toBeTruthy();
     await user.type(screen.getByRole("combobox", { name: "Merchant name" }), "Acme");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -373,6 +373,6 @@ describe("MerchantReviewSection naming dialog", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("This statement name is already linked to another merchant.")).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Name Merchant" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Name merchant" })).toBeTruthy();
   });
 });

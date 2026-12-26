@@ -51,7 +51,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
 
     expect(await screen.findByText("Emergency fund")).toBeTruthy();
-    expect(screen.getByText("Money set aside for active goals is held back from Safe to Spend.")).toBeTruthy();
+    expect(screen.getByText("Money set aside for active goals is held back from safe to spend.")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByText("₹15,000.00 of ₹3,00,000.00")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByText("Priority 1 · by Mar 2027")).toBeTruthy();
     expect(within(rowOf("Emergency fund")).getByRole("progressbar", { name: "Emergency fund set aside" })).toBeTruthy();
@@ -75,18 +75,18 @@ describe("GoalsSection", () => {
     await screen.findByText("Emergency fund");
 
     await chooseMenuAction(user, rowOf("Emergency fund"), "Emergency fund", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Goal" });
+    const dialog = screen.getByRole("dialog", { name: "Edit goal" });
     const priority = within(dialog).getByLabelText("Priority (1 to 99)") as HTMLInputElement;
     expect(priority.value).toBe("1");
     await user.clear(priority);
     await user.type(priority, "100");
-    await user.click(within(dialog).getByRole("button", { name: "Save Goal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save goal" }));
     expect(await within(dialog).findByText("Enter a whole number from 1 to 99.")).toBeTruthy();
     expect(updateGoal).not.toHaveBeenCalled();
 
     await user.clear(priority);
     await user.type(priority, "7");
-    await user.click(within(dialog).getByRole("button", { name: "Save Goal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save goal" }));
 
     await waitFor(() => expect(updateGoal).toHaveBeenCalledWith("g1", expect.objectContaining({ priority: 7 })));
     expect(await screen.findByText(/^Priority 7/)).toBeTruthy();
@@ -106,7 +106,7 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
 
     expect(await screen.findByText("Could not load your goals. Check your connection and try again.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Try Again" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Holiday")).toBeTruthy();
   });
 
@@ -117,11 +117,11 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
     await user.click(await screen.findByRole("button", { name: "Add goal" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Add Goal" });
+    const dialog = screen.getByRole("dialog", { name: "Add goal" });
     await user.type(within(dialog).getByLabelText("Name"), "Car");
     await user.type(within(dialog).getByLabelText("Target amount (₹)"), "500000");
     await user.type(within(dialog).getByLabelText("Monthly contribution (₹)"), "10000");
-    await user.click(within(dialog).getByRole("button", { name: "Add Goal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add goal" }));
 
     await waitFor(() =>
       expect(createGoal).toHaveBeenCalledWith({
@@ -141,11 +141,11 @@ describe("GoalsSection", () => {
     render(<GoalsSection />);
     await user.click(await screen.findByRole("button", { name: "Add goal" }));
 
-    const dialog = screen.getByRole("dialog", { name: "Add Goal" });
+    const dialog = screen.getByRole("dialog", { name: "Add goal" });
     await user.type(within(dialog).getByLabelText("Name"), "Car");
     await user.type(within(dialog).getByLabelText("Target amount (₹)"), "3000");
     await user.type(within(dialog).getByLabelText("Amount set aside (₹)"), "4000");
-    await user.click(within(dialog).getByRole("button", { name: "Add Goal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add goal" }));
 
     expect(await within(dialog).findByText(/Amount set aside cannot be more than the target/)).toBeTruthy();
     expect(createGoal).not.toHaveBeenCalled();
@@ -159,11 +159,11 @@ describe("GoalsSection", () => {
     await screen.findByText("Emergency fund");
 
     await chooseMenuAction(user, rowOf("Emergency fund"), "Emergency fund", "Edit");
-    const dialog = screen.getByRole("dialog", { name: "Edit Goal" });
+    const dialog = screen.getByRole("dialog", { name: "Edit goal" });
     expect((within(dialog).getByLabelText("Target amount (₹)") as HTMLInputElement).value).toBe("300000.00");
     fireEvent.change(within(dialog).getByLabelText("Target date"), { target: { value: "" } });
     await user.selectOptions(within(dialog).getByLabelText("Status"), "PAUSED");
-    await user.click(within(dialog).getByRole("button", { name: "Save Goal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save goal" }));
 
     await waitFor(() =>
       expect(updateGoal).toHaveBeenCalledWith("g1", {
@@ -187,7 +187,7 @@ describe("GoalsSection", () => {
 
     await chooseMenuAction(user, rowOf("Holiday"), "Holiday", "Delete");
     expect(deleteGoal).not.toHaveBeenCalled();
-    await user.click(within(rowOf("Holiday")).getByRole("button", { name: "Confirm Delete" }));
+    await user.click(within(rowOf("Holiday")).getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => expect(deleteGoal).toHaveBeenCalledWith("g2"));
     await waitFor(() => expect(screen.queryByText("Holiday")).toBeNull());

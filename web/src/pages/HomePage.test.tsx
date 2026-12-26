@@ -197,7 +197,7 @@ describe("HomePage", () => {
     expect(screen.queryByText("Nothing to review")).toBeNull();
   });
 
-  it("shows an error with a Try Again button that reloads the summary", async () => {
+  it("shows an error with a Try again button that reloads the summary", async () => {
     getSummaryMock.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "offline"));
     getSummaryMock.mockResolvedValueOnce(summaryFixture());
     renderHome();
@@ -205,7 +205,7 @@ describe("HomePage", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not load your summary.");
-    await user.click(within(alert).getByRole("button", { name: "Try Again" }));
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByRole("group", { name: "Days left this month" })).toBeTruthy();
     expect(getSummaryMock).toHaveBeenCalledTimes(2);

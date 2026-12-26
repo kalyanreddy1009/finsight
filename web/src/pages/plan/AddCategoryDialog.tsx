@@ -24,7 +24,7 @@ interface AddCategoryDialogProps {
 
 export function AddCategoryDialog({ open, onClose, onCreated }: AddCategoryDialogProps) {
   return (
-    <Dialog open={open} title="Add Category" onClose={onClose}>
+    <Dialog open={open} title="Add category" onClose={onClose}>
       {open ? <AddCategoryForm onCancel={onClose} onCreated={onCreated} /> : null}
     </Dialog>
   );
@@ -127,7 +127,7 @@ function AddCategoryForm({ onCancel, onCreated }: AddCategoryFormProps) {
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? "Adding…" : "Add Category"}
+          {saving ? "Adding…" : "Add category"}
         </Button>
       </div>
     </form>

@@ -28,7 +28,7 @@ describe("SignInScreen", () => {
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText("Password"), "wrong-password");
-    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(signIn).toHaveBeenCalledWith("wrong-password");
     const alert = await screen.findByRole("alert");
@@ -42,7 +42,7 @@ describe("SignInScreen", () => {
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText("Password"), "anything");
-    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Too many failed attempts. Wait a few minutes, then try again.",
@@ -55,9 +55,9 @@ describe("SignInScreen", () => {
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
-    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    const button = await screen.findByRole("button", { name: "Signing In…" });
+    const button = await screen.findByRole("button", { name: "Signing in…" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 

@@ -16,7 +16,7 @@ interface AccountFormFieldsProps {
 
 export function AccountFormFields({ values, errors, saving, editing = false, onText, onSubtype }: AccountFormFieldsProps) {
   const isCard = isCardSubtype(values.subtype);
-  const owedLabel = isLiabilitySubtype(values.subtype) ? "Amount Currently Owed" : "Opening balance";
+  const owedLabel = isLiabilitySubtype(values.subtype) ? "Amount currently owed" : "Opening balance";
   return (
     <>
       <Field
