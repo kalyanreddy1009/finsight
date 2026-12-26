@@ -61,7 +61,7 @@ describe("uploadFailure for the statement's account", () => {
     ],
     [
       "ACCOUNT_NUMBER_MISMATCH",
-      "This statement belongs to a different account number than the account you chose. Choose the right account, or New account from this statement.",
+      "This statement belongs to a different account number than the account you chose. Choose the right account, or New account from this statement. If another account got this number by mistake, close it first.",
     ],
     [
       "ACCOUNT_CHOOSE",

@@ -276,6 +276,9 @@ def test_spellings_of_each_supported_bank_are_the_same_bank(
         ("ICICI Bank", "Axis Bank"),
         ("Axis Bank", "SBI"),
         ("State Bank of India", "HDFC"),
+        ("HDFC Bank", "ICICIBank"),
+        ("HDFC Bank", "Axis_Bank"),
+        ("HDFC Bank", "StateBank of India"),
     ],
 )
 def test_account_naming_another_supported_bank_does_not_block_a_new_account(
@@ -317,6 +320,28 @@ def test_numberless_account_given_a_number_another_account_holds_is_refused_at_u
 
     assert _account_count(conn) == accounts_before
     assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+
+
+def test_closed_account_does_not_keep_its_number_from_the_right_account(conn: sqlite3.Connection) -> None:
+    _bank_account(conn, "HDFC Bank", "XXXX1234", is_active=0)
+    right = _bank_account(conn, "HDFC Bank", None)
+    result = _store(conn, _committable(), account_id=right)
+    _approve_all(conn, result.statement_id)
+
+    commit_statement(conn, result.statement_id, idempotency_key="commit-right")
+
+    assert _number(conn, right) == "XXXX1234"
+    assert account_for_statement(conn, _hdfc()) == (right, False)
+
+
+@pytest.mark.parametrize("institution", ["Savings bill account", "Praxis", "My salary bank"])
+def test_text_that_only_contains_another_banks_letters_asks_the_user(
+    conn: sqlite3.Connection, institution: str
+) -> None:
+    _bank_account(conn, institution, None)
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
 
 
 def test_same_number_at_another_supported_bank_is_allowed_for_a_numberless_account(

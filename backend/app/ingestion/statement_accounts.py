@@ -18,6 +18,14 @@ _BANK_WORDS = {
     "Axis Bank": ("axis",),
     "State Bank of India": ("sbi", "statebank"),
 }
+# Whole words that name each supported bank. Stricter than _BANK_WORDS, because an account that is taken
+# for another bank's is ignored without asking.
+_BANK_NAMES = {
+    "HDFC Bank": re.compile(r"\bhdfc(?:bank)?\b"),
+    "ICICI Bank": re.compile(r"\bicici(?:bank)?\b"),
+    "Axis Bank": re.compile(r"\baxis(?:bank)?\b"),
+    "State Bank of India": re.compile(r"\bsbi\b|\bstate ?bank\b"),
+}
 # The bank each bank parser reads, keyed by the parser's name.
 BANK_BY_PARSER = {
     "hdfc_pdf": "HDFC Bank",
@@ -61,9 +69,13 @@ def account_for_statement(conn: sqlite3.Connection, parsed: ParsedStatement) -> 
 
 
 def held_by_another_account(conn: sqlite3.Connection, bank: str, last4: str, account_id: str) -> bool:
-    """Whether another bank account (open or closed) of this bank already has this number."""
+    """Whether another open account of this bank already has this number.
+
+    A closed account does not count, so closing a wrongly chosen account frees its number.
+    """
     return any(
         row["id"] != account_id
+        and row["is_active"]
         and _relation(row["institution"], bank) is _Relation.SAME
         and masked_last4(row["account_number_masked"]) == last4
         for row in _bank_accounts(conn)
@@ -92,7 +104,8 @@ def _relation(account_institution: str | None, bank: str) -> _Relation:
     squashed = _squash(text)
     if any(word in squashed for word in _BANK_WORDS[bank]):
         return _Relation.SAME
-    if any(word in squashed for other, words in _BANK_WORDS.items() if other != bank for word in words):
+    words = re.sub(r"[^a-z0-9]+", " ", text.lower())
+    if any(name.search(words) for other, name in _BANK_NAMES.items() if other != bank):
         return _Relation.OTHER
     return _Relation.UNSURE
 
