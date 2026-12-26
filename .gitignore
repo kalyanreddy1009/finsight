@@ -21,4 +21,5 @@ backend/finetune_data/
 backend/kaggle_out/
 
 # Encrypted backups made by Docker
-backups/
+/backups/*
+!/backups/.gitkeep

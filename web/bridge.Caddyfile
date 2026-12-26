@@ -5,9 +5,31 @@
 	persist_config off
 }
 
-http://:11434 {
+(ollama) {
 	reverse_proxy host.docker.internal:11434 {
 		# Ollama refuses requests that do not name the local computer.
 		header_up Host localhost:11434
+	}
+}
+
+http://:11434 {
+	# Only what the app uses. Ollama can also download, upload and delete models, which would be a way out
+	# to the internet for an API container that has none.
+	@status {
+		method GET
+		path /api/tags
+	}
+	@chat {
+		method POST
+		path /api/chat
+	}
+	handle @status {
+		import ollama
+	}
+	handle @chat {
+		import ollama
+	}
+	handle {
+		respond 403
 	}
 }

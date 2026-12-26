@@ -36,9 +36,17 @@ services:
     volumes:
       # A volume, not a Windows folder: SQLite's write-ahead log is not safe on a shared Windows folder.
       - data:/data
-      - ${FINSIGHT_BACKUP_FOLDER:-./backups}:/backups
+      # A missing backup folder stops the start: Docker would otherwise create an empty one, and backups
+      # meant for another disk would quietly land on this one.
+      - type: bind
+        source: ${FINSIGHT_BACKUP_FOLDER:-./backups}
+        target: /backups
+        bind: { create_host_path: false }
       # Unused unless a second folder is named: FINSIGHT_BACKUP_COPY_DIR is then empty.
-      - ${FINSIGHT_BACKUP_COPY_FOLDER:-./backups}:/backups-copy
+      - type: bind
+        source: ${FINSIGHT_BACKUP_COPY_FOLDER:-./backups}
+        target: /backups-copy
+        bind: { create_host_path: false }
     tmpfs: ["/tmp:size=256M,noexec,nosuid,nodev,mode=1777"]
     networks: [internal]
     mem_limit: 2g

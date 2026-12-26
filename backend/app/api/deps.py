@@ -101,10 +101,11 @@ IdempotencyKey = Annotated[str, Depends(idempotency_key)]
 
 
 def client_address(request: Request) -> str:
-    """Peer address only. X-Forwarded-For is deliberately not trusted.
+    """The peer address as uvicorn reports it; the app itself never reads X-Forwarded-For.
 
-    This relies on uvicorn running with --no-proxy-headers: otherwise uvicorn would take
-    X-Forwarded-For from loopback peers, so a client behind the dev proxy could fake its address.
+    Outside Docker, uvicorn must run with --no-proxy-headers: otherwise it would take X-Forwarded-For
+    from loopback peers, so a client behind the dev proxy could fake its address. In Docker it trusts
+    the header, because only the web container can reach the API and it always overwrites the header.
     """
     return request.client.host if request.client else "unknown"
 
