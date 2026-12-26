@@ -5,7 +5,7 @@ import { hasErrorCode } from "../transactions/transactionErrors";
 import { messageFor } from "./format";
 
 const MISMATCH_MESSAGE =
-  "This statement shows another account number than this account has. Discard it, then upload it to the right account.";
+  "This statement belongs to a different account number. Discard it, then upload it to the right account.";
 
 interface CommitPanelProps {
   statement: Statement;

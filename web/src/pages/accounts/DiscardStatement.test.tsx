@@ -42,7 +42,6 @@ const STATEMENT: Statement = {
 
 const DISCARD_TEXT =
   "FinSight removes the uploaded file and its 3 rows. Your balances do not change, and you can upload the file again.";
-const COMMITTED_TEXT = "This statement was already committed, so it cannot be discarded.";
 const FAILED_TEXT = "Could not discard the statement. Check your connection and try again.";
 
 // Shows where the app has navigated, so the tests can check the return to Accounts.
@@ -51,16 +50,19 @@ function Location() {
   return <p data-testid="location">{`${location.pathname}${location.search}`}</p>;
 }
 
-function renderDiscard(statement: Statement = STATEMENT, onChanged = vi.fn()) {
+function renderDiscard(statement: Statement = STATEMENT, onCommittedMeanwhile = vi.fn()) {
   render(
     <MemoryRouter initialEntries={["/accounts?statement=st-1"]}>
       <Routes>
-        <Route path="/accounts" element={<DiscardStatement statement={statement} rowCount={3} onChanged={onChanged} />} />
+        <Route
+          path="/accounts"
+          element={<DiscardStatement statement={statement} rowCount={3} onCommittedMeanwhile={onCommittedMeanwhile} />}
+        />
       </Routes>
       <Location />
     </MemoryRouter>,
   );
-  return { onChanged };
+  return { onCommittedMeanwhile };
 }
 
 async function openDialog(user: ReturnType<typeof userEvent.setup>) {
@@ -110,16 +112,16 @@ describe("DiscardStatement", () => {
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/accounts"));
   });
 
-  it("says it was committed meanwhile, reloads the review and stays", async () => {
+  it("closes and reports the commit meanwhile, without navigating away", async () => {
     vi.mocked(discardStatement).mockRejectedValue(new ApiError(409, "STATEMENT_COMMITTED", "committed"));
     const user = userEvent.setup();
-    const { onChanged } = renderDiscard();
+    const { onCommittedMeanwhile } = renderDiscard();
 
     const dialog = await openDialog(user);
     await user.click(within(dialog).getByRole("button", { name: "Discard statement" }));
 
-    expect((await within(dialog).findByRole("alert")).textContent).toBe(COMMITTED_TEXT);
-    expect(onChanged).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(false));
+    expect(onCommittedMeanwhile).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("location").textContent).toBe("/accounts?statement=st-1");
   });
 

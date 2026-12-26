@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import {
   commitStatement,
+  discardStatement,
   getStatementReview,
   patchStatementRow,
   type ReviewStatement,
@@ -26,6 +27,7 @@ vi.mock("../../api/statements", () => ({
   getStatementReview: vi.fn(),
   patchStatementRow: vi.fn(),
   commitStatement: vi.fn(),
+  discardStatement: vi.fn(),
 }));
 
 function statementFixture(overrides: Partial<ReviewStatement> = {}): ReviewStatement {
@@ -516,3 +518,39 @@ describe("statement review scan confirmation", () => {
   });
 });
 
+
+describe("statement review after a discard is refused as committed", () => {
+  const COMMITTED_TEXT = "This statement was already committed, so it cannot be discarded.";
+
+  beforeAll(() => {
+    if (typeof HTMLDialogElement.prototype.showModal !== "function") {
+      HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      };
+    }
+    if (typeof HTMLDialogElement.prototype.close !== "function") {
+      HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+        this.removeAttribute("open");
+      };
+    }
+  });
+
+  it("keeps the notice visible and focused, and closes the dialog, when the review reloads as approved", async () => {
+    vi.mocked(getStatementReview)
+      .mockResolvedValueOnce(reviewFixture(statementFixture(), [rowFixture({ id: "r1" })]))
+      .mockResolvedValue(reviewFixture(statementFixture({ processing_status: "APPROVED" }), [rowFixture({ id: "r1" })]));
+    vi.mocked(discardStatement).mockRejectedValue(new ApiError(409, "STATEMENT_COMMITTED", "committed"));
+    const user = userEvent.setup();
+    renderReview();
+
+    await user.click(await screen.findByRole("button", { name: "Discard statement" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Discard statement" }));
+
+    const notice = (await screen.findByText(COMMITTED_TEXT)).closest('[role="alert"]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+    expect(dialog.hasAttribute("open")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Discard statement" })).toBeNull());
+    expect(screen.getByText(COMMITTED_TEXT)).toBeTruthy();
+  });
+});

@@ -128,7 +128,7 @@ describe("CommitPanel account number mismatch", () => {
 
     expect(
       await screen.findByText(
-        "This statement shows another account number than this account has. Discard it, then upload it to the right account.",
+        "This statement belongs to a different account number. Discard it, then upload it to the right account.",
       ),
     ).toBeTruthy();
   });

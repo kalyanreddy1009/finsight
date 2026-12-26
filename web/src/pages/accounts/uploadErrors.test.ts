@@ -65,7 +65,7 @@ describe("uploadFailure for the statement's account", () => {
     ],
     [
       "ACCOUNT_CHOOSE",
-      "This statement may belong to an account you already have. Choose that account. If it is a different one, add it first, then choose it.",
+      "This statement may belong to an account you already have. Choose that account, or reopen it first if it is closed. If it is a different one, add it first, then choose it.",
     ],
     ["ACCOUNT_INACTIVE","This statement belongs to an account you closed. Reopen the account, then upload it again."],
   ])("shows the known message for %s", (code, message) => {

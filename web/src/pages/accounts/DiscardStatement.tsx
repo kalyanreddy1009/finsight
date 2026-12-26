@@ -6,18 +6,17 @@ import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
 import { hasErrorCode } from "../transactions/transactionErrors";
 
-const COMMITTED_MESSAGE = "This statement was already committed, so it cannot be discarded.";
 const FAILED_MESSAGE = "Could not discard the statement. Check your connection and try again.";
 
 interface DiscardStatementProps {
   statement: Statement;
   rowCount: number;
-  // Reloads the review, used when the statement was committed meanwhile.
-  onChanged: () => void;
+  // Called when the statement was committed meanwhile. The review shows why and reloads.
+  onCommittedMeanwhile: () => void;
 }
 
 // Undoes an upload before it is committed. Shown only while the statement is still open for review.
-export function DiscardStatement({ statement, rowCount, onChanged }: DiscardStatementProps) {
+export function DiscardStatement({ statement, rowCount, onCommittedMeanwhile }: DiscardStatementProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,8 +41,8 @@ export function DiscardStatement({ statement, rowCount, onChanged }: DiscardStat
       inFlight.current = false;
       setBusy(false);
       if (hasErrorCode(failure, "STATEMENT_COMMITTED")) {
-        setError(COMMITTED_MESSAGE);
-        onChanged();
+        setOpen(false);
+        onCommittedMeanwhile();
         return;
       }
       if (failure instanceof ApiError && failure.status === 404) {

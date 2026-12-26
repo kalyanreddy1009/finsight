@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { listCategories } from "../../api/categories";
 import { getStatementReview } from "../../api/statements";
@@ -27,6 +27,15 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
   // The scan check is remembered for the statement it was ticked on, so it resets when the statement changes.
   const [checkedStatementId, setCheckedStatementId] = useState<string | null>(null);
   const scanChecked = checkedStatementId === statementId;
+  // A discard refused because the statement was committed meanwhile. The notice is kept for that statement and focused.
+  const [refusedStatementId, setRefusedStatementId] = useState<string | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const noticeShown = refusedStatementId === statementId;
+  useEffect(() => {
+    if (noticeShown) {
+      noticeRef.current?.focus();
+    }
+  }, [noticeShown]);
   return (
     <div className="accounts-page">
       <PageHeader
@@ -37,6 +46,11 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
           </Link>
         }
       />
+      {noticeShown ? (
+        <div className="card notice" role="alert" tabIndex={-1} ref={noticeRef}>
+          <p>This statement was already committed, so it cannot be discarded.</p>
+        </div>
+      ) : null}
       {state.status === "loading" ? (
         <p className="caption" role="status">
           Loading statement…
@@ -75,7 +89,10 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
           <DiscardStatement
             statement={state.data.statement}
             rowCount={state.data.rows.length}
-            onChanged={review.reload}
+            onCommittedMeanwhile={() => {
+              setRefusedStatementId(statementId);
+              review.reload();
+            }}
           />
         </>
       ) : null}

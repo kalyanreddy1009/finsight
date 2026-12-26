@@ -531,7 +531,7 @@ describe("UploadStatementDialog statement-first onboarding", () => {
 });
 
 describe("UploadStatementDialog choosing the account after ACCOUNT_CHOOSE", () => {
-  const CHOOSE = "This statement may belong to an account you already have. Choose that account. If it is a different one, add it first, then choose it.";
+  const CHOOSE = "This statement may belong to an account you already have. Choose that account, or reopen it first if it is closed. If it is a different one, add it first, then choose it.";
 
   it("keeps the file and bank PDF, clears the message on a pick, and uploads to the picked account", async () => {
     const user = userEvent.setup();
