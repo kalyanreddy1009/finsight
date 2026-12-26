@@ -1,0 +1,6 @@
+# Only what the image needs. Data files must never end up in an image.
+*
+!app
+!requirements.lock
+**/__pycache__
+**/*.db*

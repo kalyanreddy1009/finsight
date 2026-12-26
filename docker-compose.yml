@@ -1,0 +1,92 @@
+# FinSight in Docker. Setup, updates, backups and restore: docs/DOCKER.md
+name: finsight
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-bridge: &bridge
+  <<: *hardened
+  image: finsight-web
+  profiles: [assistant]
+  command: [caddy-plain, run, --config, /etc/caddy/bridge.Caddyfile, --adapter, caddyfile]
+  tmpfs: ["/tmp:size=16M,noexec,nosuid,nodev,mode=1777"]
+  mem_limit: 64m
+  cpus: 0.5
+
+services:
+  api:
+    <<: *hardened
+    image: finsight-api
+    build: ./backend
+    environment:
+      FINSIGHT_JWT_SECRET: ${FINSIGHT_JWT_SECRET:?copy .env.example to .env and fill it in}
+      FINSIGHT_MASTER_KEY: ${FINSIGHT_MASTER_KEY:?copy .env.example to .env and fill it in}
+      FINSIGHT_SETUP_TOKEN: ${FINSIGHT_SETUP_TOKEN:-}
+      # A restored backup goes into a new folder of the volume; this names the one in use.
+      FINSIGHT_DB_PATH: /data/${FINSIGHT_DATA_SET:-live}/finsight.db
+      FINSIGHT_DOCS_DIR: /data/${FINSIGHT_DATA_SET:-live}/docs
+      FINSIGHT_BACKUP_DIR: ${FINSIGHT_BACKUP_RECIPIENT:+/backups}
+      FINSIGHT_BACKUP_RECIPIENT: ${FINSIGHT_BACKUP_RECIPIENT:-}
+      FINSIGHT_BACKUP_KEEP: ${FINSIGHT_BACKUP_KEEP:-14}
+      FINSIGHT_BACKUP_HOUR: ${FINSIGHT_BACKUP_HOUR:-2}
+      FINSIGHT_OLLAMA_MODEL: ${FINSIGHT_OLLAMA_MODEL:-finsight-sft:2b}
+      TZ: ${TZ:-Asia/Kolkata}
+    volumes:
+      # A volume, not a Windows folder: SQLite's write-ahead log is not safe on a shared Windows folder.
+      - data:/data
+      - ${FINSIGHT_BACKUP_FOLDER:-./backups}:/backups
+    tmpfs: ["/tmp:size=256M,noexec,nosuid,nodev,mode=1777"]
+    networks: [internal]
+    mem_limit: 2g
+    cpus: 2
+    # A running backup gets 30 seconds to finish.
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+
+  web:
+    <<: *hardened
+    image: finsight-web
+    build: ./web
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      # This computer only, unless FINSIGHT_BIND names another address.
+      - "${FINSIGHT_BIND:-127.0.0.1}:${FINSIGHT_PORT:-8080}:8080"
+    tmpfs: ["/tmp:size=16M,noexec,nosuid,nodev,mode=1777"]
+    networks: [internal, edge]
+    mem_limit: 128m
+    cpus: 1
+
+  # The assistant (optional). The app only talks to an AI model on its own computer, so ai-local listens on
+  # the API container's own loopback address and ai-bridge passes requests on to Ollama on this PC and nowhere
+  # else. The API container itself has no way to the internet.
+  ai-local:
+    <<: *bridge
+    network_mode: "service:api"
+    environment: { LISTEN: ":11434", BIND: 127.0.0.1, TARGET: "ai-bridge:11434" }
+    depends_on: [api, ai-bridge]
+
+  ai-bridge:
+    <<: *bridge
+    environment: { LISTEN: ":11434", BIND: 0.0.0.0, TARGET: "host.docker.internal:11434" }
+    networks: [internal, edge]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+volumes:
+  data:
+
+networks:
+  # No route to the internet.
+  internal: { internal: true }
+  edge:
