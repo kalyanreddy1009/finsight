@@ -78,6 +78,19 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   of the same bank already has is refused at upload and at commit.
   An uploaded statement can be discarded until it is committed.
 
+## M6: web completeness and design polish (done)
+
+- M6.1 Sentence case for every button, title and label.
+- M6.2 Transfers name both accounts, rent has its own colour, Home says "Overspent", cards show when payment is
+  due, and discarding a statement is confirmed (SPEC-10.1.9, UIV3-4.5, UIV3-7.1).
+- M6.3 The original file of a statement can be downloaded, and a transaction links to its statement (SPEC-10.1.7).
+  The file is never shown inside the app.
+- M6.4 Privacy page: signed-in devices with sign-out, where data lives, and how to copy it by hand until backups
+  exist (SPEC-10.1.15). The assistant refuses models with Ollama's cloud names.
+- M6.5 `docs/web-design-rules.md` rewritten from the shipped design. The colours that differ from ui-v3-spec.md stay.
+
+Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5), receipts, and backup status (M7).
+
 ## M2 to M8
 
 Each milestone gets a task breakdown here (files owned, acceptance commands) before its first task

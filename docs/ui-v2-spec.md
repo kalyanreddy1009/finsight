@@ -1,5 +1,7 @@
 # FinSight web UI v2 — crisp glass spec
 
+> 2026-12-26: history only. Superseded by `docs/ui-v3-spec.md` and `docs/web-design-rules.md`.
+
 Owner brief (2026-11-30): remove generic "AI dashboard" patterns, crisp optical glass, calm ambient
 depth, balanced neon, bento layout, animated charts. This spec wins over `web-design-rules.md` where
 they conflict; everything else in that file (accessibility, writing, behaviour) still binds.
