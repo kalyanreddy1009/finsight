@@ -68,6 +68,7 @@ def test_off_state(tmp_path):
         "is_late": False,
         "second_copy": "OFF",
         "missing_documents": None,
+        "warnings": [],
         "last_error": None,
         "keep": 14,
     }

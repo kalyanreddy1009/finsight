@@ -10,12 +10,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from datetime import time as wall_time
-from pathlib import Path
 from typing import Any
 
 from app.backup.encryption import age_encryption
-from app.backup.errors import BackupError, os_reason
-from app.backup.folder import NAME_RE, BackupInfo
+from app.backup.errors import BackupError
+from app.backup.folder import CLOCK_TOLERANCE, BackupInfo, latest_backup
 from app.backup.service import BackupResult, Clock, create_backup
 from app.core.config import Settings
 
@@ -26,8 +25,6 @@ CHECK_INTERVAL_SECONDS = 600.0
 STOP_WAIT_SECONDS = 30.0
 RETRY_AFTER_FAILURE = timedelta(hours=1)
 LATE_AFTER = timedelta(hours=48)
-# A file dated further ahead than this was made while the clock was wrong, so it does not count.
-FUTURE_TOLERANCE = timedelta(minutes=5)
 
 BackupRunner = Callable[[Settings, Clock], BackupResult]
 
@@ -48,39 +45,13 @@ def _scheduled_time(local_now: datetime, hour: int, tz: tzinfo | None, days_back
 
 def is_due(newest: datetime | None, now: datetime, hour: int, tz: tzinfo | None = None) -> bool:
     """True when `newest` is older than the latest local `hour`, is missing, or is in the future."""
-    if newest is None or newest - now > FUTURE_TOLERANCE:
+    if newest is None or newest - now > CLOCK_TOLERANCE:
         return True
     local_now = now.astimezone(tz)
     latest = _scheduled_time(local_now, hour, tz, 0)
     if latest > now.astimezone(UTC):
         latest = _scheduled_time(local_now, hour, tz, 1)
     return newest.astimezone(UTC) < latest
-
-
-def _backup_info(path: Path) -> BackupInfo | None:
-    match = NAME_RE.fullmatch(path.name)
-    if match is None or path.is_symlink() or not path.is_file():
-        return None
-    try:
-        created = datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
-    except ValueError:  # digits that are not a real date
-        return None
-    return BackupInfo(path.name, created, path.stat().st_size)
-
-
-def newest_backup(folder: Path, now: datetime) -> BackupInfo | None:
-    """The newest backup that is not dated in the future. Raises BackupError if unreadable."""
-    try:
-        if not folder.is_dir():
-            return None
-        for path in sorted(folder.iterdir(), key=lambda item: item.name, reverse=True):
-            info = _backup_info(path)
-            if info is not None and info.created_at - now <= FUTURE_TOLERANCE:
-                return info
-    except OSError as exc:
-        reason = os_reason(exc)
-        raise BackupError("FOLDER_UNREADABLE", f"The backup folder cannot be read: {reason}") from exc
-    return None
 
 
 def run_encrypted_backup(settings: Settings, clock: Clock) -> BackupResult:
@@ -161,7 +132,7 @@ class BackupScheduler:
             now = self._clock()
             if not self.enabled or self._waiting_after_failure(now):
                 return
-            newest = newest_backup(Path(self._settings.backup_dir), now)
+            newest = latest_backup(self._settings, now)
             created = newest.created_at if newest else None
             if is_due(created, now, self._settings.backup_hour, self._tz) and self._claim():
                 self._execute()
@@ -212,7 +183,7 @@ class BackupScheduler:
         if result.copy_error is not None:
             logger.warning("The backup was saved, but the second copy failed.")
         if result.retention_errors:
-            logger.warning("%d old backup cleanup problem(s).", len(result.retention_errors))
+            logger.warning("%d note(s) about old backups.", len(result.retention_errors))
 
     def _record_failure(self, exc: Exception) -> None:
         if isinstance(exc, BackupError):
@@ -237,7 +208,7 @@ class BackupScheduler:
         if not self._settings.backup_dir:
             return None, None
         try:
-            return newest_backup(Path(self._settings.backup_dir), now), None
+            return latest_backup(self._settings, now), None
         except BackupError as exc:
             return None, RunError(exc.code, exc.message, now.astimezone(UTC))
 
@@ -267,5 +238,6 @@ class BackupScheduler:
             "last_error": None
             if error is None
             else {"code": error.code, "message": error.message, "at": error.at.isoformat()},
+            "warnings": [] if result is None else [*result.warnings, *result.retention_errors],
             "keep": self._settings.backup_keep,
         }

@@ -18,7 +18,8 @@ _STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 # Exactly the temporary names publish() makes.
 _PARTIAL_RE = re.compile(rf"\.{NAME_RE.pattern}\.[0-9a-f]{{32}}\.partial")
 _PARTIAL_MAX_AGE = timedelta(days=1)
-_CLOCK_TOLERANCE = timedelta(minutes=5)
+# A file dated further ahead than this was made while the clock was wrong, so it does not count.
+CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -107,7 +108,7 @@ def remove_stale_partials(folder: Path, now: datetime) -> tuple[str, ...]:
 
 def latest_backup(settings: Settings, now: datetime | None = None) -> BackupInfo | None:
     """The newest backup in backup_dir, or None. Stamps well after `now` are ignored."""
-    latest_allowed = (now or datetime.now(UTC)) + _CLOCK_TOLERANCE
+    latest_allowed = (now or datetime.now(UTC)) + CLOCK_TOLERANCE
     if not settings.backup_dir or not Path(settings.backup_dir).is_dir():
         return None
     try:

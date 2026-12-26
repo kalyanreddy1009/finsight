@@ -1,6 +1,7 @@
 """The due rule and the scheduler, with a fake clock and a fake backup."""
 
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
@@ -250,3 +251,14 @@ def test_clock_offset_does_not_change_the_answer():
 def test_backup_hour_is_limited(hour):
     with pytest.raises(ValueError):
         Settings(backup_hour=hour)
+
+
+def test_status_passes_on_warnings_and_kept_backup_notes():
+    noted = replace(result(), warnings=("staging left",), retention_errors=("old backups kept",))
+    settings = Settings(backup_dir="unused", backup_recipient=RECIPIENT)
+    scheduler = BackupScheduler(settings, FakeClock(), lambda _settings, _clock: noted, tz=IST)
+    assert scheduler.status()["warnings"] == []
+
+    scheduler.run_if_due()
+
+    assert scheduler.status()["warnings"] == ["staging left", "old backups kept"]
