@@ -70,7 +70,8 @@ Backups stay off until both a backup folder and a public key are set.
    docker compose up -d
    ```
 
-   If a backup folder does not exist, `docker compose up` fails. Create the folder, then run it again.
+   Check the spelling of the folder. Docker Desktop does not warn about a folder it cannot find: it creates
+   a new, empty one. If the whole drive is missing, `docker compose up` stops with an error.
 
 5. Do the checks in [Check that a backup works](#check-that-a-backup-works). They need the key file.
 
@@ -205,7 +206,7 @@ With Docker:
 3. Copy the private key file to `C:\FinSight\keys\finsight-key.txt`.
 
 4. Copy `.env.example` to `.env`. Fill in `FINSIGHT_JWT_SECRET` as described in [DOCKER.md](DOCKER.md). Set
-   `FINSIGHT_MASTER_KEY` to any text for now: Docker needs a value, and you replace it in step 7. Set
+   `FINSIGHT_MASTER_KEY` to any text for now: Docker needs a value, and you replace it in step 8. Set
    `FINSIGHT_BACKUP_FOLDER=C:\FinSight\backups`.
 
 5. Build the images:
@@ -281,7 +282,7 @@ valid, or the disk ran out of space during encryption. Each message says what to
   to `Asia/Kolkata`.
 - The newest 14 backups are kept. Change this with `FINSIGHT_BACKUP_KEEP`.
 - Nothing is copied off the PC automatically. A second folder helps only if it is on another disk.
-  With Docker, if the second folder's disk is away, FinSight does not start until the disk is back, or
+  With Docker, if the second folder's drive is away, FinSight does not start until the drive is back, or
   until `FINSIGHT_BACKUP_COPY_FOLDER` is emptied in `.env`.
 - The private key protects every backup. Lose it and no backup can be opened. Someone who gets it can
   read every backup.

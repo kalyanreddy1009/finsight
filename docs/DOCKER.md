@@ -135,7 +135,7 @@ These are set in `.env`. The app itself does not read them; Compose reads them a
 
 | Variable | Default | What it does |
 |---|---|---|
-| `FINSIGHT_BACKUP_FOLDER` | `./backups` | Folder on this PC for the encrypted backups. It must exist. Mounted as `/backups` |
+| `FINSIGHT_BACKUP_FOLDER` | `./backups` | Folder on this PC for the encrypted backups. Create it first: Docker Desktop makes a new, empty folder when it does not find this one. Mounted as `/backups` |
 | `FINSIGHT_BACKUP_COPY_FOLDER` | empty | Optional second folder for copies of the backups. Mounted as `/backups-copy` when set |
 | `FINSIGHT_DATA_SET` | `live` | The folder in the data volume the app uses. Set to `restored-1` after a restore. See [BACKUPS.md](BACKUPS.md#restore-after-losing-the-pc) |
 | `FINSIGHT_BIND` | `127.0.0.1` | The address the web page is published on. See [Phone and other devices](#phone-and-other-devices) |

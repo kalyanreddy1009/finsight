@@ -36,8 +36,8 @@ services:
     volumes:
       # A volume, not a Windows folder: SQLite's write-ahead log is not safe on a shared Windows folder.
       - data:/data
-      # A missing backup folder stops the start: Docker would otherwise create an empty one, and backups
-      # meant for another disk would quietly land on this one.
+      # A missing backup folder should stop the start, or backups meant for another disk could land on this
+      # one. Docker Desktop on Windows ignores this and stops only when the whole drive is missing.
       - type: bind
         source: ${FINSIGHT_BACKUP_FOLDER:-./backups}
         target: /backups
