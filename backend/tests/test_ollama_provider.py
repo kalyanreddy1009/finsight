@@ -246,3 +246,20 @@ def test_chat_message_non_local_raises_without_sending() -> None:
     provider, seen = provider_for(lambda _: chat_reply(), url="http://example.com:11434")
     assert message_error(provider) == ollama.NOT_LOCAL
     assert seen == []
+
+
+@pytest.mark.parametrize("model", ["glm-4.6:cloud", "gpt-oss:120b-cloud", "Kimi-K2:1T-CLOUD", " m:cloud "])
+def test_a_cloud_model_is_refused_without_sending(model: str) -> None:
+    provider, seen = provider_for(lambda _: chat_reply())
+    provider.model = model
+    with pytest.raises(ollama.OllamaError) as caught:
+        asyncio.run(provider.status())
+    assert caught.value.kind == ollama.MODEL_NOT_LOCAL
+    assert error_kind(provider) == ollama.MODEL_NOT_LOCAL
+    assert message_error(provider) == ollama.MODEL_NOT_LOCAL
+    assert seen == []
+
+
+@pytest.mark.parametrize("model", ["finsight-sft:2b", "qwen3.5:2b", "cloudy:7b", "my-model"])
+def test_local_model_names_are_not_cloud_models(model: str) -> None:
+    assert not ollama.is_cloud_model(model)

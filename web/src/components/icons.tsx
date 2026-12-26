@@ -109,3 +109,11 @@ export function SignOutIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function ShieldIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 3l7 3v5c0 4.7-2.9 8.2-7 10-4.1-1.8-7-5.3-7-10V6z" />
+    </Svg>
+  );
+}

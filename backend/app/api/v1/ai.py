@@ -43,6 +43,11 @@ _ERRORS: dict[str, tuple[int, str, str]] = {
         "AI_NOT_LOCAL",
         "The AI address is not on this computer. Point the Ollama URL at localhost to use the assistant.",
     ),
+    ollama.MODEL_NOT_LOCAL: (
+        503,
+        "AI_NOT_LOCAL",
+        "The AI model runs in the cloud, not on this computer. Choose a local model to use the assistant.",
+    ),
     ollama.TIMEOUT: (504, "AI_TIMEOUT", "The local AI took too long to answer. Try again in a moment."),
     ollama.PROVIDER_ERROR: (
         502,

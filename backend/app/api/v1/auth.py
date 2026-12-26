@@ -160,7 +160,8 @@ async def logout(response: Response, conn: Conn, clock: ClockDep, device_id: Dev
 
 
 @router.get("/devices")
-async def devices(conn: Conn, device_id: DeviceId) -> dict:
+async def devices(conn: Conn, clock: ClockDep, device_id: DeviceId) -> dict:
+    now = clock()
     rows = auth_service.list_devices(conn)
     return ok(
         [
@@ -171,6 +172,7 @@ async def devices(conn: Conn, device_id: DeviceId) -> dict:
                 "created_at": r["created_at"],
                 "last_seen_at": r["last_seen_at"],
                 "is_revoked": bool(r["is_revoked"]),
+                "is_expired": auth_service.session_expired(r, now),
                 "is_current": r["id"] == device_id,
             }
             for r in rows

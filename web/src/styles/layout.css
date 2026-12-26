@@ -86,6 +86,7 @@
 
 .app-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: calc(var(--s-3) + env(safe-area-inset-top)) var(--page-gutter) 0;
   background: none;
@@ -94,12 +95,66 @@
   backdrop-filter: none;
 }
 
-/* The slot holds Sign Out and its tooltip. */
+/* Privacy and Sign out: side by side at the end of the top bar, stacked at the foot of the rail and sidebar. */
+.header-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin-inline-start: auto;
+}
+
+/* Each slot holds one control and its tooltip. */
+.privacy-slot,
 .sign-out-slot {
   position: relative;
   display: flex;
   flex-direction: column;
-  margin-inline-start: auto;
+}
+
+/* A quiet icon link in the top bar; the label stays in the DOM as its name. */
+.privacy-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: var(--r-chip);
+  color: var(--text-2);
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  text-decoration: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--t-press) var(--ease-out),
+    opacity var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
+}
+
+.privacy-link:active {
+  transform: scale(0.97);
+}
+
+.privacy-link-icon {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.privacy-link[aria-current="page"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.privacy-link-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .app-header .sign-out-button {
@@ -193,14 +248,33 @@
 
 /* Tooltips and the Sign Out icon only exist in the icon rail (below). */
 .primary-nav-tooltip,
+.privacy-link-tooltip,
 .sign-out-tooltip,
 .sign-out-icon {
   display: none;
 }
 
+/* Tab labels never wrap, so with very large text they stop growing where five of them would overlap. */
+@media (max-width: 47.99rem) {
+  /* Fixed insets and no rem minimum width: at large text sizes those would push the five links into each other. */
+  .primary-nav {
+    inset-inline: 16px;
+    padding: 4px;
+  }
+
+  .primary-nav-list {
+    gap: 4px;
+  }
+
+  .primary-nav-link {
+    min-width: 0;
+    font-size: min(0.6875rem, 3.2vw);
+  }
+}
+
 @media (max-width: 22.5rem) {
   .primary-nav-link {
-    font-size: 0.625rem;
+    font-size: min(0.625rem, 3.2vw);
   }
 }
 
@@ -234,6 +308,7 @@
     z-index: 30;
     width: var(--nav-width);
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: var(--s-4);
     padding: var(--s-5) var(--s-3) var(--s-4);
@@ -303,10 +378,30 @@
     color: var(--accent);
   }
 
-  .sign-out-slot {
+  .header-foot {
+    flex-direction: column;
+    align-items: stretch;
     margin-block-start: auto;
     margin-inline-start: 0;
+  }
+
+  .privacy-slot,
+  .sign-out-slot {
     width: 100%;
+  }
+
+  .privacy-link {
+    width: 100%;
+    border-radius: 14px;
+  }
+
+  .privacy-link[aria-current="page"] {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text);
+  }
+
+  .privacy-link[aria-current="page"] .privacy-link-icon {
+    color: var(--accent);
   }
 
   .app-header .sign-out-button {
@@ -338,6 +433,7 @@
   }
 
   .primary-nav-tooltip,
+  .privacy-link-tooltip,
   .sign-out-tooltip {
     display: flex;
     align-items: center;
@@ -364,6 +460,8 @@
 
   .primary-nav-link:focus-visible + .primary-nav-tooltip,
   .primary-nav-link:hover + .primary-nav-tooltip,
+  .privacy-link:focus-visible + .privacy-link-tooltip,
+  .privacy-link:hover + .privacy-link-tooltip,
   .sign-out-button:focus-visible + .sign-out-tooltip,
   .sign-out-button:hover + .sign-out-tooltip {
     opacity: 1;
@@ -377,6 +475,7 @@
   }
 
   .primary-nav-link:not([aria-current="page"]):hover,
+  .privacy-link:not([aria-current="page"]):hover,
   .app-header .sign-out-button:hover {
     background: var(--surface-2);
     color: var(--text);
@@ -396,6 +495,7 @@
   }
 
   .primary-nav-link,
+  .privacy-link,
   .app-header .sign-out-button {
     justify-content: flex-start;
     gap: var(--s-3);
@@ -406,6 +506,7 @@
   }
 
   .primary-nav-label,
+  .privacy-link-label,
   .sign-out-label,
   .app-header .brand-word {
     position: relative;
@@ -416,6 +517,30 @@
   }
 
   .primary-nav-tooltip,
+  .privacy-link-tooltip,
+  .sign-out-tooltip {
+    display: none;
+  }
+}
+
+/* Short windows: the rail scrolls, so the links never overlap. Rail tooltips would be clipped by the scroll box,
+   so they are dropped here; the labels remain the accessible names. */
+@media (min-width: 48rem) and (max-height: 30rem) {
+  .app-header {
+    gap: var(--s-2);
+    padding-block: var(--s-2);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    /* A classic scrollbar would squeeze the 4.5rem rail below the 44px targets. */
+    scrollbar-width: none;
+  }
+
+  .app-header > * {
+    flex: none;
+  }
+
+  .primary-nav-tooltip,
+  .privacy-link-tooltip,
   .sign-out-tooltip {
     display: none;
   }
@@ -423,7 +548,8 @@
 
 /* Forced colours strip the selected wash, so the outline is the only mark of the current page. */
 @media (prefers-contrast: more), (forced-colors: active) {
-  .primary-nav-link[aria-current="page"] {
+  .primary-nav-link[aria-current="page"],
+  .privacy-link[aria-current="page"] {
     outline: 2px solid var(--text);
     outline-offset: -2px;
   }
@@ -432,12 +558,14 @@
 /* Reduced motion: no transforms. Press shows as a fade, the tooltip only fades. Sits last so it wins. */
 @media (prefers-reduced-motion: reduce) {
   .primary-nav-link:active,
-  .primary-nav-link[aria-current="page"]:active {
+  .primary-nav-link[aria-current="page"]:active,
+  .privacy-link:active {
     transform: none;
     opacity: 0.7;
   }
 
   .primary-nav-tooltip,
+  .privacy-link-tooltip,
   .sign-out-tooltip {
     transform: none;
   }
