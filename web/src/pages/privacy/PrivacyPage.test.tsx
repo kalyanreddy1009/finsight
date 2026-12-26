@@ -31,6 +31,7 @@ function device(overrides: Partial<Device> & Pick<Device, "id" | "device_name">)
     created_at: new Date(2026, 11, 1, 9, 0).toISOString(),
     last_seen_at: new Date(2026, 11, 20, 9, 0).toISOString(),
     is_revoked: false,
+    is_expired: false,
     is_current: false,
     ...overrides,
   };
@@ -44,6 +45,7 @@ const phone = device({
 });
 const tablet = device({ id: "d3", device_name: "Tablet" });
 const lost = device({ id: "d4", device_name: "Old phone", is_revoked: true });
+const idle = device({ id: "d5", device_name: "Idle browser", is_expired: true });
 
 const rows = async () => within(await screen.findByRole("list", { name: "Signed-in devices" })).getAllByRole("listitem");
 const signOutButton = (name: string) => screen.getByRole("button", { name: new RegExp(`^Sign out ${name},`) });
@@ -59,7 +61,7 @@ describe("PrivacyPage", () => {
   beforeEach(() => {
     listMock.mockReset();
     revokeMock.mockReset();
-    listMock.mockResolvedValue([tablet, lost, phone, laptop]);
+    listMock.mockResolvedValue([tablet, lost, idle, phone, laptop]);
     revokeMock.mockResolvedValue(undefined);
   });
 
@@ -221,6 +223,7 @@ describe("PrivacyPage", () => {
     expect(data.textContent).toContain("Uploaded statement files are encrypted.");
     const backups = screen.getByRole("region", { name: "Backups" });
     expect(backups.textContent).toContain("FinSight does not make backups yet.");
+    expect(backups.textContent).toContain("Stop FinSight first");
     expect(backups.textContent).toContain("Without the master key, the statement files cannot be opened.");
     expect(within(backups).queryByRole("button")).toBeNull();
   });

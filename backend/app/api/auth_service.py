@@ -135,6 +135,11 @@ def _expiry_reason(device: sqlite3.Row, now: datetime) -> str | None:
     return None
 
 
+def session_expired(device: sqlite3.Row, now: datetime) -> bool:
+    """Whether the session can no longer be refreshed. It is only revoked when it next tries."""
+    return _expiry_reason(device, now) is not None
+
+
 def rotate_refresh(
     conn: sqlite3.Connection, presented: str, now: datetime, server_secret: str
 ) -> tuple[str, str]:

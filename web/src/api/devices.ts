@@ -7,6 +7,8 @@ export interface Device {
   created_at: string;
   last_seen_at: string;
   is_revoked: boolean;
+  // Unused for too long or past its longest life: it can only come back with the password.
+  is_expired: boolean;
   is_current: boolean;
 }
 

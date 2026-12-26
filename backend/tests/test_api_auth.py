@@ -295,6 +295,17 @@ def test_device_list_and_revoke_other_device(env: ApiEnv) -> None:
     assert [r[0] for r in revoked_events] == [other["device_id"]]  # revoking twice audits once
 
 
+def test_device_list_marks_a_session_that_can_no_longer_be_refreshed(env: ApiEnv) -> None:
+    fresh = login(env.anon).json()["data"]["device_id"]
+    idle = login(env.anon).json()["data"]["device_id"]
+    with env.db() as conn:
+        conn.execute("UPDATE devices SET last_seen_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (idle,))
+
+    listing = env.client.get(f"{API}/auth/devices").json()["data"]
+
+    assert {d["id"]: d["is_expired"] for d in listing} == {env.device_id: False, fresh: False, idle: True}
+
+
 def test_audit_events_written_for_logins(env: ApiEnv) -> None:
     login(env.anon)
     rows = env.sql("SELECT actor_device_id FROM audit_events WHERE event_type = 'DEVICE_LOGIN'")

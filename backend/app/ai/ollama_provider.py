@@ -26,6 +26,7 @@ TIMEOUT = "TIMEOUT"
 PROVIDER_ERROR = "PROVIDER_ERROR"
 INVALID_RESPONSE = "INVALID_RESPONSE"
 NOT_LOCAL = "NOT_LOCAL"
+MODEL_NOT_LOCAL = "MODEL_NOT_LOCAL"
 
 Record = dict[str, Any]
 
@@ -62,6 +63,12 @@ def is_local_url(url: str) -> bool:
         return False
 
 
+def is_cloud_model(model: str) -> bool:
+    """True for a model Ollama runs on its own servers (``x:cloud``, ``x:120b-cloud``)."""
+    tag = model.strip().lower().rpartition(":")[2]
+    return tag == "cloud" or tag.endswith("-cloud")
+
+
 def model_installed(model: str, installed: list[str]) -> bool:
     names = set(installed)
     return model in names or (":" not in model and f"{model}:latest" in names)
@@ -85,14 +92,16 @@ class OllamaProvider:
     def ensure_local(self) -> None:
         if not is_local_url(self.base_url):
             raise OllamaError(NOT_LOCAL)
+        if is_cloud_model(self.model):
+            raise OllamaError(MODEL_NOT_LOCAL)
 
     async def status(self) -> OllamaStatus:
-        """Reachability and installed model names. Only a non-local URL raises."""
+        """Reachability and installed model names. Only a non-local URL or model raises."""
         self.ensure_local()
         try:
             data = await self._request("GET", "/api/tags", None, STATUS_TIMEOUT_SECONDS)
         except OllamaError as exc:
-            if exc.kind == NOT_LOCAL:
+            if exc.kind in (NOT_LOCAL, MODEL_NOT_LOCAL):
                 raise
             return OllamaStatus(reachable=False, models=[])
         models = data.get("models") if isinstance(data, dict) else None

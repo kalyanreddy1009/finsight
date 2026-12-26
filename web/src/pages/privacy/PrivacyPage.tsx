@@ -33,8 +33,9 @@ export function PrivacyPage() {
         <div className="panel">
           <p>FinSight does not make backups yet.</p>
           <p>
-            Until it does, keep your own copy of the database file, the folder of statement files and the master key.
-            Without the master key, the statement files cannot be opened.
+            Until it does, make your own. Stop FinSight first, then copy the database file, any file beside it whose
+            name ends in -wal, the folder of statement files and the master key. Without the master key, the statement
+            files cannot be opened.
           </p>
         </div>
       </section>

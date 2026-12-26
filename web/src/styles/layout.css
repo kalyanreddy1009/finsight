@@ -256,7 +256,18 @@
 
 /* Tab labels never wrap, so with very large text they stop growing where five of them would overlap. */
 @media (max-width: 47.99rem) {
+  /* Fixed insets and no rem minimum width: at large text sizes those would push the five links into each other. */
+  .primary-nav {
+    inset-inline: 16px;
+    padding: 4px;
+  }
+
+  .primary-nav-list {
+    gap: 4px;
+  }
+
   .primary-nav-link {
+    min-width: 0;
     font-size: min(0.6875rem, 3.2vw);
   }
 }
@@ -516,6 +527,8 @@
    so they are dropped here; the labels remain the accessible names. */
 @media (min-width: 48rem) and (max-height: 30rem) {
   .app-header {
+    gap: var(--s-2);
+    padding-block: var(--s-2);
     overflow: hidden auto;
     overscroll-behavior: contain;
     /* A classic scrollbar would squeeze the 4.5rem rail below the 44px targets. */
