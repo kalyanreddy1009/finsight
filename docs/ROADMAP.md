@@ -39,7 +39,7 @@ Decided 2026-12-23:
 | M5 | AI expansion: ONNX categorizer, cloud provider with consent | SPEC-1.3.1, SPEC-1.3.2, SPEC-3.1.7, SPEC-5.6.2, SPEC-5.12.3, SPEC-6.2.8, SPEC-7.1.13, SPEC-9.1.3, SPEC-9.2.2, SPEC-9.2.3, SPEC-9.2.4, SPEC-10.1.13, SPEC-10.1.14, SPEC-11.13, SPEC-12.1.4 | M1, M2 |
 | M6 | Web completeness and design polish | UIV3-2.2 to 2.6, UIV3-2.9, UIV3-4.5, UIV3-7.1, UIV3-9.1 to 9.3, SPEC-10.1.4, SPEC-10.1.5, SPEC-10.1.7, SPEC-10.1.9, SPEC-10.1.10, SPEC-10.1.15; audit rows for docs/web-design-rules.md and docs/ui-v2-spec.md | M2 to M5 for the screens they feed |
 | M7 | Operations and security: containers, backups, private network, CI and releases | SPEC-3.1.12, SPEC-3.1.13, SPEC-3.2.1, SPEC-4.2.1, SPEC-12.1.5, SPEC-12.2.1, SPEC-13.1.2, SPEC-13.1.6, SPEC-13.1.7, SPEC-13.3.9, SPEC-13.3.11 | M2, M3 |
-| M8 | Release documentation | README landing page, ARCHITECTURE, DESIGN, TUTORIAL, USER_GUIDE, TROUBLESHOOTING, RELEASING, diagrams, screenshots in both themes | M1 to M7 |
+| M8 | Release documentation | README landing page, ARCHITECTURE, DESIGN, TUTORIAL, USER_GUIDE, TROUBLESHOOTING, RELEASING, diagrams, screenshots (the app has a dark theme only) | M1 to M7 |
 
 ## M1: tool-calling assistant and prompt tuning (in progress)
 
@@ -115,6 +115,16 @@ Still open:
 - The release workflow: building and publishing the images (RELEASING in M8).
 - The PDF reader in its own container, without network or file access (SPEC-12.1.3, SPEC-4.1.3).
 - Running the PDF tests on Linux, where the memory limit is address space.
+
+## M8: release documentation (done)
+
+- M8.1 README landing page: what the app does, screenshots with made-up data, setup, every setting, limits.
+- M8.2 `ARCHITECTURE.md`, `DESIGN.md` and `API.md`, checked against the code. The route list matches the running app.
+- M8.3 `USER_GUIDE.md`, `TUTORIAL.md` and `TROUBLESHOOTING.md`. The tutorial's sample statement was imported for real.
+- M8.4 `RELEASING.md` and `CHANGELOG.md`. Nothing has been released.
+
+Found while writing, still open: "Keep private from AI summaries" is saved but ignored; no screen records a refund;
+a forgotten password cannot be reset; the backend and web version numbers differ.
 
 ## M2 to M8
 

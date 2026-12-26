@@ -94,7 +94,7 @@ Keep `.env` as it is. If the new version adds a setting, `.env.example` lists it
 
 The assistant is off by default. It uses Ollama, which runs on this PC and not inside Docker.
 
-1. Install Ollama and the model, as described in the README under [Local AI assistant](../README.md#local-ai-assistant-optional).
+1. Install Ollama and the model, as described in the README under [The AI assistant](../README.md#the-ai-assistant).
    Ollama must run on this PC, with the model installed, before you switch the assistant on.
 
 2. Open `.env` and remove the `#` in front of the `COMPOSE_PROFILES` line, so it reads:

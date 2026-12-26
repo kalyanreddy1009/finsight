@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to FinSight are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). FinSight has not been released yet, so
+every change is under Unreleased.
+
+## [Unreleased]
+
+### Added
+
+- A ledger where every money movement is a balanced double-entry entry, stored as whole paise.
+- Accounts for bank, cash, wallet, investment, fixed deposit, provident fund, physical asset and
+  loan or credit card balances, with an optional opening balance.
+- Closing and reopening accounts, with a check that the balance is settled first.
+- Expense, income and transfer entries, with quick add on the Transactions tab. Refunds through the API only.
+- Splitting an expense between people, and recording when a split is paid back.
+- Reversing a transaction with a correcting entry, so posted entries are never edited in place.
+- Editing a transaction's notes, tax section, category and splits.
+- Bank statement import for CSV files, with a review step before anything is saved.
+- Bank statement import for text PDFs of SBI, HDFC, ICICI and Axis accounts.
+- Password-protected PDF statements, with an option to remember the password for that account only.
+- Scanned statements, read on this computer. Each scan is confirmed against the original before it
+  is saved.
+- Creating an account from the first statement, and discarding a statement that is not saved yet.
+- Downloading the original file of a statement, and opening the statement behind a transaction.
+- Monthly budgets, with a total limit, a limit for each category and an alert level for each.
+- Recurring bills with reminders, a calendar of renewals up to a year ahead, and suggestions of
+  bills from repeated charges.
+- Goals with a target, an amount set aside, a monthly contribution and a priority.
+- Net worth over time, shown on the Accounts tab.
+- Spending insights with no AI: spending by category, a six-month trend and essential or optional
+  spending.
+- A tax summary for each Indian financial year, with a CSV download.
+- A local AI assistant that answers questions with Ollama on this computer. It calls read-only
+  lookups and shows which lookups each answer used.
+- A privacy page that lists signed-in devices and lets you sign any of them out.
+- Encrypted nightly backups with age, checked before they are saved, with a restore that goes into a
+  separate folder.
+- Docker setup with separate containers for the API, the web page and the optional AI bridge.
+
+### Changed
+
+- The web app is responsive and works on a phone. There is no native iOS or Android app.
+- The screens use sentence case for every button, title and label.
+- Transfers name both accounts, card due dates are shown, and overspending is named.
+- Money is never stored or calculated as a decimal number.
+- Bank PDFs are read in a separate process with a time limit and a memory limit.
+
+### Fixed
+
+- Equal reimbursable splits are allowed, because paying the whole bill for someone else is a real case.
+- Refunds are left out of the tax totals.
+- Essential and optional spending add up to 100 percent.
+- Recurring bills no longer count the same payment twice, and a bill that was paused keeps its payments.
+- Statements with a missing opening balance, dates out of order, or cut-off rows are refused with a
+  reason.
+- The net worth chart and the category totals stay in step with new entries.
+- Backups are never replaced by a weaker copy, and a full disk or a wrong clock does not cost a good
+  backup.
+- Pages no longer scroll sideways at large text sizes on phones.
+
+### Security
+
+- Sign-in uses a password with rotating refresh tokens. Each device has its own session, and a
+  reused refresh token signs that device out.
+- Sign-in and setup are limited after repeated failures, from one address and across all addresses.
+- Every API request is rate limited, with a separate, lower limit for the AI routes.
+- Statement files and saved PDF passwords are encrypted with AES-256-GCM.
+- The local AI address must be on this computer. Cloud model names are refused.
+- The Docker containers have a read-only file system, drop Linux capabilities, and the API cannot
+  reach the internet.
+- The web page is published on 127.0.0.1 by default, so other devices on the network cannot reach it.

@@ -1,75 +1,314 @@
-# FinSight
+<div align="center">
 
-FinSight is a local-first personal finance ledger. Every money movement is a balanced double-entry
-journal entry stored as integer paise, and it runs on your own machine with a FastAPI backend and
-a mobile-first React web client.
+<img src="docs/assets/banner.svg" width="100%" alt="FinSight. Your money, on your own computer.">
 
-The full specification is in [finsight_v2_0_technical_architecture_and_engineering_specification.md](finsight_v2_0_technical_architecture_and_engineering_specification.md).
-[CLAUDE.md](CLAUDE.md) overrides it where they differ.
+<p>
+FinSight is a private personal finance app for Indian households.<br>
+It keeps a real double-entry ledger, reads your bank statements and tells you what is safe to spend.<br>
+Your data stays on your own computer.
+</p>
 
-## Status
+<p>
+<a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-0e7f94"></a>
+<img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776ab">
+<img alt="React 18" src="https://img.shields.io/badge/react-18-2b5f6b">
+<img alt="Runs on your computer" src="https://img.shields.io/badge/runs-on%20your%20computer-5a4a8a">
+</p>
 
-| Area | Status | Notes |
-|---|---|---|
-| Ledger engine | Built | Double-entry journal, `DRAFT` to `POSTED`, reversals, integer paise |
-| Auth | Built | Single owner, setup, login, refresh, logout, device list and revoke |
-| Accounts | Built | Asset and liability subtypes, optional opening balance |
-| Categories | Built | Spending and income categories, list and create (Plan tab) |
-| Transactions | Built | Expense, income, transfer, refund; expense splits; settle split; reverse; edit notes, tax section and category |
-| Statement import | Built, CSV and bank PDFs | Upload, row review, commit once reconciled |
-| Dashboard | Built | Safe-to-spend summary |
-| Net-worth history | Built | `GET /api/v1/net-worth/history?months=12` month-end net worth. The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home |
-| Spending insights | Built | `GET /api/v1/insights/summary`, computed without AI. Home cards for spending by category, the six-month trend and highlights. The Assistant tab shows the same highlights. Monthly totals per category are kept current at posting and served by `GET /api/v1/insights/categories`. Home splits this month's spending into essential and optional, and a category's essential mark can be changed on Plan. |
-| Web client | Built | Home, Transactions, Accounts, Plan and Assistant tabs. Plan holds budgets, recurring bills, goals, tax summary and categories. The Privacy page lists signed-in devices and signs them out |
-| Bank PDF parsers | Built, not checked on real statements | Text PDFs of SBI, HDFC, ICICI and Axis account statements, read against the made-up layouts in [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). A file with an unknown layout, an amount that cannot be placed, or printed totals that do not match its rows is refused with a reason and nothing is imported. SBI and ICICI print no totals, so check the first and last rows of those yourself. You can upload a PDF without adding its account first: choose "New account from this statement" and FinSight finds the account by bank and last four digits, or adds it. When you already have an account that may be the same one but has no number, it asks you to choose instead of adding a second copy. An account gets its number from the first text PDF you commit to it. "Discard statement" removes an upload you have not committed yet, so you can upload it to another account. For an account that has a number, a text PDF of another number is refused. An account added from a scan has no number, so choose that account yourself for its next statement. A locked PDF asks for its password. The password is saved for that account only if you tick "Remember", encrypted with `FINSIGHT_MASTER_KEY`, and "Forget password" or closing the account removes it. A text PDF whose summary block is incomplete, has a dated line in the middle of it, or has values that cannot be read is refused with `PDF_BAD_SUMMARY`. Scanned PDFs of up to 10 pages are read with RapidOCR on this computer. Text recognition makes mistakes, so a scan is refused when a row does not add up with the running balance, when a date is out of order, or when it shows text that could not be read. A scan is also refused when the summary figures under the table are printed so close together that they are read as one number. No scanned row is approved automatically, and you confirm the opening and closing balance against the original before committing. ICICI prints no opening balance, so nothing checks the amount of the oldest row of an ICICI scan. Only made-up scans have been tried. Each PDF is read in a separate process limited to 60 seconds and 512 MB (1 GB on Linux), or 280 seconds and 1.5 GB (4 GB on Linux) for a scan, so a bad file cannot stall the app. That process is not cut off from the network yet |
-| Card and CAS PDF parsers | Not built | Uploads are rejected (`NO_PARSER`) |
-| Budgets | Built | Monthly total limit and per-category limits, each category with its own alert level (50% to 100%, default 80%); spending is read from posted ledger entries |
-| Recurring bills | Built | Add, edit, mark paid (advances the next due date only), pause or resume, delete. Editing works in the web client and the API. The merchant cannot be changed after creation. The Plan tab also suggests bills from charges that repeat; nothing is added until you confirm it. A payment to the same merchant for a similar amount, from a few days before the due date, counts as paid. An expense typed in by hand counts when its description is exactly the bill's name. Each payment counts once. If the app matches the wrong one, change the due date back and it stays. Limits: reversing a payment after editing the bill or marking it paid does not move the date back, so set it by hand; and marking a bill paid almost a full period late, then importing that payment, can skip the next reminder |
-| Price-creep detection | Built | `GET /api/v1/recurring` compares each bill's latest posted expense (matched by merchant, else by description) with its expected amount, in integer basis points. A rise above the bill's threshold (default 5%) shows an "Up N%" badge on the Plan tab. Home reminds you of bills due in the next 7 days and of overdue ones |
-| Goals | Built | Target, amount set aside, monthly contribution, status (Active, Paused, Completed), priority (1 to 99). Priority can be set and edited in the web client |
-| Investments, CAS import, XIRR screens | Not built | `backend/app/finance/xirr_engine.py` exists; no endpoint or screen uses it |
-| Tax summary | Built | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000. Download CSV on the Plan tab saves the selected year as a CSV file |
-| AI assistant | Built, local only | Ollama on this machine: status, chat and monthly summary. Off until Ollama is running with the model pulled. See [Local AI assistant](#local-ai-assistant-optional) |
-| Offline sync | Not built | `/sync/*` is deferred per CLAUDE.md |
-| Backend serving the web build | Built, in Docker | The web container serves the built client with Caddy and passes `/api` to the API. Plain HTTP on this PC only. Outside Docker only the Vite dev server is set up |
-| Docker deployment | Built, tested on Windows | `docker-compose.yml` with the API, web and optional AI bridge containers. See [docs/DOCKER.md](docs/DOCKER.md). Not tested on Linux or macOS |
-| Encrypted backups | Built | Nightly backup of the database, statement files and master key, encrypted with age (pyrage), checked before it is saved, newest 14 kept, optional second folder. Not copied off the PC. See [docs/BACKUPS.md](docs/BACKUPS.md) |
-| SQLCipher encryption at rest | Not built | `FINSIGHT_DB_DRIVER=sqlcipher` switch exists, but `sqlcipher3` is not a declared dependency; default is plain SQLite |
+<p>
+<a href="#quick-start"><b>Quick start</b></a> ·
+<a href="#what-it-does"><b>What it does</b></a> ·
+<a href="#screens"><b>Screens</b></a> ·
+<a href="docs/TUTORIAL.md"><b>Tutorial</b></a> ·
+<a href="docs/USER_GUIDE.md"><b>User guide</b></a> ·
+<a href="#settings"><b>Settings</b></a> ·
+<a href="#limits"><b>Limits</b></a>
+</p>
 
-## Requirements
+<img src="docs/media/home.webp" width="100%" alt="The Home screen: safe to spend per day, this month's spending and income, net worth, bills coming up and where the money went.">
 
-- Python 3.12 (`backend/.python-version`, `requires-python = ">=3.12"`) and [uv](https://docs.astral.sh/uv/).
-  Checked with uv 0.13.6.
-- Node.js and npm. The repo does not pin a Node version (no `engines` field, no `.nvmrc`).
-  Checked with Node 26.13.0 and npm 11.20.0. The lockfile is npm `lockfileVersion` 3, so use npm 7 or later.
+<sub>A real screenshot with made-up data, like every picture here.</sub>
 
-## Run the backend
+</div>
 
-Run these from `backend/`:
+> [!NOTE]
+> FinSight has had no release yet. The bank statement readers were built from made-up statements and have not
+> been checked against real ones. Compare your first imports with the original.
 
-```bash
-cd backend
-uv sync
+## Contents
+
+- [Why FinSight](#why-finsight)
+- [Quick start](#quick-start)
+- [What it does](#what-it-does)
+- [Screens](#screens)
+- [How it works](#how-it-works)
+- [Importing bank statements](#importing-bank-statements)
+- [The AI assistant](#the-ai-assistant)
+- [Backups](#backups)
+- [Settings](#settings)
+- [Run from source](#run-from-source)
+- [Security and privacy](#security-and-privacy)
+- [Tests and checks](#tests-and-checks)
+- [Project layout](#project-layout)
+- [Limits](#limits)
+- [Documentation](#documentation)
+- [Licence](#licence)
+
+## Why FinSight
+
+| | |
+|---|---|
+| **Private** | No cloud account, no tracking and no bank login. The optional AI assistant runs on your computer too. |
+| **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
+| **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
+| **Careful** | A statement is imported only after its rows add up to its closing balance and you have approved them. |
+
+## Quick start
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). Tested on Windows.
+
+1. Get the code:
+
+   ```powershell
+   git clone https://github.com/kalyanreddy1009/finsight.git
+   cd finsight
+   Copy-Item .env.example .env
+   ```
+
+2. Run this three times. Paste the results into `.env` as `FINSIGHT_JWT_SECRET`, `FINSIGHT_MASTER_KEY` and
+   `FINSIGHT_SETUP_TOKEN`:
+
+   ```powershell
+   docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+
+3. Start it. The first build takes several minutes:
+
+   ```powershell
+   docker compose up -d --build
+   ```
+
+4. Open <http://localhost:8080>, choose a password and enter your setup code.
+
+Then follow the [tutorial](docs/TUTORIAL.md), and turn on [backups](docs/BACKUPS.md) before you rely on it.
+Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER.md).
+
+> [!WARNING]
+> `docker compose down` keeps your data. `docker compose down -v` deletes it.
+
+## What it does
+
+### Everyday money
+
+| Feature | What you get |
+|---|---|
+| Safe to spend | Cash, less card dues, essential bills due in the next 30 days and money set aside for goals, shown as an amount for each day left in the month |
+| Transactions | Expenses, income and transfers. Search, filter by account or category, edit notes and category, and reverse mistakes. The ledger also understands refunds, but no screen records one yet |
+| Shared expenses | Split an expense with friends, see your own share, and record repayments |
+| Provisional spending | Note a cash or card expense now. The matching statement row normally updates it instead of adding it twice |
+| Accounts | Savings, cash, wallets, credit cards, loans and investments by balance. Card limits, use and due dates. Edit or close an account |
+| Net worth | The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home |
+
+### Planning
+
+| Feature | What you get |
+|---|---|
+| Budgets | A monthly total and a limit for each category, each with its own alert level (50% to 100%, default 80%). Spending is worked out from your saved transactions |
+| Bills | Add, edit, mark paid, pause or delete. A matching payment marks the bill as paid by itself, and each payment counts once. The Plan tab suggests bills from charges that repeat; nothing is added until you confirm it. A calendar shows renewals up to a year ahead. See [bill details](#bill-details) |
+| Price rises | Compares the latest charge for each bill with the amount you expect. A rise above the threshold (5% by default) shows an "Up N%" badge on the Plan tab |
+| Goals | Target, amount set aside, monthly contribution, status (Active, Paused, Completed), priority (1 to 99). Priority can be set and edited in the web client |
+| Tax summary | Totals per tax section for an Indian financial year (April to March). Shows old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000, 24B ₹2,00,000. Download CSV on the Plan tab saves the selected year as a CSV file |
+
+### Bill details
+
+- A payment counts when it goes to the same merchant for a similar amount, from a few days before the due date. An
+  expense typed in by hand counts when its description is exactly the bill's name.
+- If the app matches the wrong payment, change the due date back and it stays.
+- Marking a bill paid moves its next due date only. It does not record an expense.
+- A bill's merchant cannot be changed after the bill is added.
+- Reversing a payment after you edited the bill or marked it paid does not move the date back. Set it by hand.
+- Marking a bill paid almost a full period late, then importing that payment, can skip the next reminder.
+- Home reminds you of bills due in the next 7 days and of overdue ones.
+
+### Insight
+
+| Feature | What you get |
+|---|---|
+| Where it went | Spending by category, essential against optional, and the six-month trend |
+| Highlights | Categories that are up on last month, budgets close to their limit and your biggest spend, all worked out without AI |
+| Assistant | Ask about your money in plain words. It looks up your figures with ten read-only tools and lists what it looked up |
+
+### Looking after your data
+
+| Feature | What you get |
+|---|---|
+| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones |
+| Encrypted backups | Every night, checked before saving, with an optional second folder |
+| Devices | See every signed-in browser and sign any of them out |
+
+## Screens
+
+<table>
+<tr>
+<td width="50%" valign="top"><b>Transactions</b><br><img src="docs/media/transactions.webp" width="100%" alt="Transactions grouped by day with day totals, search and filters."></td>
+<td width="50%" valign="top"><b>Accounts and net worth</b><br><img src="docs/media/accounts.webp" width="100%" alt="Net worth chart by month above the list of accounts."></td>
+</tr>
+<tr>
+<td valign="top"><b>Plan: budgets and bills</b><br><img src="docs/media/plan.webp" width="100%" alt="A monthly budget with category limits, and bills with a price rise marked."></td>
+<td valign="top"><b>Bill calendar</b><br><img src="docs/media/bill-calendar.webp" width="100%" alt="A month calendar with the days bills are due."></td>
+</tr>
+<tr>
+<td valign="top"><b>Statement review</b><br><img src="docs/media/statement-review.webp" width="100%" alt="Rows of an uploaded statement waiting for approval, with the closing balance matched."></td>
+<td valign="top"><b>Assistant</b><br><img src="docs/media/assistant.webp" width="100%" alt="The assistant lists the bills due soon and shows that it looked up the bills."></td>
+</tr>
+<tr>
+<td valign="top"><b>Add a transaction</b><br><img src="docs/media/add-transaction.webp" width="100%" alt="The new transaction form with amount, account, category and a split with friends."></td>
+<td valign="top"><b>Privacy, devices and backups</b><br><img src="docs/media/privacy.webp" width="100%" alt="Signed-in devices, where data is kept, and the last backup."></td>
+</tr>
+</table>
+
+**It fits a phone-sized screen too**
+
+<img src="docs/media/phone.webp" width="100%" alt="Home, Transactions, Accounts, Plan and Assistant at phone width, side by side.">
+
+Opening it from a real phone needs a private HTTPS address, which is not set up yet. See [Limits](#limits).
+
+## How it works
+
+```mermaid
+flowchart LR
+  Browser["Your browser"] -->|"localhost:8080"| Web["Web container<br/>Caddy, React app"]
+  Web -->|"/api"| API["API container<br/>FastAPI, no internet"]
+  API --> DB[("SQLite ledger<br/>and encrypted files")]
+  API -->|"every night"| Backups["Encrypted backups<br/>on your disk"]
+  API -.->|"optional"| Bridge["Relay<br/>two requests only"]
+  Bridge -.-> Ollama["Ollama<br/>on your computer"]
 ```
 
-Set the environment variables (see the table below) in the same shell, then start the server:
+| Part | Built with |
+|---|---|
+| Web client | React 18, TypeScript, Vite |
+| API | Python 3.12, FastAPI, plain SQL on SQLite |
+| Statement reading | PyMuPDF, and RapidOCR for scans, in a separate process with time and memory limits |
+| Assistant | Ollama with a small model fine-tuned on FinSight's own tools |
+| Backups | The [age](https://age-encryption.org) format, through pyrage |
+| Containers | Docker Compose, Caddy |
+
+The rules that never bend, enforced by the database or tests: every posted entry sums to zero, amounts are whole
+paise, posted lines cannot be changed, and the assistant can only read. More in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DESIGN.md](docs/DESIGN.md).
+
+## Importing bank statements
+
+On the Accounts tab, choose "Upload statement". Check the rows, set categories, approve them, then commit. Nothing
+reaches your ledger before that. A commit is refused until the rows match the closing balance and none is waiting for
+review.
+
+### PDF statements
+
+- **Banks:** account statements of SBI, HDFC, ICICI and Axis, read against the made-up layouts in
+  [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). Credit card statements and CAS files are refused.
+- **All or nothing:** a file with an unknown layout, an amount that cannot be placed or totals that do not match its
+  rows is refused with a reason, and nothing is imported. SBI and ICICI print no totals, so check the first and last
+  rows of those yourself.
+- **Finding the account:** choose "New account from this statement" and FinSight finds the account by bank and last
+  four digits, or adds it. If an account without a number may be the same one, it asks you. An account gets its number
+  from the first text PDF you commit to it, and a text PDF of another number is then refused.
+- **Locked PDFs:** you are asked for the password. It is saved for that account only if you tick "Remember", encrypted
+  with your master key. "Forget password" or closing the account removes it.
+- **Scans:** up to 10 pages, read on your computer. A scan is refused when a row does not add up with the running
+  balance, a date is out of order, some text could not be read, or the summary figures are printed so close together
+  that they are read as one number. No scanned row is approved for you, and you confirm the opening and closing balance
+  against the original. ICICI prints no opening balance, so nothing checks the oldest row of an ICICI scan. An account
+  added from a scan has no number, so choose that account yourself next time.
+- **Wrong upload:** "Discard statement" removes one you have not committed.
+- **Safety limits:** each PDF is read in its own process, limited to 60 seconds and 512 MB, or 280 seconds and 1.5 GB
+  for a scan (1 GB and 4 GB on Linux).
+
+### CSV statement format
+
+The parser is `backend/app/ingestion/csv_parser.py`. Header matching is case-insensitive and
+ignores extra spaces. Each column may use any of these names:
+
+- **Date** (required): `date`, `txn date`, `transaction date`, `value date`
+- **Description** (required): `description`, `narration`, `particulars`, `remarks`
+- **Amounts**, either split or single:
+  - Split: a debit column (`debit`, `withdrawal`, `withdrawal amt`, `dr`) and a credit column
+    (`credit`, `deposit`, `deposit amt`, `cr`).
+  - Single: an `amount` column. A negative value is a debit.
+- **Balance** (optional, used for reconciliation): `balance`, `closing balance`, `running balance`
+
+Also: UTF-8 (a BOM is accepted); day-first dates such as `31/12/2026`, `2026-12-31`, `31-Dec-2026`
+or `31/12/26`; amounts in rupees with at most two decimals, optionally with a `₹`, `INR` or `Rs` prefix,
+a `Cr`/`Dr` suffix or commas; exactly one of debit or credit above zero per row. Newest-first files are
+reversed automatically. Limits: 25 MB and 20,000 data rows.
+
+## The AI assistant
+
+The Assistant tab answers questions with a model that runs on this machine through
+[Ollama](https://ollama.com). It stays off until Ollama is running and the model is installed.
+
+1. Install Ollama from `ollama.com`.
+2. Install a model. The default, `finsight-sft:2b`, is qwen3.5:2b fine-tuned on FinSight's own tools. It is
+   not in the Ollama library, so create it from the folder that holds its GGUF file and `Modelfile`:
+
+   ```bash
+   ollama create finsight-sft:2b -f Modelfile
+   ```
+
+   Without that file, use the stock model. It answers noticeably fewer questions correctly:
+
+   ```bash
+   ollama pull qwen3.5:2b
+   export FINSIGHT_OLLAMA_MODEL=qwen3.5:2b
+   ```
+
+3. Start Ollama. The desktop app runs the server in the background. `ollama serve` runs it in a
+   terminal. The default address is `http://127.0.0.1:11434`.
+4. Start the backend and the web client, sign in, and open the Assistant tab. The Local AI card
+   should say "On this device" with the model name.
+
+How it works:
+
+- To answer a question, the model calls FinSight's read-only lookup tools (budgets, bills, spending and so on)
+  and words the result. The lookups use a read-only database connection, so it cannot change the ledger.
+  The page lists what each answer looked up. A small model can still misread a figure: check anything important.
+- The monthly summary works from a snapshot of figures FinSight has already computed, with no tools.
+- One AI request runs at a time. The server refuses a second request with `AI_BUSY` (HTTP 429), and
+  the page disables Send and the suggestion chips while a request runs.
+- Each request that reaches the model writes one row to the `ai_requests` table in the local database:
+  the purpose, the outcome, the latency and a hash (for a question: of its length and the tools used). The question and the answer text are not stored.
+  Monthly summaries are also saved in `ai_insights`.
+- Nothing leaves the machine. The only network call goes to the Ollama address above.
+
+If the Ollama address is not `localhost` or a loopback IP, the AI endpoints return `AI_NOT_LOCAL`
+and no request is sent.
+
+On 500 made-up questions, the fine-tuned model answered 96.2% correctly. That score is somewhat optimistic; how it was
+measured and what it gets wrong is in [docs/EVALUATION.md](docs/EVALUATION.md). In Docker, the assistant is switched
+on with one line in `.env`: see [docs/DOCKER.md](docs/DOCKER.md#the-ai-assistant).
+
+Another program can use the same ten read-only lookups over the Model Context Protocol. From `backend/`, with
+`FINSIGHT_DB_PATH` set:
 
 ```bash
-uv run uvicorn app.main:create_app --factory --reload --no-proxy-headers
+uv run python -m app.mcp
 ```
 
-`--no-proxy-headers` stops uvicorn from trusting `X-Forwarded-For` from loopback peers. Without it, a client behind the dev proxy could fake its address and dodge the login throttle and the rate limits.
+## Backups
 
-The API listens on `http://127.0.0.1:8000`. Check it with:
+FinSight can make an encrypted backup every night, at 2 am or soon after the server next starts. A backup
+holds the database, the statement files and the master key. Turn it on with a backup folder and a public
+key. Create the key with `keygen`, then move the private key off this PC: without it no backup opens, and
+with it anyone can read everything in a backup.
 
-```bash
-curl http://127.0.0.1:8000/api/v1/health
-```
+The full steps, how to check a backup, how to restore after losing the PC, what each Privacy page message
+means, and the limits are in [docs/BACKUPS.md](docs/BACKUPS.md). In Docker, the steps are in
+[docs/DOCKER.md](docs/DOCKER.md).
 
-The database is created and migrated on startup. OpenAPI docs are disabled.
-In PowerShell, set variables with `$env:NAME = "value"` instead of `export NAME=value`.
+## Settings
 
-### Environment variables
+### All settings
 
 Settings are read from `FINSIGHT_*` environment variables only. The app does not read a `.env` file.
 
@@ -116,7 +355,50 @@ The setup token is a code you choose before the first start; the server does not
 first-run Setup screen asks for it in the Setup Code field. The owner account is created only if it
 matches. After setup, `/auth/setup` refuses further requests, so the variable can be removed.
 
-## Run the web client
+### Settings used only by Docker
+
+Docker reads these from `.env` in the project folder: `FINSIGHT_BIND`, `FINSIGHT_PORT`, `FINSIGHT_BACKUP_FOLDER`,
+`FINSIGHT_BACKUP_COPY_FOLDER`, `FINSIGHT_DATA_SET`, `COMPOSE_PROFILES` and `TZ`. Each is explained in
+[docs/DOCKER.md](docs/DOCKER.md#settings-used-only-by-docker).
+
+## Run from source
+
+For development, or if you do not want Docker.
+
+### Requirements
+
+- Python 3.12 (`backend/.python-version`, `requires-python = ">=3.12"`) and [uv](https://docs.astral.sh/uv/).
+  Checked with uv 0.13.6.
+- Node.js and npm. The repo does not pin a Node version (no `engines` field, no `.nvmrc`).
+  Checked with Node 26.13.0 and npm 11.20.0. The lockfile is npm `lockfileVersion` 3, so use npm 7 or later.
+
+### Run the backend
+
+Run these from `backend/`:
+
+```bash
+cd backend
+uv sync
+```
+
+Set the environment variables (see the table below) in the same shell, then start the server:
+
+```bash
+uv run uvicorn app.main:create_app --factory --reload --no-proxy-headers
+```
+
+`--no-proxy-headers` stops uvicorn from trusting `X-Forwarded-For` from loopback peers. Without it, a client behind the dev proxy could fake its address and dodge the login throttle and the rate limits.
+
+The API listens on `http://127.0.0.1:8000`. Check it with:
+
+```bash
+curl http://127.0.0.1:8000/api/v1/health
+```
+
+The database is created and migrated on startup. OpenAPI docs are disabled.
+In PowerShell, set variables with `$env:NAME = "value"` instead of `export NAME=value`.
+
+### Run the web client
 
 Run these from `web/`:
 
@@ -135,91 +417,15 @@ file in `web/`, for example `FINSIGHT_API_TARGET=http://127.0.0.1:8001`. `web/vi
 it. The default is `http://127.0.0.1:8000`. This setting belongs to the web client; the backend
 still reads no `.env` file.
 
-## First run
+### First run
 
-1. Start the backend with `FINSIGHT_JWT_SECRET`, `FINSIGHT_SETUP_TOKEN` and `FINSIGHT_MASTER_KEY` set.
-2. Open `http://localhost:5173`. The Setup screen appears because no owner exists yet.
-3. Enter a password of at least 12 characters, confirm it, give this browser a name, and enter the
-   setup code from `FINSIGHT_SETUP_TOKEN`.
-4. On the Accounts tab, add an account and pick a subtype such as `BANK_SAVINGS` or `CREDIT_CARD`.
-5. On the Plan tab, add a category (expense or income).
-6. On the Plan tab, set a monthly budget, add a recurring bill, add a goal, and view the tax summary for the current financial year. Budget categories and bills use expense categories.
-7. On the Transactions tab, add a transaction with quick add. Choose the account and category.
-8. On the Accounts tab, upload a `.csv` statement for an account with the CSV file type. Review the
-   rows, then commit. Commit is refused with 409 `STATEMENT_NOT_RECONCILED` until the statement
-   reconciles to its closing balance, has no import errors, and has no rows pending review.
+1. Start the backend with `FINSIGHT_JWT_SECRET`, `FINSIGHT_SETUP_TOKEN` and `FINSIGHT_MASTER_KEY` set, then the web
+   client.
+2. Open `http://localhost:5173`. The setup screen appears because no owner exists yet.
+3. Choose a password of at least 12 characters and enter your setup code.
+4. Continue with lesson 2 of the [tutorial](docs/TUTORIAL.md).
 
-### CSV statement format
-
-The parser is `backend/app/ingestion/csv_parser.py`. Header matching is case-insensitive and
-ignores extra spaces. Each column may use any of these names:
-
-- **Date** (required): `date`, `txn date`, `transaction date`, `value date`
-- **Description** (required): `description`, `narration`, `particulars`, `remarks`
-- **Amounts**, either split or single:
-  - Split: a debit column (`debit`, `withdrawal`, `withdrawal amt`, `dr`) and a credit column
-    (`credit`, `deposit`, `deposit amt`, `cr`).
-  - Single: an `amount` column. A negative value is a debit.
-- **Balance** (optional, used for reconciliation): `balance`, `closing balance`, `running balance`
-
-Also: UTF-8 (a BOM is accepted); day-first dates such as `31/12/2026`, `2026-12-31`, `31-Dec-2026`
-or `31/12/26`; amounts in rupees with at most two decimals, optionally with a `₹`, `INR` or `Rs` prefix,
-a `Cr`/`Dr` suffix or commas; exactly one of debit or credit above zero per row. Newest-first files are
-reversed automatically. Limits: 25 MB and 20,000 data rows.
-
-## Local AI assistant (optional)
-
-The Assistant tab answers questions with a model that runs on this machine through
-[Ollama](https://ollama.com). It stays off until Ollama is running and the model is installed.
-
-1. Install Ollama from `ollama.com`.
-2. Install a model. The default, `finsight-sft:2b`, is qwen3.5:2b fine-tuned on FinSight's own tools. It is
-   not in the Ollama library, so create it from the folder that holds its GGUF file and `Modelfile`:
-
-   ```bash
-   ollama create finsight-sft:2b -f Modelfile
-   ```
-
-   Without that file, use the stock model. It answers noticeably fewer questions correctly:
-
-   ```bash
-   ollama pull qwen3.5:2b
-   export FINSIGHT_OLLAMA_MODEL=qwen3.5:2b
-   ```
-
-3. Start Ollama. The desktop app runs the server in the background. `ollama serve` runs it in a
-   terminal. The default address is `http://127.0.0.1:11434`.
-4. Start the backend and the web client, sign in, and open the Assistant tab. The Local AI card
-   should show Ready.
-
-How it works:
-
-- To answer a question, the model calls FinSight's read-only lookup tools (budgets, bills, spending and so on)
-  and words the result. The lookups use a read-only database connection, so it cannot change the ledger.
-  The page lists what each answer looked up. A small model can still misread a figure: check anything important.
-- The monthly summary works from a snapshot of figures FinSight has already computed, with no tools.
-- One AI request runs at a time. The server refuses a second request with `AI_BUSY` (HTTP 429), and
-  the page disables Send and the suggestion chips while a request runs.
-- Each request that reaches the model writes one row to the `ai_requests` table in the local database:
-  the purpose, the outcome, the latency and a hash (for a question: of its length and the tools used). The question and the answer text are not stored.
-  Monthly summaries are also saved in `ai_insights`.
-- Nothing leaves the machine. The only network call goes to the Ollama address above.
-
-If the Ollama address is not `localhost` or a loopback IP, the AI endpoints return `AI_NOT_LOCAL`
-and no request is sent.
-
-## Backups
-
-FinSight can make an encrypted backup every night, at 2 am or soon after the server next starts. A backup
-holds the database, the statement files and the master key. Turn it on with a backup folder and a public
-key. Create the key with `keygen`, then move the private key off this PC: without it no backup opens, and
-with it anyone can read everything in a backup.
-
-The full steps, how to check a backup, how to restore after losing the PC, what each Privacy page message
-means, and the limits are in [docs/BACKUPS.md](docs/BACKUPS.md). In Docker, the steps are in
-[docs/DOCKER.md](docs/DOCKER.md).
-
-## Security notes
+## Security and privacy
 
 - The refresh cookie `fs_refresh` is `HttpOnly`, `Secure` and `SameSite=Strict`. Browsers keep `Secure`
   cookies only on HTTPS or `http://localhost`, so use one of those. On a LAN address over plain HTTP the
@@ -231,6 +437,10 @@ means, and the limits are in [docs/BACKUPS.md](docs/BACKUPS.md). In Docker, the 
 - The only outbound HTTP call is to the local Ollama server at `FINSIGHT_OLLAMA_URL`, and only when
   the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
   and proxy environment variables are ignored for this call.
+- In Docker, only the web page is published, on `127.0.0.1`. The API container has no route to the internet, runs
+  without root rights and has a read-only file system.
+- Statement files, saved PDF passwords and backups are encrypted. **The database itself is not**: anyone who can read
+  your disk can read it. Turn on BitLocker or similar disk encryption.
 
 ## Tests and checks
 
@@ -252,15 +462,73 @@ npm run build
 
 `npm run build` runs the type check and then `vite build`, writing to `web/dist/`.
 
+A test also checks that the packages Docker installs match the ones the app is tested with.
+
 ## Project layout
 
 ```text
 finsight/
-├── backend/   FastAPI app, ledger, ingestion and pytest suite (uv project)
-├── web/       React, Vite and TypeScript client (npm project)
-├── docs/      web-design-rules.md, the rules the web client follows
-└── CLAUDE.md  project instructions and deviations from the spec
+├── backend/            FastAPI app and its tests (uv project)
+│   └── app/
+│       ├── api/        endpoints, sign-in, limits
+│       ├── finance/    ledger, safe to spend, bills, insights, tax
+│       ├── ingestion/  CSV and PDF statement reading, review, commit
+│       ├── ai/         assistant, its tools and the figure check
+│       ├── mcp/        read-only tools for other programs
+│       ├── backup/     encrypted backups and restore
+│       └── database/   SQL migrations and sessions
+├── web/                React client (npm project)
+├── docs/               guides, design and audit documents
+├── docker-compose.yml  the containers
+└── CLAUDE.md           project instructions and differences from the spec
 ```
+
+## Limits
+
+**Not built**
+
+- "Keep private from AI summaries" on a category is saved but has no effect yet: the local assistant still sees that
+  category.
+- No screen records a refund, and a forgotten password cannot be reset.
+- Reading credit card statements, CAS files and investment holdings. You can keep investments as accounts with a balance.
+- An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.
+- Offline use, cloud AI and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
+  its package is not included and such a database cannot be backed up.
+- Automated releases and published images.
+
+**Built, but not yet proven**
+
+- Statement reading on real statements. Only made-up ones have been tried.
+- Docker on Linux and macOS, and the browsers Safari and Firefox. No real phone or screen reader has been tried.
+
+**Good to know**
+
+- One owner per installation, in rupees, with a dark theme only.
+- An account's type, opening balance and number cannot be edited after it is created.
+- The assistant is a small model. It can misread a figure, so check anything important.
+- A transaction dated in the future already counts in today's balances.
+- FinSight is not financial or tax advice. Tax limits are shown for the old regime, as information only.
+
+The full requirement-by-requirement check is in [docs/COMPLETENESS.md](docs/COMPLETENESS.md), and what comes next is in
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Documentation
+
+| Read this | To |
+|---|---|
+| [Tutorial](docs/TUTORIAL.md) | Go from nothing to a useful month, step by step |
+| [User guide](docs/USER_GUIDE.md) | Look up any screen or action |
+| [Docker](docs/DOCKER.md) | Install, update, stop and switch on the assistant |
+| [Backups](docs/BACKUPS.md) | Set up, check and restore backups |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Fix a problem |
+| [Architecture](docs/ARCHITECTURE.md) | See how the parts fit together |
+| [Design](docs/DESIGN.md) | Understand the ledger, statements and screens |
+| [API](docs/API.md) | Look up an endpoint |
+| [Statement layouts](docs/STATEMENT_LAYOUTS.md) | See which PDF layouts are read |
+| [Assistant evaluation](docs/EVALUATION.md) | See how well the assistant answers |
+| [Web design rules](docs/web-design-rules.md) | Change the interface |
+| [Completeness](docs/COMPLETENESS.md) and [roadmap](docs/ROADMAP.md) | See what is done and what is next |
+| [Releasing](docs/RELEASING.md) and [changelog](CHANGELOG.md) | Prepare a version |
 
 ## Deviations from the spec
 
@@ -271,3 +539,7 @@ The full list is in [CLAUDE.md](CLAUDE.md). In short:
 - Journal entries start as `DRAFT` and are zero-sum checked when `POSTED`. Posted lines are immutable;
   corrections are reversal entries.
 - No floats in any money path. Amounts are integer paise.
+
+## Licence
+
+[MIT](LICENSE).
