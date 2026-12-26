@@ -1,353 +1,321 @@
-# FinSight web client — design rules
+# FinSight web client: design rules
 
-Binding for everything under `web/`. This file describes UI v2 as shipped on `feat/ui-v2`. It supersedes the
-frosted v1 rules: where it says something different from earlier versions, this file wins. `docs/ui-v2-spec.md`
-is the brief the v2 work was built from; it is history, not a second rulebook. Rules are taken from Apple's Human
-Interface Guidelines (citations are `file.md › Heading` in the apple-design-review references) and the
-apple-design-motion skill. This is a web app, so Apple's principles and foundations apply; native-only
-conventions do not.
+Binding for everything under `web/`. This file describes the web app as the code ships it today. It wins over
+`docs/ui-v3-spec.md` and `docs/ui-v2-spec.md`. The v3 spec explains why the app looks the way it does; the code and
+this file say what is true now. Citations are `file.md › Heading` in the apple-design-review HIG references, kept
+only where the rule still holds.
+
+When a value here disagrees with the code, the code is right and this file needs fixing. `web/src/styles/tokens.css`
+is the only place raw colours live.
 
 ## Departures from the HIG
 
-These are the owner's explicit choices. Each one overrides the HIG default for that topic.
+These are deliberate. Each one overrides the HIG default for its topic.
 
-- Glass on content. Cards, bento tiles and the left rail use the glass surface, not only floating bars and dialogs.
-- Dark only. There is one dark theme and no light theme or in-app switch. `color-scheme: dark` is set in `tokens.css`.
-- One neon accent on an ink base. The accent is used sparingly (see Color). Ambient light sits behind the page.
+- Sentence case everywhere. Buttons, titles, labels, menu items and tab names use sentence case, not Apple's
+  title-style capitals.
+- Dark only. There is one dark theme, set by `color-scheme: dark` in `tokens.css`. There is no light theme and no
+  in-app switch.
+- The accent is not the primary button colour. FinSight blue marks selection, focus, links, today and data. The
+  primary button is a white pill.
+- Glass is for the floating layer only. Content panels are translucent frames with no blur. Only chrome (the rail,
+  the mobile tab bar, the wide-screen header, dialogs and menus) blurs what is behind it.
+- Privacy is not a tab. It is a quiet link beside Sign out. The app has five tabs.
 
 ## Thesis and signature
 
-- The app answers one question first: how much can I safely spend today?
-- Signature element: the Home hero, "Safe to Spend". The figure is the largest type on the page
-  (`--type-display`, clamp 2.75rem to 4.75rem, weight 700, tracking -0.035em, tabular lining numerals). It is
-  filled with a gradient from `--text` into `--neon-strong`. The hero is the one panel with a lit top edge
-  (`.safe-to-spend::after`, a neon hairline fading at both ends) and a neon-tinted rim. A soft accent aura
-  (`--hero-aura`) rises from its top-trailing corner.
-- One segmented breakdown bar sits beneath the figure: cash, minus card dues, minus upcoming bills, minus goal
-  locks. Every segment has a text label and an amount; colour is never the only carrier.
-- Everything else is calm: one UI typeface, ink surfaces, glass panels with hairline rims, and one accent.
+- The app answers one question first: how much can I spend today without hurting anything I owe or saved for?
+- Signature: the Home runway (`pages/home/Runway.tsx`, class `.runway`). One slim column per remaining day of the
+  month. Today is lit in the accent. Bills are dots on their due dates. The headline is the daily allowance and the
+  amount safe until the month ends. A line below shows the arithmetic: cash, minus card dues, bills and goals.
+- In a deficit month the headline reads "short this month" with the amount, and no day is lit.
+- The runway is the one bold element. Everything around it stays quiet.
 
-## Accessibility (failures block acceptance)
+## Colour and surfaces
 
-- Text contrast at least 4.5:1; 3:1 for text 18px+ or bold, and for graphics and borders.
-  `accessibility.md › Vision`, `dark-mode.md › Best practices`
-- Contrast is computed from the token values in a test, never estimated. `contrast.test.ts` parses
-  `tokens.css` and the ambient stops in `ambient.css`, composites every translucent text and fill over each
-  backdrop it sits on, and asserts 4.5:1 for text roles, 3:1 for graphics, and 7:1 for one small-text role on
-  `--ink-raised`. If a pair fails, adjust the value, not the threshold.
-- All sizes in `rem`; layout survives 200% text zoom with rows growing and columns stacking.
-  `typography.md › Supporting Dynamic Type`, `layout.md › Adaptability`
-- Hit targets at least 44x44 CSS px on touch widths; never below 28x28. Tab bar links are 3.25rem tall and
-  rail links 2.75rem. `buttons.md › Best practices`
-- Nothing by colour alone: amounts carry a sign or the words "in"/"out"; status has text or an icon with a
-  label; due-soon bills say "Due soon" beside the warning colour. `color.md › Inclusive color`
-- Icon-only controls have an `aria-label`. Everything works from the keyboard with a visible `:focus-visible`
-  ring: a 2px `--neon` outline with `--neon-glow` (`base.css`). `accessibility.md › Vision`, `accessibility.md › Speech`
-- Any swipe has a button alternative. Nothing auto-dismisses on a timer. `accessibility.md › Mobility`,
-  `accessibility.md › Cognitive`
+- Colours are custom properties named by role, defined only in `web/src/styles/tokens.css`. Components use token
+  names. No raw hex, no `rgb()` and no colour without a token. One colour means one thing.
+  `color.md › System colors`, `color.md › Best practices`
+- Do not copy the token table into components or docs. Look the value up in `tokens.css`.
+- Page: `--bg`, with a fixed, static ambient plane (`ambient.css`) of five colour fields under a scrim. It never
+  animates and takes no pointer events.
+- Glass frames: `--surface` is the panel fill. `--surface-2` is an inner well (`.inset`) or a row hover. `--surface-3`
+  is a track, a pressed row or a selected row. Edges use `--frame-edge`; the shadow is `--frame-shadow`.
+- Chrome: `--chrome-fill` with `--chrome-sheen`, `--chrome-edge`, `--chrome-specular` and `--chrome-filter`. Shadows:
+  `--shadow-float` for chrome and `--shadow-panel` for dialogs.
+- Lines: `--line` is a decorative hairline. `--control-edge` bounds inputs and secondary buttons and reaches 3:1.
+- Text: `--text`, `--text-2` (labels, secondary text) and `--text-3` (captions, quiet text).
+- Accent: `--accent` for selection, focus, links, today and the spending series. `--accent-strong` is the hover tint.
+  `--accent-wash` is the selected fill. `--on-accent` is the text on an accent fill.
+- Primary button: `--primary-fill` with `--on-primary` text. Hover uses `--primary-hover`; press uses `--primary-pressed`.
+  The accent is not a button colour (`controls.css`).
+- Status: `--positive` (income, saved), `--negative` (overspent, deficit, errors) and `--warning` (due soon). A status
+  colour always comes with a word, a sign or an icon.
+- Spending is neutral (`--text`) with a minus sign. Income is `--positive` with a plus sign. Red means a problem only.
+- Category hues (`--cat-*`) tint chip glyphs and bar fills. Never body text.
+- Focus: a 2px `--text` outline with a 6px halo in `--surface-3`. Text fields use `--focus-ring`.
+- Spacing: `--s-1` (0.25rem) to `--s-8` (4rem). Component sizes (hit targets, icons, column widths) are rem literals.
+- Radius: panels `--r-panel` (20px). Controls `--r-control` (12px). Pills and chips `--r-chip`. Dialogs, the rail and
+  the runway use 28px.
+- Padding: panels `--panel-pad` (1.5rem; 1.25rem below 48rem). Page gutter `--page-gutter` (2rem; 1rem below 48rem).
 
-## Layout
+## Type
 
-- Layout follows available width, not device. Same functions at every width. Content is capped by `.page`
-  (`layout.css`): `--content-wide` (68rem), and 72rem once the rail is shown. `layout.md › Size classes`
-- Breakpoints: below 48rem one column; 48rem to 64rem two columns on Home; 64rem and wider the 12-column bento.
-  The rail changes at the same points (see Navigation).
-- Grids use `minmax(0, 1fr)` tracks. Cards in the same row stretch to share their top and bottom edges.
-- Page gutter `--gutter` (1rem); no horizontal page scroll at 320px wide.
-- Most important content top and leading. Respect `env(safe-area-inset-*)`. `layout.md › Visual hierarchy`,
-  `layout.md › Guides and safe areas`
+- Faces: the platform stacks `--font-ui` and `--font-display` in `tokens.css`. No web font and no monospace face.
+  `typography.md › Specifications`
+- Figures (money, counts, dates in columns) use tabular, lining numerals: `.money`, `.num`, `.tabular` and `.amount`
+  in `base.css`.
+- `Money` (`components/Money.tsx`) sets the paise at 0.8em in `--text-3`. Hero figures pass `whole` and drop the paise.
+- Classes in `base.css`:
+  - `.hero-figure`: the runway figure. `clamp(3rem, 6vw, 4.5rem)`, weight 700.
+  - `.page-title` or `.large-title`: `clamp(1.75rem, 2.6vw, 2.5rem)`, weight 700.
+  - `.title` or `.title2`: 1.375rem, weight 650.
+  - `.metric`: 1.5rem, weight 600.
+  - `.headline` or `.row-title`: 0.9375rem, weight 550.
+  - `.section-title`: 1.25rem, weight 650, sentence case, in `--text`. Card and section labels use it. `.plan-section-title`
+    shares the same style.
+  - `.subhead`: 0.9375rem, weight 500, in `--text-2`.
+  - `.caption` or `.footnote`: 0.8125rem, in `--text-2`. `.caption.is-quiet` uses `--text-3`.
+- Body is 0.9375rem (15px) on a 1.375rem (22px) line. Captions and labels are 0.8125rem. Tab labels are 0.6875rem
+  (0.625rem from 22.5rem down), capped at 3.2vw.
+- No all-caps text. The stylesheets set no `text-transform`. Hierarchy comes from size and weight.
+- Weights in use: 400 (body), 450 (captions), 500 (subheads, tab labels, Sign out), 550 (row titles), 600 (buttons,
+  metrics, the current nav link), 650 (titles), 700 (hero and page titles). `typography.md › Ensuring legibility`
+- Rows may wrap. Do not truncate inside scrolling lists. `typography.md › Supporting Dynamic Type`
+
+## Layout, breakpoints and shell
+
+- Layout follows available width, not device.
+- `.page` caps the content column at `--content-max` (70rem) and centres it.
+- Breakpoints in the stylesheets:
+  - 22.5rem: tab labels shrink to 10px.
+  - 30rem: chart values hide and a one-line readout takes over (`charts.css`).
+  - 48rem: the rail appears; Home becomes two columns; dialogs become bottom sheets below this.
+  - 64rem: the rail widens to 15rem with labels; Home becomes the 12-column grid.
+- Below 48rem: a floating tab bar at the bottom, inset 16px, in a pill shape. Each link is an icon over a one-word
+  label. Labels do not wrap. The header is a plain brand row with no glass. Privacy and Sign out sit at its right end.
+  The page reserves room for the bar. `tab-bars.md › Phone (iOS)`
+- 48rem to 64rem: a fixed, floating rail 4.5rem wide (`--rail-width`). Icons only. Each label stays in the DOM and is
+  visually hidden; it shows in a tooltip on hover and keyboard focus.
+- 64rem and wider: the same rail at 15rem (`--sidebar-width`), with icon and label. The wordmark sits at the top;
+  Privacy and Sign out sit at the foot. `tab-bars.md › Tablet (iPadOS)`
+- Grids use `minmax(0, 1fr)` tracks. Cards in one row share their top and bottom edges.
+- No horizontal page scroll at 320px wide.
+- Header and tab bar respect `env(safe-area-inset-*)`. `layout.md › Visual hierarchy`, `layout.md › Adaptability`
 
 ## Navigation
 
-- Five destinations: Home, Transactions, Accounts, Plan, Assistant. Links navigate; they never perform actions.
-  `tab-bars.md › Best practices`
-- 64rem and wider: a fixed, full-height left rail, 15rem wide (`--sidebar-width`), in the strong glass fill with a
-  10px blur (`layout.css`). It holds the wordmark at the top, the five links (icon and label, 2.75rem rows), and
-  Sign Out at the foot.
-- 48rem to 64rem: the same rail collapsed to 4.5rem. Icons only; each label stays in the DOM, visually hidden, and
-  shows in a glass tooltip on hover and keyboard focus. The wordmark is hidden, the mark stays.
-- Below 48rem: the header is a plain brand row with no glass, and Sign Out sits at its right end. The five links
-  are a fixed bar at the bottom in the strong glass fill with a top rim. Each link is an icon above a single-word
-  label (11px, or 10px at 22.5rem and below). Labels never wrap. The page reserves room for the bar. `tab-bars.md › Phone (iOS)`
-- The current link is marked with `aria-current="page"`, shown by colour and weight: 600 on the rail, 700 in the
-  tab bar. On the rail it has a 2px neon bar on its leading edge and a neon-tinted fill; in the tab bar the icon is
-  filled with the accent glass. Under `prefers-contrast: more` and forced colours the current link also gets a 2px
-  outline, since forced colours remove the tint. `tab-bars.md › Tablet (iPadOS)`
-- A link never changes width between current and not current: the bold width is reserved by a hidden copy of the label.
-- Sign Out is a plain button (`.btn-plain`) in the header on every page. It is not a link and not part of any
-  page. It is muted at every width: `--text-secondary`, weight 500.
-- Never hide or disable a link; an empty section explains itself and offers the next step.
+- Five tabs, in this order: Home, Transactions, Accounts, Plan, Assistant (`layout/navItems.ts`). Tabs navigate and
+  never perform actions. `tab-bars.md › Best practices`
+- The links sit in a `nav` labelled "Primary" (`layout/PrimaryNav.tsx`). The current link has `aria-current="page"`.
+  It is shown by colour and weight: accent text at weight 600. In the tab bar it also gets a light tint behind it.
+- A link does not change width when it becomes current. A hidden copy of its label, at the bold weight, reserves the width.
+- Privacy is a quiet link (`.privacy-link`) beside Sign out in the header. It is not in the nav and not a sixth tab.
+- Sign out is a plain button (`.btn-plain`, class `.sign-out-button`). While it runs it reads "Signing out…".
+- Never hide or disable a tab. An empty section explains itself and offers the next step.
   `tab-bars.md › Best practices`, `writing.md › Best practices`
-- The primary nav preloads a route's chunk on `pointerenter`, `focus` and `pointerdown`. Each route preloads once
-  (`PrimaryNav.tsx`, `web/src/routePreload.ts`).
 
 ## Page header
 
-- Every page has a page title (`.large-title` or `.title`) and, where useful, contextual meta. On Home the meta is
-  today's date ("Sunday, 30 November").
-- No duplicate wordmark when the rail is visible.
+- Every page has a `PageHeader` (`components/PageHeader.tsx`) with a `.page-title` h1. Where useful it adds a meta line.
+- Home's meta is today's date, for example "Tuesday, 1 December".
+- Assistant puts its privacy line in the meta and the AI status pill beside it.
+- Show one wordmark at a time: the rail or the header, not both.
 
-## Typography
+## Components
 
-- One UI typeface: the system stack. `--font-ui` and `--font-display` are the platform stacks in `tokens.css`
-  (`-apple-system`, `Segoe UI`, `system-ui`, and so on). Inter and `@fontsource` are not loaded.
-- There is no monospaced face. JetBrains Mono was removed.
-- Figures use the UI face with tabular, lining numerals on every money value and count: `font-variant-numeric:
-  tabular-nums lining-nums` (set in `base.css` for `.num`, `.tabular`, `.amount`, `.row-amount`, and in the
-  stylesheets for Home figures).
-- Tokenised type sizes (`tokens.css`): display `--type-display`, title `--type-title` (1.375rem), metric
-  `--type-metric` (1.75rem), body `--type-body` (1rem), label `--type-label` (0.8125rem). Each has its own
-  tracking and weight.
-- Legacy classes in `base.css`, rem: Large Title 2.125rem (line height 2.75rem, the one header height), Title 1.75rem bold,
-  Title 2 1.375rem weight 650, Headline 1.0625rem semibold, Subhead 0.9375rem semibold, Footnote 0.8125rem, and
-  Eyebrow 0.75rem, weight 600, uppercase, 0.08em tracking (card and section labels).
-- Body is 1rem at line height 1.5. Nothing below 11px, except the tab labels at 22.5rem (360px) and below, which are 10px.
-  `typography.md › Specifications`
-- Weights in use: 400 (body), 500 (tab labels, Sign Out), 550 (labels), 600, 650 (titles and metric figures) and 700
-  (display, bold current tab). The variable font allows the in-between weights, so they are used on purpose.
-  `typography.md › Ensuring legibility`
-- Row text may wrap; do not truncate inside scrolling lists. `typography.md › Supporting Dynamic Type`
+### Buttons
 
-## Color
+- One primary button per view. `.btn-primary` is the white pill: `--primary-fill` with `--on-primary` text.
+- `.btn-secondary`: `--surface-3` with a `--control-edge` border. For a second action.
+- `.btn-plain`: no fill, accent text. For Close, Cancel, Clear conversation and Sign out.
+- `.btn-destructive`: quiet, `--negative` text. `.btn-destructive-primary` has the `--negative` fill and is for a
+  confirming step. A destructive action is never the primary one.
+- Buttons are 2.5rem tall, or 2.75rem on coarse pointers. Press scales to 0.97 over 100ms.
+- A busy button uses `aria-disabled`, so it keeps focus. Its label changes while the work runs ("Summarising…").
+  `buttons.md › Platform considerations`
+- Disabled buttons (`.btn:disabled`) drop to 45% opacity.
+- Labels start with a verb and say what happens: "Check again", "Clear conversation". Sentence case.
+  `buttons.md › Content`
 
-- Colours are CSS custom properties named by role, defined only in `web/src/styles/tokens.css`. Components never use
-  raw hex, and no component sets a colour without a token. One colour means one thing. `color.md › System colors`,
-  `color.md › Best practices`
-- Neon (`--neon`, `#5CC8FF`; `--accent` is an alias) is for the active nav item, the focus ring, the hero figure
-  gradient end, the primary button, the current chart point, and the spending series in charts. Its brighter
-  partner `--neon-strong` is used in the hero figure gradient and the lit hero edge.
-- Income is `--positive`. Spending is `--neon`. Warnings are `--warning`. Card and section labels use
-  `--text-secondary`; they never use neon.
-- Ink surfaces: `--ink` is the page base and `--ink-raised` the solid fallback for every glass surface.
-- Text: `--text`, `--text-secondary`, `--text-tertiary`. Tertiary text is for month labels and other low-emphasis
-  text; it still meets 4.5:1 on each backdrop.
-- Semantic colours carry meaning only alongside text or an icon: `--positive`, `--negative` (icons and rules),
-  `--negative-text` (text that must be read, such as the deficit line and overspent context), `--warning`.
-- Token values (`tokens.css`, dark):
+### Dialogs
 
-  | Token | Value | Use |
-  |---|---|---|
-  | `--ink` | #06080D | page base |
-  | `--ink-raised` | #0D1017 | solid fallback surface |
-  | `--text` | rgba(255,255,255,.94) | primary text |
-  | `--text-secondary` | rgba(255,255,255,.66) | labels, secondary text |
-  | `--text-tertiary` | rgba(255,255,255,.52) | month labels, low-emphasis text |
-  | `--neon` | #5CC8FF | accent, focus, spending series |
-  | `--neon-strong` | #8AD8FF | hero figure gradient end |
-  | `--positive` | #4FDC6C | income, saved |
-  | `--negative` | #FF7169 | negative icons and rules |
-  | `--negative-text` | #FFAFA9 | negative text |
-  | `--warning` | #FFB340 | due soon, warnings |
+- `Dialog` (`components/Dialog.tsx`) is a native `<dialog>` opened with `showModal()`. It traps focus and closes on
+  Escape. Focus returns to the element that opened it.
+- The title is `.dialog-title` (`.title`). The Close button is `.btn-plain` in the header.
+- Dialogs use the chrome recipe, `--shadow-panel`, and a 28px radius.
+- Below 48rem a dialog is a bottom sheet with rounded top corners and the safe-area inset at its foot.
+- While a save is busy, Escape and Close do nothing.
 
-- `prefers-contrast: more` raises the text tokens to #FFFFFF, `--text-secondary` to .85 and `--text-tertiary` to .78,
-  and makes separators .35. See Accessibility modes.
+### Menus
 
-## Glass and surfaces
+- `Menu` (`components/Menu.tsx`) follows the WAI-ARIA menu button pattern. The trigger is an icon button with an
+  `aria-label` that names the row it acts on. It is 2.75rem square.
+- Items are `.menu-item`, 2.75rem tall on coarse pointers. Arrow keys move with wrap; Home and End jump; Escape
+  returns focus to the trigger.
+- A destructive item uses `--negative`. A disabled item stays visible and focusable.
 
-- Content panels share one recipe, set in `base.css`: `.card`, `.accounts-section`, `.plan-section`,
-  `.tx-group-rows`, `.auth-card` and `.tx-filters`. Each has the fill `--glass-fill` (white at .06), a 1px `--rim`
-  border, `--r-panel` (20px) corners, `--shadow-raised`, and `backdrop-filter: var(--glass-filter)` (12px blur,
-  saturate 160%).
-- The rim light is a `::before` overlay: a 1px gradient from `--rim-lit` at the top-left to transparent. Interactive
-  panels (`.card.is-interactive`, links and buttons that are cards) rest at 70% of that light and go to full on hover
-  or press. Hover changes the rim only. There is no lift.
-- Floating layers (the tab bar, the left rail, and dialogs: `.primary-nav`, `.app-header`, `.app-dialog`) use
-  `--glass-fill-strong` with `--glass-sheen`, a `--glass-floating-edge` border and an inset `--glass-specular` line.
-  Their shadow is `--shadow-float`, or `--shadow-panel` for dialogs. The rail and tab bar blur 10px, a little less
-  than content panels (`layout.css`). Below 48rem the header itself has no glass.
-- Never glass on glass. Anything inside a glass panel uses `.inset`: the `--inset-fill` tint (white at .04), radius
-  `--r-inset` (12px), no `backdrop-filter`. Rows inside a panel share the panel's one surface. Tooltips inside
-  the rail have a strong fill and no blur of their own.
-- Chart tooltips are portalled to `body` (`ChartTooltip.tsx`), so they are never inside a panel. See Charts.
-- The Home hero is a panel with one extra layer: a `--hero-tint` wash and a `--hero-aura` radial gradient, plus the
-  lit top edge. Under `prefers-reduced-transparency`, `prefers-contrast: more` or without `backdrop-filter` support
-  the tints are transparent and the fill is the solid `--ink-raised`, so the hero is an ordinary solid card.
-- Spacing comes only from the scale: `--s-1` (0.25rem) to `--s-7` (3rem). Inside a panel use `--card-pad` (1.25rem;
-  1.5rem from 48rem). Between bento tiles use `--s-4` (or `--section-gap`, 1rem; 1.25rem from 48rem). Between page
-  sections use `--s-6`. Component sizes (hit targets, icons, column widths) are rem literals.
-- Radius: panels `--r-panel` (20px); insets `--r-inset` (12px); chips and pills `--r-pill`.
-- Card and section headers use one quiet label style: `.eyebrow`, `.section-title` and `.plan-section-title`
-  (`base.css`). They are 0.75rem, weight 600, uppercase, `--text-secondary`, with no accent and a minimum height of
-  1.5rem. `.section-header` and `.plan-section-header` hold the label and an optional action on one line. A header
-  that holds a field (the Plan tax year selector) centres its items (`.plan-section-header:has(.field)`, `plan.css`).
-- The ambient background (`ambient.css`, `body::before`) is fixed, static and decorative: three radial fields on
-  `--ink` (blue at top centre, violet at top right, teal at bottom left). It has no animation, takes no pointer
-  events, and is hidden under `prefers-reduced-transparency` and `prefers-contrast: more`.
+### Fields
+
+- `Field` (`components/Field.tsx`) renders a visible `<label>` above its input. Placeholders only show format.
+  `text-fields.md › Best practices`
+- Inputs are `.field-input`: a `--control-edge` border and `--r-control` corners. On coarse pointers they are 2.75rem
+  tall. Hover and focus ease the border colour.
+- Hint text is `.field-hint`. An error is `.field-error`, with `role="alert"`, beside the field.
+- A select uses `SelectField` (`components/SelectField.tsx`).
+
+### Chips
+
+- `.chip` is a pill, 2rem tall (2.75rem on coarse pointers), with a `--line` border. `.chip.is-selected` (or
+  `aria-pressed="true"`) marks the selected state.
+- Chips are for filters and suggestions. They do not open dialogs.
+- Category chips (`components/CategoryChip.tsx`, `.category-chip`) are 2.25rem circles. The glyph takes the category
+  hue on a faint tint of it, so the row text carries the category name.
+
+### Notices, loading and empty states
+
+- `.notice` is the inline message. Results and progress go in a `role="status"` region. Errors that need attention
+  now use `role="alert"`.
+- Empty states name the next step and offer a button for it. `writing.md › Best practices`
+- Failed loads show `LoadError` (`components/LoadError.tsx`) with a retry button. Show a skeleton while loading;
+  skeletons are static. `loading.md › Best practices`
+- Status stays next to its item. Confirm only irreversible loss. `feedback.md › Best practices`
+
+### Money
+
+- Amounts are text with tabular figures. The sign carries direction: "−" for spending, "+" for income. Colour never
+  carries it alone.
+- Hero figures are whole rupees. List amounts show paise, smaller and quieter.
+
+### Statement files
+
+- The original file of a statement is downloaded, never shown inside the app (`pages/accounts/DownloadOriginal.tsx`).
+- A transaction links to the statement it came from (`pages/transactions/SourceStatement.tsx`).
 
 ## Home
 
-Home is a 12-column bento from 64rem (`home.css`), with the tiles in reading order.
-
-- Row A: the hero "Safe to Spend" (columns 1 to 8, rows 1 to 2) and the "Position" panel (columns 9 to 12, rows 1 to 2).
-- Hero content, top to bottom: label, the display figure (counts up once over 600ms, `SafeToSpend.tsx`), the line
-  "Safe to spend today", the segmented breakdown bar, and the legend.
-- Position panel: one glass panel with two groups split by a hairline. Net worth is a metric with no context line.
-  This month shows spending and income as figures, each over a 6px dual track (spending `--neon`, income
-  `--positive`), each scaled against the larger of the two. Spending's context line is "N% of this month's income".
-  Income's context line is "Saved" or "Overspent" with the difference, coloured `--positive` (`.is-positive`) or
-  `--negative-text` (`.is-negative`).
-- Row B: Six-Month Trend (columns 1 to 7) and Spending by Category (columns 8 to 12).
-- Row C: Upcoming Bills (columns 1 to 5, a timeline of date chip, name and amount) and Highlights (columns 6 to 12).
-  Highlights has no glass panel: its heading and list sit on the ambient plane, separated by hairlines.
-- Row D: the Review row, a slim full-width link to Transactions. It is always rendered: "Nothing to review" when
-  nothing is pending, otherwise the count.
-- 48rem to 64rem: two columns. The hero, Trend, the Review row and the loading stack span both. Position and Bills
-  share a row, as do Categories and Highlights.
-- Below 48rem: one column in this order: hero, position, bills, trend, categories, highlights, review.
-- The hero breakdown legend is a list below 48rem. From 48rem it is a three-column grid of stat cells, five used,
-  divided by hairlines. Each cell is a small secondary label over its figure.
-- Bento tiles fade in and rise 8px over `--dur-3`, staggered 50ms in reading order, once per mount.
-- Interactive tiles brighten their rim on hover. Nothing else moves on hover.
+- Home uses a 12-column grid from 64rem (`pages/HomePage.tsx`, `.home-grid`, `home.css`). Two columns from 48rem; one
+  column below.
+- Order: the review row (`ReviewRow`), the reminder row (overdue and upcoming bills), then the runway, "This month",
+  upcoming bills and the insights.
+- The runway spans columns 1 to 8 at 64rem. "This month" spans 9 to 12. Upcoming bills span 1 to 5.
+- "This month" (`ThisMonth.tsx`) shows spending, income and net worth as three figures, each with one context line and
+  no bars. Income's line reads "Saved" or "Overspent" with the difference.
+- Insights (`InsightsSection.tsx`) load on their own, so a slow request never holds back the runway. They hold category
+  spend (`CategorySpend.tsx`, with the essential and optional split), the six-month trend (`TrendChart.tsx`) and
+  Highlights. Highlights sit on the page with no panel: a heading and a list.
+- Interactive tiles brighten their edge on hover. Nothing else moves on hover.
 
 ## Charts
 
-Charts are hand-rolled SVG with no chart library. Charts only where they beat a list, each with a one-line takeaway
-above it and a text alternative in the DOM. `charting-data.md › Best practices`
-
-- Shared: hairline gridlines (`--hairline`), no axis boxes, month labels in `--text-tertiary`, values formatted with
-  the money formatter, tabular numerals.
-- Six-Month Trend (`TrendChart.tsx`, `charts.css`): grouped bars per month, income in `--positive` and spending in
-  `--neon`, with gradient fills and rounded tops (`BAR_TOP_RADIUS`). Bars grow `scaleY` from the baseline, staggered
-  30ms, once. The latest month's values print above its bars and the legend sits in the card header. Below 30rem
-  the printed values are hidden and a one-line readout under the chart carries them.
-- Keyboard and pointer: each month is a focusable target (`.trend-target`) with a roving `tabIndex`; Arrow keys move
-  between months. Focus or pointer enter shows the active month's readout and tooltip. Each target's accessible name
-  is the month summary ("September 2026: Income ... · Spending ...").
-- Tooltip: `ChartTooltip` (`role="tooltip"`) is portalled to `body`, positioned above its anchor (or below when there
-  is no room), clamped to the viewport, and re-measured on resize and scroll. It is a small glass label with
-  `--r-inset` corners, a 12px blur and a `--rim` border. Its fade and 4px rise take `--dur-1`.
-- Non-active months and segments dim to 45% opacity (60% under `prefers-contrast: more`) by opacity only.
-  The bars themselves are never opacity-animated.
-- Spending by Category (`CategorySpend.tsx`, `charts.css`): ranked rows (name, amount, share %), each with a 6px
-  track (`--inset-fill`). The fill grows `scaleX` from the left, staggered 40ms. The top row uses a neon gradient;
-  the others a dimmer blue. Bars are decorative (`aria-hidden`); the text carries every value.
-- Hero breakdown (`BreakdownBar.tsx`, `charts.css`): segments reveal left to right with `scaleX`, staggered 60ms,
-  once. The bar has `role="img"` with a text description of the whole breakdown. Pointer hover dims the other
-  segments; the legend below carries the same values in text for keyboard and screen-reader users.
-- Segment colours keep text labels. Forced colours swap the series colours for system colours (`CanvasText`,
-  `Highlight`) and mark the active item with a 2px `CanvasText` outline.
-
-## Count-up
-
-- `useCountUp(target, { duration })` (`web/src/hooks/useCountUp.ts`) counts from zero to the target over `duration`
-  milliseconds with an ease-out cubic, once per target change. The Safe to Spend figure uses 600ms.
-- Under reduced motion, or where `requestAnimationFrame` is unavailable, the hook returns the final value at once.
-- The element's accessible name is always the final formatted value (`role="img"` with `aria-label`). The visual
-  digits sit inside that image, so they are not read out as they count.
-
-## Buttons and forms
-
-- One prominent button per view. The prominent button (`.btn-primary`, `controls.css`) is a neon-tinted fill with a
-  neon rim and a light label. Destructive actions are never the prominent one. `buttons.md › Style`, `buttons.md › Role`
-- Disabled prominent button (`.btn-primary:disabled`): a neutral well with a `--text-secondary` label, no shadow,
-  and `cursor: not-allowed`. Other disabled buttons (`.btn:disabled`) drop to 55% opacity as a whole.
-  The primary button's hover ring fades in on a pseudo-element; its box-shadow never animates.
-- Labels start with a verb and say what happens ("Add Expense", "Sign In"); title case for buttons and titles, sentence
-  case for body and errors. `buttons.md › Content`, `writing.md › Best practices`
-- Every field has a visible `<label>`; placeholders only show format. `text-fields.md › Best practices`
-  The one exception is the Transactions toolbar from 48rem, where the labels are visually hidden and the
-  placeholder and chip text carry the meaning.
-- Never prefill a password. Use the right `type`, `inputmode` and `autocomplete`.
-  `entering-data.md › Best practices`
-- Offer a select when options are known. Validate on blur; show the error beside the field, say how to fix it, no
-  "oops", no blame. `entering-data.md › Best practices`, `writing.md › Best practices`
-- A slow action disables its button and changes its label ("Signing In…"). `buttons.md › Platform considerations`
-- Money input: the user types rupees; convert to integer paise with string math, never floats.
-
-## Lists and feedback
-
-- Transactions are text rows grouped by date in one panel per day (`.tx-group-rows`). A row that opens detail shows
-  a chevron. Each row leads with a decorative category-initial avatar (`.tx-avatar`, `aria-hidden`); the row text
-  carries the meaning. Money in is set in `--positive`, and the sign or the words carry it too.
-  `lists-and-tables.md › Best practices`
-- Hairline dividers separate rows; rows never get their own panel.
-- Transactions filters sit in one glass toolbar card (`.tx-filters`, `transactions.css`). Below 48rem they stack with
-  visible labels. From 48rem they are one row: a search field with the placeholder "Search transactions", the two
-  selects, and the Needs Review chip (a checkbox styled as a pill).
-- Show a skeleton or the cached view immediately while loading. Skeletons stay static. `loading.md › Best practices`
-- Status stays next to its item; confirm only unexpected, irreversible loss. `feedback.md › Best practices`
-- Empty states name the next step and give a button for it. `writing.md › Best practices`
-
-## Brand
-
-- `web/src/components/BrandMark.tsx` draws the mark: a 32 by 32 SVG with a lens ring that opens at the top right, a
-  line that rises through the opening, and a spark at its end. The ring and line use `currentColor`. The spark uses
-  `--glint` (#C4ECFF) with a soft glow.
-- `BrandLockup` sets the mark beside the wordmark "FinSight", with "Sight" in `--accent`. The wordmark is real text,
-  so it scales and screen readers read it once.
-- Where it appears: the app header or rail (`AppShell.tsx`, mark 1.75rem square) and the sign-in and setup screens
-  (`AuthLayout.tsx`).
-- Used alone, a mark with a `title` has `role="img"` and that label. Without a title it is `aria-hidden`.
+- Charts are hand-rolled SVG. There is no chart library. Use a chart only where it beats a list. Each chart has a
+  one-line takeaway above it and a text alternative in the DOM.
+- Shared: hairline gridlines, no axis boxes, month labels in `--text-3`, values in the money formatter, tabular numerals.
+- Series colours: income `--positive`, spending `--accent`.
+- Bars and category fills are decorative (`aria-hidden`). The text carries every value.
+- Forced colours replace series colours with system colours and mark the active item with an outline (`charts.css`).
+  `charting-data.md › Best practices`
 
 ## Assistant
 
-The Assistant tab (`web/src/pages/AssistantPage.tsx`) has three cards.
+The Assistant tab (`pages/AssistantPage.tsx`, `pages/assistant/`) has a status card, a "This month" card and a chat.
 
-- Local AI card. Shows one of five states: Checking, Ready (with the model name), Model missing (with
-  `ollama pull <model>` and a Copy Command button), Not running (install steps), or Unavailable (with the server
-  message). Check Again runs the check again. The card ends with the privacy line: "Your data never leaves this
-  device. The assistant reads your numbers; it cannot change them."
-- This Month card. Always shows the rule-based highlights, which need no model. When the AI is ready, a
-  "Summarise My Month" button asks for a written summary: a headline, key observations, suggested actions and the
-  disclaimer. Without the AI it says the summary is available once the AI is ready.
-- Ask the Assistant card. Four suggestion chips each send their question. The question box takes up to 500
-  characters. Enter sends and Shift+Enter adds a line. Each new question carries the last six messages. Clear
-  Conversation empties the log. A failure shows its message with Try Again.
-- One request at a time. While a chat or a summary runs, Send, the chips, the summary button and Clear Conversation
-  are disabled. The server also refuses a second request while one runs.
-- When the AI is not ready, the question box and chips are disabled, and the hint points to the status card.
-- The disclaimer is shown only with monthly summaries. Chat answers do not show it.
-- The conversation is kept in the page only. Reloading the page clears it.
-- Answers are plain text. Line breaks are kept, and model output is never rendered as HTML.
-- While a request runs, the page says it can take up to two minutes, which matches the default timeout.
+- The meta line is "Private: runs on this device and only reads your numbers." (`StatusCard.tsx`).
+- The status pill shows one of: "Checking the local AI…", "On this device · <model>", "Model not installed" or
+  "Assistant offline".
+- The status card appears only when the AI is not ready. Its headings are "Install the assistant model", "The local AI
+  is not running" or "The assistant is unavailable". Each has a "Check again" button. A missing model shows the
+  `ollama pull` command with a "Copy command" button.
+- "This month" (`ThisMonthCard.tsx`) always shows the rule-based highlights, which need no model. When the AI is ready,
+  "Summarise my month" asks for a written summary: a headline, key observations, suggested actions and a disclaimer.
+- Four suggestion chips sit in a group named "Suggested questions". Each sends its question.
+- The question box takes up to 500 characters (`MAX_QUESTION_LENGTH`). Its send button is labelled "Send".
+- While a request runs, the page shows "Thinking…" and says it can take up to two minutes. Send, the chips, the summary
+  button and "Clear conversation" are disabled. The page is busy while either a chat or a summary runs.
+- When the AI is not ready, the chips and the question box are disabled.
+- A failed answer shows its message with "Try again".
+
+## Brand
+
+- `BrandMark` (`components/BrandMark.tsx`) draws the mark. `BrandLockup` sets it beside the wordmark "FinSight". The
+  wordmark is real text, so it scales and is read once.
 
 ## Motion
 
-- CSS only, no animation library. Anything a user toggles is a transition, so it can be interrupted; input is never
-  disabled during motion. No bounce, no overshoot, no looping or decorative motion.
-- Animate only `transform` and `opacity`, plus `clip-path` for the chart reveals and the sliding indicator. Plain
-  `color`, `background-color` and `border-color` cross-fades of 150ms or less are allowed for state tints. Never
-  animate `backdrop-filter`, width, height, top, left, margin, padding or `box-shadow`. Nothing starts from `scale(0)`.
-  No permanent `will-change`.
-- Tokens (`tokens.css`): `--dur-1` 120ms (tooltips, press), `--dur-2` 250ms (hover rim), `--dur-3` 420ms (entrances and
-  chart reveals), `--ease-out` `cubic-bezier(.2,.8,.2,1)`. Legacy `--t-fast` 120ms, `--t` 200ms and `--t-slow` 320ms
-  remain for controls. `--ease-spring` is a critically damped spring (`linear()`, no overshoot).
-- Press: `:active` scales a card link or tab link to 0.97 over 100ms, starting on pointer-down.
-- Every interactive control has hover (inside `@media (hover: hover)`), press feedback, and the `:focus-visible` ring.
-  Fields ease their border colour on hover and focus.
-- Page entrance: `data-enter` on a page's real content root (never on a skeleton, error banner or loading state).
-  Its children rise 8px and fade in over `--dur-3`, staggered 50ms per child index. It runs once per mount, never on a data
-  refresh, and never blocks input. No exit animation.
-- Rail: the current link's 2px bar grows in with `scaleY` once on mount (`nav-rail-bar-in`).
-- Sliding indicator (`.sliding-indicator`, `useSlidingIndicator.ts`): used by the Transactions segmented control. It
-  is one element clipped to the active item with `clip-path: inset(...)`, and the clip transitions on
-  `--ease-spring`. The first placement and any resize snap without animating.
-- Checkbox and chip (`.check-row`, `.tx-toggle`): the native input stays and is drawn by CSS. The box tint
-  cross-fades and the checkmark is revealed with a `clip-path` wipe.
-- Dialog: opens with opacity and `scale(0.96)` from the centre plus a backdrop fade, and animates out on close, via
-  `@starting-style` and `transition-behavior: allow-discrete` (`controls.css`). A browser without support opens and
-  closes instantly. Focus handling and Escape are unchanged.
-- `motion.md › Best practices`, `apple-design-motion › Response`
+- CSS only. No animation library. Anything the user toggles is a transition, so it can be interrupted. Input is never
+  blocked during motion.
+- Animate only `transform` and `opacity`. `clip-path` is allowed for the sliding indicator. Colour cross-fades of
+  150ms or less are allowed for state tints. Do not animate `box-shadow`, `backdrop-filter`, width, height, top, left,
+  margin or padding.
+- No bounce, no overshoot, no looping or decorative motion.
+- Tokens (`tokens.css`): `--dur-1` 120ms (press, tooltips), `--dur-2` 200ms (hover edge), `--dur-3` 420ms
+  (entrances), `--ease-out`, and `--ease-spring`, a critically damped spring written as `linear()` with no overshoot.
+- Press: `:active` scales to 0.97 on buttons and tab links, 0.98 on chips and 0.99 on card links. It starts on pointer-down.
+- Hover styles sit inside `@media (hover: hover)`.
+- Page entrance: `data-enter` on a page's real content root. Its children rise 6px and fade in over 300ms, staggered
+  40ms by index (`--i`). It runs once per mount, never on skeletons or notices, and never blocks input.
+- Runway: the day bars grow with `scaleY` from the baseline, staggered 14ms, once.
+- Charts: bars and category fills grow with `scaleY` or `scaleX`, once.
+- Sliding indicator (`.sliding-indicator`, `hooks/useSlidingIndicator.ts`): one element clipped to the active item
+  with `clip-path`, moving on `--ease-spring`. The first placement and any resize snap without animating. Used by the
+  transactions kind switch and the plan view switch.
+- Dialogs open and close with opacity and `scale(0.96)`, or a slide from the bottom below 48rem, via `@starting-style`.
+  A browser without support opens and closes at once. `motion.md › Best practices`, `apple-design-motion › Response`
 
-## Accessibility modes
+## Accessibility
 
-Each mode has an answer. The tokens in `tokens.css` and the rules in `base.css`, `layout.css`, `home.css`,
-`charts.css` and `motion.css` carry them.
+Each rule below has a test or a CSS answer. A failure blocks acceptance.
 
-- `prefers-reduced-motion: reduce`: no transforms, no clip-path wipes, no entrance movement, no animation (the global
-  rule in `base.css` sets `animation: none` and limits transitions to 150ms opacity fades). Entrances fade in over
-  150ms. Charts, bars and the hero breakdown show their final state. The count-up returns the final value at once.
-  A press shows as a 0.7 opacity fade instead of a scale. Every animated mark is fully visible without its animation.
-- `prefers-reduced-transparency: reduce`: every glass fill becomes the solid `--ink-raised`, blur is removed
-  (`--glass-filter` is `none`), the sheen is dropped, rims go to .35, the hero tints are transparent, and the ambient
-  background is hidden. The tab bar and rail use solid surfaces. The chart tooltip is solid with no blur.
-- `prefers-contrast: more`: solid surfaces, no blur, no ambient background. Rims go to .35, and borders on cards,
-  controls, the rail and the tab bar become 1px `--border-control`. Text goes to #FFFFFF, secondary text to .85 and
-  tertiary to .78; the hero figure is solid `--text` with no gradient; the current link has a 2px outline; the
-  dimmed chart marks dim less (60% opacity instead of 45%).
-- Forced colours (`forced-colors: active`): the current nav link keeps a 2px outline; chart series use `CanvasText`
-  and `Highlight`; the active chart mark and the active legend row get a 2px `CanvasText` outline. Focus rings are
-  outlines, so they survive.
-- Browsers without `backdrop-filter` (`@supports not`): the glass tokens resolve to the solid `--ink-raised` and the
-  hero tints are transparent.
-- `motion.md › Best practices`, `apple-design-motion › Reduced motion`
+- Contrast: at least 4.5:1 for text roles (`--text`, `--text-2`, `--text-3`, `--accent`, `--positive`, `--negative`,
+  `--warning`) on every backdrop they sit on. Input and button edges (`--control-edge`) reach 3:1. Category hues reach
+  3:1 on a frame. `accessibility.md › Vision`, `dark-mode.md › Best practices`
+- `web/src/styles/contrast.test.ts` reads `tokens.css` and `ambient.css`, composites each translucent token over each
+  backdrop, and asserts these ratios. It also checks the primary label, `--on-accent`, and accent text on the accent
+  wash. If a pair fails, change the value, not the threshold.
+- Sizes are in `rem`. Layout survives 200% text: rows grow and columns stack. `typography.md › Supporting Dynamic Type`,
+  `layout.md › Adaptability`
+- Touch targets: 44px on coarse pointers for buttons, chips, fields, menu items and the menu trigger. Fine-pointer
+  buttons are 40px. Tab links are 52px tall and share the width of the bar. Rail links are 44px from 48rem to 64rem and 40px
+  from 64rem. Nothing is smaller than 32px. `buttons.md › Best practices`
+- Nothing by colour alone. Money has a sign. Status has a word or an icon. `color.md › Inclusive color`
+- Icon-only controls have an `aria-label`. Everything works from the keyboard. Focus is visible on every control.
+  `accessibility.md › Speech`
+- Nothing auto-dismisses on a timer. `accessibility.md › Cognitive`
+- Reduced motion (`prefers-reduced-motion: reduce`): `base.css` sets `animation: none` and limits transitions to
+  150ms opacity fades. Entrances fade. Charts and the runway show their final state.
+- Reduced transparency (`prefers-reduced-transparency: reduce`): every translucent surface becomes solid in
+  `tokens.css`. Chrome loses its blur and sheen, and the ambient plane is hidden.
+- More contrast (`prefers-contrast: more`): solid surfaces, no blur, no ambient plane. Edges and lines are stronger.
+  Text goes to white, secondary text to 88% and tertiary to 80%. Cards, inputs and chrome get a 1px `--border-control`
+  edge.
+- Forced colours (`forced-colors: active`): the current nav link keeps an outline, and chart series use system colours.
+  Focus rings are outlines, so they survive.
+- Large text: rows grow and wrap, down to 320px wide at 200% text. Tab labels stop growing at 3.2vw (`min()`), so five
+  of them never overlap.
+
+## Writing
+
+- Sentence case for every button, title, label, menu item and tab name.
+- Labels start with a verb and say what happens. Errors say what went wrong and how to fix it.
+- Plain, short sentences. Give the number and the next step.
+- Money is written in rupees with Indian grouping, for example "₹6,40,313".
+- Empty states name the next step. `writing.md › Best practices`
+
+## How to check a change
+
+Run these from `web/`:
+
+- `npm run typecheck`
+- `npm run lint`
+- `npm test` (includes `contrast.test.ts`)
+- `npm run build`
+
+Check the layout at 1440, 1024, 768, 390 and 320px wide, and again at 200% browser text. At each width confirm:
+
+- The five tabs are present and the current one is marked.
+- No horizontal scroll.
+- Dialogs are a bottom sheet below 48rem and centred above it.
+- Every control you touched shows a visible focus ring from the keyboard.
+- Reduced motion, reduced transparency and more contrast each still work when turned on.
+
+Report the real result of each command.

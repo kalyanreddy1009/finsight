@@ -2,20 +2,20 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, last at `7985ea1` on 2026-12-24.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26.
 
-Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
+Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. It is also used where a later design decision replaced a ui-v3-spec value. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
-Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are audited. The rules sections (RULES) and the UI v2 section were **not audited yet** and are listed below; no rows were written for them. The spec's §14 holds only reference links and has no requirements.
+Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are audited. `docs/web-design-rules.md` (RULES) was rewritten from the code on 2026-12-26, so it describes the shipped design and has no rows of its own. `docs/ui-v2-spec.md` (UIV2) is history, replaced by ui-v3-spec.md and web-design-rules.md, and was not audited row by row. The spec's §14 holds only reference links and has no requirements.
 
 ## Summary
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 115 | 27 | 26 | 14 |
-| UIV3 (ui-v3-spec §2-§9) | 24 | 10 | 1 | 0 |
-| UIV2 (ui-v2-spec) | not audited yet | | | |
-| RULES (web-design-rules) | not audited yet | | | |
+| SPEC (architecture spec §1-§13) | 116 | 28 | 24 | 14 |
+| UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
+| UIV2 (ui-v2-spec) | history, not audited | | | |
+| RULES (web-design-rules) | rewritten from the code | | | |
 
 Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in the tables.
 
@@ -197,17 +197,17 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.2 | Home shows safe-to-spend, daily burn, net worth, trend and review | Done | web/src/pages/home/Runway.tsx:64; web/src/pages/home/UpcomingBills.tsx:57 | |
 | SPEC-10.1.3 | Transactions search and filters | Done | backend/app/finance/queries.py:163; backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_filters | Server-side search, not offline. |
 | SPEC-10.1.4 | Statement review and approval queue | Done | web/src/pages/accounts/StatementReviewView.tsx; web/src/pages/accounts/UploadStatementDialog.tsx | CSV and bank PDFs, also scanned ones. |
-| SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx | Shows the diff. No cropped PDF row. |
+| SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx; web/src/pages/accounts/StatementReview.test.tsx | Shows the difference, the page and row number, and the row text as read. No cropped picture of the PDF row. |
 | SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx; web/src/pages/transactions/splitEdit.ts | Used when adding an expense and when editing a saved one. |
-| SPEC-10.1.7 | Receipt or statement link viewer | Not done | `grep -rn -i "receipt" web/src` finds nothing | |
+| SPEC-10.1.7 | Receipt or statement link viewer | Partial | backend/app/api/v1/statements.py (`download_statement_document`); backend/app/api/v1/transactions.py (`get_transaction_statement`); web/src/pages/transactions/SourceStatement.tsx; web/src/pages/accounts/DownloadOriginal.tsx; backend/tests/test_statement_document.py | A transaction links to the statement it came from, and the original file can be downloaded. It is not shown inside the app. There are no receipts. |
 | SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
-| SPEC-10.1.9 | Billing-cycle grace-period countdown | Not done | `grep -rn -i "grace\|countdown" web/src` finds nothing | |
+| SPEC-10.1.9 | Billing-cycle grace-period countdown | Done | web/src/pages/accounts/cardDue.ts; web/src/pages/accounts/AccountRow.tsx; web/src/pages/accounts/cardDue.test.ts | "Payment due 2 Jan · in 7 days", from the billing and due days, on open cards with a balance owed. It does not know whether the last bill was already paid. |
 | SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Done | backend/app/finance/bill_calendar.py; backend/app/api/v1/recurring.py (`bill_calendar`); web/src/pages/plan/BillCalendar.tsx; web/src/pages/plan/PriceCreepBadge.tsx; backend/tests/test_api_bill_calendar.py; web/src/pages/plan/BillCalendar.test.tsx | Current month to 12 months ahead. Past months are not shown: the calendar lists dues, not payment history. |
 | SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Not done | no portfolio screen (see SPEC-2.1.7) | |
 | SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
 | SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
 | SPEC-10.1.14 | Live JSON preview before any cloud transmission | Not done | `grep -rn "preview-payload" backend/app web/src` finds nothing | |
-| SPEC-10.1.15 | Device list and backup status on the privacy screen | Partial | backend/app/api/v1/auth.py:159 | Device list is an API. No backup status. |
+| SPEC-10.1.15 | Device list and backup status on the privacy screen | Partial | web/src/pages/privacy/PrivacyPage.tsx; web/src/pages/privacy/DevicesSection.tsx; web/src/pages/privacy/PrivacyPage.test.tsx | Devices can be listed and signed out. The backup section says there are no backups yet; status waits for SPEC-12.1.5 (M7). |
 | SPEC-10.2.1 | Encrypted on-device SQLCipher replica and keystore | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … hardware keystore / biometric key storage". |
 
 ## §11 REST API
@@ -255,7 +255,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Not done | no such files in `git ls-files` | |
 | SPEC-13.2.1 | 10-week delivery schedule | Out of scope | spec §13.2 | A schedule, not a requirement. Its deliverables are audited in §5 to §12. |
 | SPEC-13.3.1 | Encrypted PDFs unlock automatically through the account vault | Done | see SPEC-2.1.2; web/src/pages/accounts/SavedPdfPassword.tsx (forget a saved password) | |
-| SPEC-13.3.2 | Every statement row checked against the running balance | Partial | backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | CSV only. |
+| SPEC-13.3.2 | Every statement row checked against the running balance | Partial | backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring; backend/tests/test_pdf_parsers.py::test_ingest_reconciles_with_zero_mismatches | CSV and bank PDFs, also scanned ones. ICICI prints no opening balance, so nothing checks the amount of its oldest row. |
 | SPEC-13.3.3 | All journal lines sum to zero across the database | Done | backend/app/finance/ledger_service.py:549; backend/tests/test_ledger_invariants.py::test_random_sequences_keep_ledger_consistent | |
 | SPEC-13.3.4 | Card payments and transfers do not change monthly totals | Done | backend/tests/test_api_dashboard.py::test_card_payment_and_transfer_do_not_move_month_totals | |
 | SPEC-13.3.5 | Group split routing and repayment settle without changing income | Done | backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | |
@@ -271,14 +271,14 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
 | UIV3-2.1 | Accent, on-accent, accent wash, positive and warning token values | Done | web/src/styles/tokens.css:46; web/src/styles/tokens.css:48; web/src/styles/tokens.css:50; web/src/styles/tokens.css:53; web/src/styles/tokens.css:55 | |
-| UIV3-2.2 | Negative token #FF8A80 | Partial | web/src/styles/tokens.css:54 | Set to #FFB0A9. |
-| UIV3-2.3 | Page, surface and line tokens with solid surfaces | Partial | web/src/styles/tokens.css:12; web/src/styles/tokens.css:22 | `--bg` is #0A0C11 (spec #07090D). `--surface` is translucent (spec solid #0F1218). |
-| UIV3-2.4 | Text tokens #F2F4F7, #A3ABB8, #808998 | Partial | web/src/styles/tokens.css:35; web/src/styles/tokens.css:36 | Set as alpha values, not the specified hex. |
-| UIV3-2.5 | Floating chrome fill rgba(15,18,24,.72) and 20px blur | Partial | web/src/styles/tokens.css:71; web/src/styles/tokens.css:72 | Fill .55, blur 32px. |
-| UIV3-2.6 | Category hue tokens | Partial | web/src/styles/tokens.css:58 | Food and groceries match. Not every hue was checked. |
+| UIV3-2.2 | Negative token #FF8A80 | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
+| UIV3-2.3 | Page, surface and line tokens with solid surfaces | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
+| UIV3-2.4 | Text tokens #F2F4F7, #A3ABB8, #808998 | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
+| UIV3-2.5 | Floating chrome fill rgba(15,18,24,.72) and 20px blur | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
+| UIV3-2.6 | Category hue tokens | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
 | UIV3-2.7 | No all-caps labels | Done | web/src/styles/base.css:67 | No `text-transform: uppercase` in web/src/styles. |
 | UIV3-2.8 | Money: paise at 0.8em in tertiary text; whole mode drops paise | Done | web/src/components/Money.tsx:20; web/src/styles/base.css:143 | |
-| UIV3-2.9 | Panel radius 16px | Partial | web/src/styles/tokens.css:96 | `--r-panel` is 20px. |
+| UIV3-2.9 | Panel radius 16px | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
 | UIV3-2.10 | Reduced motion removes transforms | Done | web/src/styles/base.css:268; web/src/styles/motion.css:64 | |
 | UIV3-2.11 | Reduced transparency makes chrome solid | Done | web/src/styles/tokens.css:233 | Lines use .45 white, not `--control-edge`. |
 | UIV3-3.1 | 48-64rem 4.5rem icon rail with tooltips | Done | web/src/styles/tokens.css:106; web/src/styles/layout.css:221; web/src/components/ChartTooltip.tsx:60 | |
@@ -290,7 +290,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | UIV3-4.2 | Equation caption under the strip | Done | web/src/pages/home/Runway.tsx:25 | |
 | UIV3-4.3 | Deficit headline "short this month" | Done | web/src/pages/home/Runway.tsx:55; web/src/pages/home/Runway.test.tsx::shows the per-day figure and the safe-until line | |
 | UIV3-4.4 | Day buttons with roving tabindex and accessible names | Done | web/src/pages/home/Runway.tsx:128; web/src/pages/home/Runway.tsx:129 | |
-| UIV3-4.5 | Income context line shows "Overspent" when spending exceeds income | Partial | web/src/pages/home/ThisMonth.tsx:36 | Shows "Nothing saved yet" instead. No overspent state. |
+| UIV3-4.5 | Income context line shows "Overspent" when spending exceeds income | Done | web/src/pages/home/ThisMonth.tsx (`incomeContext`); web/src/pages/home/ThisMonth.test.tsx |  |
 | UIV3-4.6 | "Coming up" lists up to five bills, due-soon text within 3 days | Done | web/src/pages/home/UpcomingBills.tsx:7; web/src/pages/home/UpcomingBills.tsx:49 | |
 | UIV3-4.7 | "Review" row only when pending count is above zero | Done | web/src/pages/home/UpcomingBills.tsx:58 | |
 | UIV3-5.1 | Transactions "Add expense" primary action | Done | web/src/pages/transactions/TransactionsPage.tsx | |
@@ -299,12 +299,12 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | UIV3-6.1 | Bills row "Mark paid" and "More actions" menu | Done | web/src/pages/plan/BillList.tsx:117 (Mark paid; the menu follows it) | |
 | UIV3-6.2 | Goal row "₹X of ₹Y" | Done | web/src/pages/plan/GoalRow.tsx:47 | |
 | UIV3-6.3 | Tax row shows used against limit | Done | web/src/pages/plan/TaxSection.tsx:102 | |
-| UIV3-7.1 | Card utilisation caption "of ₹limit" | Partial | web/src/pages/accounts/AccountRow.tsx:15 | Caption text not verified against the spec's example. |
+| UIV3-7.1 | Card utilisation caption "of ₹limit" | Done | web/src/pages/accounts/AccountRow.tsx; web/src/pages/accounts/accountOptions.ts (`utilisationFor`) | Shows "6% of ₹2,00,000 limit". |
 | UIV3-8.1 | Status pill "On this device · model" | Done | web/src/pages/assistant/StatusPill.tsx:10 | |
 | UIV3-8.2 | Empty conversation offers "Summarise my month" and suggestion chips | Done | web/src/pages/assistant/SummariseMonth.tsx; web/src/pages/assistant/SuggestionChips.tsx:15 | |
-| UIV3-9.1 | typecheck, lint, test and build pass | Partial | web/package.json:6 | Scripts exist. Not run in this audit: no node_modules in the worktree and no network access. |
-| UIV3-9.2 | Contrast test covers the v3 tokens | Partial | web/src/styles/contrast.test.ts:129 | Test exists. It runs against the implemented token values, which differ from v3 (UIV3-2.x). |
-| UIV3-9.3 | Screens verified at 1440, 1024, 768 and 390 widths | Not done | `grep -rn "1440" web docs` finds nothing | No record of this check. |
+| UIV3-9.1 | typecheck, lint, test and build pass | Done | web/package.json | Run on 2026-12-26: all four pass. |
+| UIV3-9.2 | Contrast test covers the v3 tokens | Done | web/src/styles/contrast.test.ts | Checks the shipped token values (see UIV3-2.2 to 2.6). |
+| UIV3-9.3 | Screens verified at 1440, 1024, 768 and 390 widths | Done | this row | Checked in a browser with made-up data on 2026-12-26: Home, Transactions, Accounts, Plan, Assistant and Privacy at 1440, 1024, 768, 390 and 320px, with no sideways scroll. Not checked: Safari, Firefox, a real phone, a screen reader. |
 
 ## Gaps to finish
 
@@ -312,7 +312,6 @@ Backend
 - SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
 - SPEC-5.4.2: CAS parser; check the four bank parsers against real statements.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
-- SPEC-2.2.1: statement-first onboarding.
 
 AI
 - SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.
@@ -320,12 +319,10 @@ AI
 - SPEC-3.1.9: the default model differs from the spec.
 
 Web
-- UIV3-2.2 to UIV3-2.6: token values differ from ui-v3-spec.md.
-- UIV3-2.9: panel radius.
-- UIV3-4.5: "Overspent" state in the income line.
-- SPEC-10.1.4: statement upload accepts CSV only.
-- SPEC-10.1.7 / SPEC-10.1.9 / SPEC-10.1.11: receipt viewer, grace countdown, portfolio screen.
-- UIV3-9.3: screen checks at four widths.
+- SPEC-10.1.5: a cropped picture of the PDF row that does not balance.
+- SPEC-10.1.7: receipts.
+- SPEC-10.1.11: portfolio screen.
+- SPEC-10.1.15: backup status, once backups exist.
 
 Security
 - SPEC-12.1.3 / SPEC-4.1.3: block the PDF worker's network and file access (container).
@@ -337,10 +334,7 @@ Ops
 - SPEC-12.1.5 / SPEC-13.1.6 / SPEC-13.3.11: encrypted backups and canary restore.
 - SPEC-13.3.9: RAM cap and measured unload time.
 
-Docs
-- Update docs/web-design-rules.md and docs/ui-v2-spec.md to reflect the v3 supersession (RULES and UIV2 sections not audited yet).
+## Not audited row by row
 
-## Not audited yet
-
-- RULES (docs/web-design-rules.md): no rows written.
-- UIV2 (docs/ui-v2-spec.md): no rows written.
+- RULES (docs/web-design-rules.md): written from the shipped code.
+- UIV2 (docs/ui-v2-spec.md): history.

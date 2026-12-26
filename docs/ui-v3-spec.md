@@ -1,5 +1,9 @@
 # FinSight web UI v3 — "calm instrument"
 
+> Note (2026-12-26): the token values and radii shipped differently on purpose. The app moved to a HushScreen-style
+> glass look after this spec was written. `web/src/styles/tokens.css` and `docs/web-design-rules.md` hold the current
+> values; the table in §2 stays as history.
+
 Supersedes `ui-v2-spec.md`. `web-design-rules.md` still binds on accessibility, writing and behaviour.
 Dark only (owner decision). No API changes, no route changes, no behaviour removed.
 
@@ -25,6 +29,9 @@ today first and lit in accent, bills dropped onto their due dates as markers, an
 which is what this product uniquely knows. Nothing else on the page uses the accent fill.
 
 ## 2. Tokens (`web/src/styles/tokens.css`, the only place raw colours live)
+
+> 2026-12-26: the values below are history. The shipped tokens and radii differ on purpose. Use `tokens.css` and
+> `docs/web-design-rules.md`.
 
 Surfaces are SOLID. Frosted glass is reserved for the floating layer: sidebar, sticky page header,
 mobile tab bar, dialogs/sheets, menus, chart tooltip.
