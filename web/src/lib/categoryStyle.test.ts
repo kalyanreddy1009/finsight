@@ -11,6 +11,7 @@ describe("categoryFamily", () => {
     ["Shopping", "shopping"],
     ["Utilities", "utilities"],
     ["Rent", "home"],
+    ["Homeopathy medicine", "health"],
     ["Mortgage", "home"],
     ["Household help", "home"],
     ["Current bills", "utilities"],

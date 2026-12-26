@@ -158,7 +158,7 @@ describe("statement review", () => {
 
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText(/The difference is ₹1.50/)).toBeTruthy();
-    expect(within(alert).getByText(/Page 1, row 4: Balance mismatch/)).toBeTruthy();
+    expect(within(alert).getByText(/Page 1, statement row 5: Balance mismatch/)).toBeTruthy();
   });
 
   it("names the page and shows the raw row text as plain text under each error", async () => {
@@ -172,7 +172,7 @@ describe("statement review", () => {
     const { container } = renderReview();
 
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/Page 2, row 5: Balance mismatch/)).toBeTruthy();
+    expect(within(alert).getByText(/Page 2, statement row 6: Balance mismatch/)).toBeTruthy();
     expect(within(alert).getByText(/Unknown row: Unreadable/)).toBeTruthy();
     const quoted = container.querySelectorAll("q.stmt-raw-row");
     expect(quoted).toHaveLength(1);

@@ -43,6 +43,12 @@ describe("ThisMonth", () => {
     expect(within(row("Income this month")).queryByText("Nothing saved yet")).toBeNull();
   });
 
+  it("does not call a gap of less than a rupee overspending", () => {
+    render(<ThisMonth netWorthMinor={0} monthExpenseMinor={1000050} monthIncomeMinor={1000000} />);
+
+    expect(within(row("Income this month")).getByText("Nothing saved yet")).toBeTruthy();
+  });
+
   it("draws no progress bars", () => {
     const { container } = render(<ThisMonth netWorthMinor={1} monthExpenseMinor={1} monthIncomeMinor={2} />);
 

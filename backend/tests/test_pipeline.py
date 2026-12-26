@@ -153,6 +153,8 @@ def test_balance_mismatch_creates_import_error_and_forces_review(conn, account, 
     errors = get_review(conn, result.statement_id).import_errors
     assert len(errors) == 1
     assert errors[0]["error_code"] == "RUNNING_BALANCE_MISMATCH"
+    # Rows are stored from 0 and named to people from 1.
+    assert errors[0]["error_message"].endswith(f"at row {errors[0]['row_index'] + 1}")
     assert (errors[0]["expected_running_balance_minor"], errors[0]["actual_running_balance_minor"]) == (
         70_000, 69_000,
     )  # fmt: skip

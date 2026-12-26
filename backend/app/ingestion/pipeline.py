@@ -465,7 +465,7 @@ def _insert_mismatches(
             "VALUES (?, ?, ?, ?, ?, 'RUNNING_BALANCE_MISMATCH', ?, ?, ?)",
             (
                 str(uuid.uuid4()), statement_id, raw.page_number, m.row_index, raw.raw_description,
-                f"Running balance does not match the stated balance at row {m.row_index}",
+                f"Running balance does not match the stated balance at row {m.row_index + 1}",
                 m.expected_minor, m.stated_minor,
             ),
         )  # fmt: skip

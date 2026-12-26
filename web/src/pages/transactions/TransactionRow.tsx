@@ -2,7 +2,15 @@ import type { Transaction } from "../../api/types";
 import { CategoryChip } from "../../components/CategoryChip";
 import { Money } from "../../components/Money";
 import { displayName } from "../../lib/displayName";
-import { badgesFor, displayTitle, isMoneyIn, transactionTypeLabel, transferRoute, yourShareText } from "./transactionLabels";
+import {
+  badgesFor,
+  displayTitle,
+  isMoneyIn,
+  transactionTypeLabel,
+  transferRoute,
+  uncategorisedLabel,
+  yourShareText,
+} from "./transactionLabels";
 
 interface TransactionRowProps {
   transaction: Transaction;
@@ -21,7 +29,7 @@ function captionFor(transaction: Transaction): string {
   if (route !== null) {
     return [...status, transactionTypeLabel(transaction.transaction_type), route].join(" · ");
   }
-  const place = [transaction.category_name ?? "No category", transaction.account_name];
+  const place = [transaction.category_name ?? uncategorisedLabel(transaction), transaction.account_name];
   return [...status, ...place].join(" · ");
 }
 

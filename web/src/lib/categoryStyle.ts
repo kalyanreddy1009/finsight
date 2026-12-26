@@ -22,7 +22,7 @@ const FAMILY_BY_KEYWORD: ReadonlyArray<readonly [RegExp, CategoryFamily]> = [
   [/travel|flight|hotel/i, "travel"],
   [/shop/i, "shopping"],
   // Before utilities, so rent and housing are not read as bills. Word starts only: "Parental" and "Current" hold "rent".
-  [/\b(rent|hous|home|mortgage)/i, "home"],
+  [/\b(rent|hous|home\b|mortgage)/i, "home"],
   [/util|bill|electric|internet|phone|insurance/i, "utilities"],
   [/health|medic|pharma|fitness/i, "health"],
   [/entertain|subscription|movie|stream/i, "entertainment"],

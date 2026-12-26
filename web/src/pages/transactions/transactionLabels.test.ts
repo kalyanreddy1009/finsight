@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeTransaction } from "./testFixtures";
-import { otherAccountName, transactionTypeLabel, transferRoute } from "./transactionLabels";
+import { otherAccountName, transactionTypeLabel, transferRoute, uncategorisedLabel } from "./transactionLabels";
 
 describe("transactionTypeLabel", () => {
   it("names known ledger types in words", () => {
@@ -40,6 +40,26 @@ describe("transferRoute", () => {
   it("is null when the entry has a category or is not a transfer", () => {
     expect(transferRoute(makeTransaction({ transaction_type: "TRANSFER", category_name: "Savings" }))).toBeNull();
     expect(transferRoute(makeTransaction({ transaction_type: "EXPENSE", category_name: null }))).toBeNull();
+  });
+});
+
+describe("entries the ledger stores as transfers against an internal account", () => {
+  it.each([
+    ["OPENING_BALANCE", "Opening Equity", "Opening balance"],
+    ["REIMBURSEMENT_SETTLEMENT", "Pending Reimbursements", "Repayment"],
+  ])("labels %s without naming the internal account", (entryType, internal, label) => {
+    const entry = makeTransaction({
+      transaction_type: "TRANSFER",
+      entry_type: entryType,
+      category_name: null,
+      counterparty_account_name: internal,
+    });
+    expect(transferRoute(entry)).toBeNull();
+    expect(uncategorisedLabel(entry)).toBe(label);
+  });
+
+  it("calls any other entry without a category No category", () => {
+    expect(uncategorisedLabel(makeTransaction({ entry_type: "EXPENSE", category_name: null }))).toBe("No category");
   });
 });
 

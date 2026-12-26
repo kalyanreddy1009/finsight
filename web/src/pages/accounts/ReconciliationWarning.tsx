@@ -41,13 +41,14 @@ export function ReconciliationWarning({ difference, importErrors }: Reconciliati
   );
 }
 
-// "Page 2, row 5" when the page is known; "Row 5" or "Unknown row" when it is not.
+// "Page 2, statement row 38". Rows are stored from 0 and counted through the whole statement, not per page.
 function errorLocation(error: StatementImportError): string {
   const page = error.page_number === null ? null : `Page ${error.page_number}`;
   if (error.row_index === null) {
     return page === null ? "Unknown row" : `${page}, unknown row`;
   }
-  return page === null ? `Row ${error.row_index}` : `${page}, row ${error.row_index}`;
+  const row = `row ${error.row_index + 1}`;
+  return page === null ? `Statement ${row}` : `${page}, statement ${row}`;
 }
 
 function minorOrDash(minor: number | null): string {

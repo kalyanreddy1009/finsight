@@ -67,9 +67,24 @@ export function otherAccountName(transaction: Transaction): string | null {
 // Transfers and card payments with no category name both accounts, so the row shows the route instead of "No category".
 const ROUTED_TYPES: ReadonlySet<string> = new Set(["TRANSFER", "CARD_SETTLEMENT"]);
 
+// The ledger also stores these as transfers, but their other side is an internal account that must not be shown.
+const INTERNAL_ENTRY_LABELS: ReadonlyMap<string, string> = new Map([
+  ["OPENING_BALANCE", "Opening balance"],
+  ["REIMBURSEMENT_SETTLEMENT", "Repayment"],
+]);
+
+// What a row without a category is called: "Opening balance", "Repayment" or "No category".
+export function uncategorisedLabel(transaction: Transaction): string {
+  return INTERNAL_ENTRY_LABELS.get(transaction.entry_type) ?? "No category";
+}
+
 // "Salary account to Everyday card": money out goes from this account, money in comes to it.
 export function transferRoute(transaction: Transaction): string | null {
-  if (!ROUTED_TYPES.has(transaction.transaction_type) || transaction.category_name !== null) {
+  if (
+    !ROUTED_TYPES.has(transaction.transaction_type) ||
+    INTERNAL_ENTRY_LABELS.has(transaction.entry_type) ||
+    transaction.category_name !== null
+  ) {
     return null;
   }
   const [from, to] = isMoneyIn(transaction)

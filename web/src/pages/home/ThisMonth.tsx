@@ -4,6 +4,8 @@ import { formatWholeRupees } from "../../lib/money";
 
 const PERCENT_SCALE = 100;
 const NOTHING_YET = "Nothing yet";
+// Whole rupees are shown, so a smaller gap would read "Overspent ₹0".
+const MINOR_PER_RUPEE = 100;
 
 interface ThisMonthProps {
   netWorthMinor: number;
@@ -35,7 +37,7 @@ function incomeContext(spent: number, income: number) {
   if (saved > 0) {
     return <span className="caption month-saved">Saved {formatWholeRupees(saved)}</span>;
   }
-  if (saved < 0) {
+  if (saved <= -MINOR_PER_RUPEE) {
     return <span className="caption month-overspent">Overspent {formatWholeRupees(-saved)}</span>;
   }
   return <span className="caption is-quiet">Nothing saved yet</span>;
