@@ -3,6 +3,7 @@
 import re
 import sqlite3
 import uuid
+from enum import Enum
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
 from app.ingestion.transfer_scoring import masked_last4
@@ -10,13 +11,26 @@ from app.ingestion.transfer_scoring import masked_last4
 BANK_SUBTYPES = ("BANK_SAVINGS", "BANK_CURRENT")
 _NOT_RECOGNISED = "ACCOUNT_NOT_RECOGNISED: the statement does not show its account number clearly"
 _CHOOSE = "ACCOUNT_CHOOSE: this statement may belong to an account you already have"
-# Words that name the bank inside an account's free-text institution, for the parser's bank names.
-_BANK_PATTERNS = {
-    "HDFC Bank": "hdfc",
-    "ICICI Bank": "icici",
-    "Axis Bank": "axis",
-    "State Bank of India": "sbi|state bank",
+# The words that name each supported bank inside an account's free text, squashed to a-z0-9.
+_BANK_WORDS = {
+    "HDFC Bank": ("hdfc",),
+    "ICICI Bank": ("icici",),
+    "Axis Bank": ("axis",),
+    "State Bank of India": ("sbi", "statebank"),
 }
+# The bank each bank parser reads, keyed by the parser's name.
+BANK_BY_PARSER = {
+    "hdfc_pdf": "HDFC Bank",
+    "icici_pdf": "ICICI Bank",
+    "axis_pdf": "Axis Bank",
+    "sbi_pdf": "State Bank of India",
+}
+
+
+class _Relation(Enum):
+    SAME = "same"
+    OTHER = "other"
+    UNSURE = "unsure"
 
 
 def account_for_statement(conn: sqlite3.Connection, parsed: ParsedStatement) -> tuple[str, bool]:
@@ -28,18 +42,32 @@ def account_for_statement(conn: sqlite3.Connection, parsed: ParsedStatement) -> 
     bank = (parsed.institution or "").strip()
     if not bank or last4 is None:
         raise StatementParseError(_NOT_RECOGNISED)
-    same_bank = [row for row in _bank_accounts(conn) if _may_be_same_bank(row["institution"], bank)]
-    numbered = [row for row in same_bank if masked_last4(row["account_number_masked"]) == last4]
-    active = [row["id"] for row in numbered if row["is_active"]]
+    related = [(row, _relation(row["institution"], bank)) for row in _bank_accounts(conn)]
+    related = [(row, relation) for row, relation in related if relation is not _Relation.OTHER]
+    same_numbered = [
+        row for row, relation in related
+        if relation is _Relation.SAME and masked_last4(row["account_number_masked"]) == last4
+    ]  # fmt: skip
+    active = [row["id"] for row in same_numbered if row["is_active"]]
     if len(active) > 1:
         raise StatementParseError(_CHOOSE)
     if active:
         return active[0], False
-    if numbered:
+    if same_numbered:
         raise StatementParseError("ACCOUNT_INACTIVE: the account of this statement is closed")
-    if _may_be_hand_added(same_bank, parsed.from_scan):
+    if _may_be_hand_added(related, last4, parsed.from_scan):
         raise StatementParseError(_CHOOSE)
     return _insert_account(conn, parsed, last4), True
+
+
+def held_by_another_account(conn: sqlite3.Connection, bank: str, last4: str, account_id: str) -> bool:
+    """Whether another bank account (open or closed) of this bank already has this number."""
+    return any(
+        row["id"] != account_id
+        and _relation(row["institution"], bank) is _Relation.SAME
+        and masked_last4(row["account_number_masked"]) == last4
+        for row in _bank_accounts(conn)
+    )
 
 
 def _bank_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -50,27 +78,38 @@ def _bank_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _may_be_same_bank(account_institution: str | None, bank: str) -> bool:
-    """An account with no institution may be any bank; otherwise its text must name this bank."""
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _relation(account_institution: str | None, bank: str) -> _Relation:
+    """How an account's free-text institution relates to the statement's bank."""
     text = (account_institution or "").strip()
     if not text:
-        return True
-    pattern = _BANK_PATTERNS.get(bank)
-    if pattern is None:
-        return text.lower() == bank.lower()
-    return re.search(rf"\b(?:{pattern})\b", text, re.IGNORECASE) is not None
+        return _Relation.SAME
+    if bank not in _BANK_WORDS:
+        return _Relation.SAME if text.lower() == bank.lower() else _Relation.OTHER
+    squashed = _squash(text)
+    if any(word in squashed for word in _BANK_WORDS[bank]):
+        return _Relation.SAME
+    if any(word in squashed for other, words in _BANK_WORDS.items() if other != bank for word in words):
+        return _Relation.OTHER
+    return _Relation.UNSURE
 
 
-def _may_be_hand_added(same_bank: list[sqlite3.Row], from_scan: bool) -> bool:
-    """Whether an active account of this bank may be the one this statement belongs to, unnumbered.
+def _may_be_hand_added(related: list[tuple[sqlite3.Row, _Relation]], last4: str, from_scan: bool) -> bool:
+    """Whether an account of this bank, open or closed, may be the one this statement belongs to.
 
-    A scan can misread the number, so any active account of the bank counts; a text statement only
-    matches an account that has no number yet.
+    An UNSURE account with this number may be it, and so may any account without a number. A scan can
+    misread the number, so for a scan every account of the bank counts.
     """
-    active = [row for row in same_bank if row["is_active"]]
-    if from_scan:
-        return bool(active)
-    return any(masked_last4(row["account_number_masked"]) is None for row in active)
+    for row, relation in related:
+        number = masked_last4(row["account_number_masked"])
+        if relation is _Relation.UNSURE and number == last4:
+            return True
+        if number is None or from_scan:
+            return True
+    return False
 
 
 def _insert_account(conn: sqlite3.Connection, parsed: ParsedStatement, last4: str) -> str:

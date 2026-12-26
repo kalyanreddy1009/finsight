@@ -16,7 +16,7 @@ from app.ingestion.pipeline import (
     find_any_duplicate,
     find_provisional_match,
 )
-from app.ingestion.statement_accounts import BANK_SUBTYPES
+from app.ingestion.statement_accounts import BANK_BY_PARSER, BANK_SUBTYPES, held_by_another_account
 from app.ingestion.transfer_commit import is_special_row, post_special_row, refresh_matches
 from app.ingestion.transfer_scoring import masked_last4
 
@@ -147,6 +147,12 @@ def _remember_account_number(conn: sqlite3.Connection, stmt: sqlite3.Row) -> Non
         raise StatementAccountConflictError(
             f"This account already has a number ending in {account_last4}, but this statement shows "
             f"{statement_last4}. Choose the account this statement belongs to."
+        )
+    bank = BANK_BY_PARSER.get(stmt["parser_name"])
+    if bank is not None and held_by_another_account(conn, bank, statement_last4, stmt["account_id"]):
+        raise StatementAccountConflictError(
+            f"Another account of this bank already ends in {statement_last4}. "
+            "Choose the account this statement belongs to."
         )
     conn.execute(
         "UPDATE accounts SET account_number_masked = ? WHERE id = ?",

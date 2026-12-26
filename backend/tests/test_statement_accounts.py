@@ -8,13 +8,14 @@ from datetime import date
 import pytest
 
 from app.ingestion.base_parser import StatementParseError
+from app.ingestion.parsers import BANK_PDF_PARSERS
 from app.ingestion.pipeline import (
     StatementRejectedError,
     check_statement_upload,
     store_parsed_statement,
     update_row,
 )
-from app.ingestion.statement_accounts import account_for_statement
+from app.ingestion.statement_accounts import BANK_BY_PARSER, account_for_statement
 from app.ingestion.statement_commit import StatementAccountConflictError, commit_statement
 from tests.ingestion_fakes import InMemoryDocumentStore, make_account, make_statement
 
@@ -238,13 +239,131 @@ def test_hand_added_account_without_number_at_the_same_bank_is_chosen_not_duplic
     assert _account_count(conn) == before
 
 
-def test_hand_added_account_at_another_bank_does_not_block_a_new_account(conn: sqlite3.Connection) -> None:
+def test_hand_added_account_of_unknown_text_asks_the_user(conn: sqlite3.Connection) -> None:
     _bank_account(conn, "Kotak", None)
 
-    account_id, created = account_for_statement(conn, _parsed(institution="HDFC Bank"))
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
+
+
+@pytest.mark.parametrize(
+    ("bank", "spelling"),
+    [
+        ("HDFC Bank", "HDFCBank"),
+        ("HDFC Bank", "HDFC_Bank"),
+        ("ICICI Bank", "I.C.I.C.I. Bank"),
+        ("Axis Bank", "AXIS BANK"),
+        ("State Bank of India", "S.B.I."),
+        ("State Bank of India", "SBIN"),
+        ("State Bank of India", "State  Bank of India"),
+        ("State Bank of India", "statebank"),
+    ],
+)
+def test_spellings_of_each_supported_bank_are_the_same_bank(
+    conn: sqlite3.Connection, bank: str, spelling: str
+) -> None:
+    existing = _bank_account(conn, spelling, "XXXX1234")
+
+    account_id, created = account_for_statement(conn, _parsed(institution=bank))
+
+    assert (account_id, created) == (existing, False)
+
+
+@pytest.mark.parametrize(
+    ("bank", "other"),
+    [
+        ("HDFC Bank", "ICICI"),
+        ("ICICI Bank", "Axis Bank"),
+        ("Axis Bank", "SBI"),
+        ("State Bank of India", "HDFC"),
+    ],
+)
+def test_account_naming_another_supported_bank_does_not_block_a_new_account(
+    conn: sqlite3.Connection, bank: str, other: str
+) -> None:
+    _bank_account(conn, other, None)
+
+    account_id, created = account_for_statement(conn, _parsed(institution=bank))
 
     assert created is True
     assert account_id
+
+
+def test_unsure_account_with_the_number_asks_the_user(conn: sqlite3.Connection) -> None:
+    _bank_account(conn, "Kotak", "XXXX1234")
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
+
+
+def test_closed_numberless_account_of_the_bank_asks_the_user(conn: sqlite3.Connection) -> None:
+    _bank_account(conn, "HDFC Bank", None, is_active=0)
+
+    with pytest.raises(StatementParseError, match="^ACCOUNT_CHOOSE"):
+        account_for_statement(conn, _hdfc())
+
+
+def test_numberless_account_given_a_number_another_account_holds_is_refused_at_upload(
+    conn: sqlite3.Connection,
+) -> None:
+    _bank_account(conn, "HDFC Bank", "XXXX1234")
+    target = _bank_account(conn, "HDFC Bank", None)
+    accounts_before = _account_count(conn)
+
+    with pytest.raises(
+        StatementRejectedError, match="ACCOUNT_NUMBER_MISMATCH: the statement belongs to another"
+    ):
+        _store(conn, _hdfc(), account_id=target)
+
+    assert _account_count(conn) == accounts_before
+    assert conn.execute("SELECT COUNT(*) FROM statements").fetchone()[0] == 0
+
+
+def test_same_number_at_another_supported_bank_is_allowed_for_a_numberless_account(
+    conn: sqlite3.Connection,
+) -> None:
+    _bank_account(conn, "ICICI Bank", "XXXX1234")
+    target = _bank_account(conn, "HDFC Bank", None)
+
+    result = _store(conn, _hdfc(), account_id=target)
+
+    assert result.account_id == target
+
+
+def test_second_numberless_account_cannot_take_a_number_another_account_holds(
+    conn: sqlite3.Connection,
+) -> None:
+    first = _bank_account(conn, "HDFC Bank", None)
+    second = _bank_account(conn, "HDFC Bank", None)
+    committed = _store(conn, _committable(), account_id=first)
+    refused = _store(conn, _committable(), account_id=second)
+    _approve_all(conn, committed.statement_id)
+    _approve_all(conn, refused.statement_id)
+    commit_statement(conn, committed.statement_id, idempotency_key="commit-first")
+    balance = conn.execute("SELECT current_balance_minor FROM accounts WHERE id = ?", (second,)).fetchone()[0]
+
+    with pytest.raises(
+        StatementAccountConflictError, match="Another account of this bank already ends in 1234"
+    ):
+        commit_statement(conn, refused.statement_id, idempotency_key="commit-second")
+
+    assert _number(conn, second) is None
+    assert (
+        conn.execute("SELECT current_balance_minor FROM accounts WHERE id = ?", (second,)).fetchone()[0]
+        == balance
+    )
+    status = conn.execute("SELECT processing_status FROM statements WHERE id = ?", (refused.statement_id,))
+    assert status.fetchone()[0] == "REVIEW_REQUIRED"
+
+
+def test_every_bank_parser_has_its_bank() -> None:
+    names = {parser.name for parser in BANK_PDF_PARSERS} - {"pdf_unknown"}
+
+    assert names == set(BANK_BY_PARSER)
+
+
+def _committable(**changes):
+    return replace(_hdfc(**changes), parser_name="hdfc_pdf")
 
 
 def test_account_text_naming_the_bank_with_a_number_matches_the_statement(conn: sqlite3.Connection) -> None:

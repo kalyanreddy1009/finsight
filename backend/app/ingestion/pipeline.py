@@ -18,7 +18,7 @@ from app.ingestion.normalizer import (
     NormalizedTransactionCandidate,
 )
 from app.ingestion.rule_categorizer import categorize, load_merchants
-from app.ingestion.statement_accounts import account_for_statement
+from app.ingestion.statement_accounts import account_for_statement, held_by_another_account
 from app.ingestion.transfer_matching import (
     RowMatch,
     StageRow,
@@ -420,7 +420,7 @@ def _insert_statement(
             parsed.statement_end_date.isoformat(), parsed.opening_balance_minor,
             parsed.closing_balance_minor, computed, computed - parsed.closing_balance_minor,
             balance_source, int(parsed.from_scan),
-            None if parsed.from_scan else parsed.account_number_masked,
+            None if parsed.from_scan or kind != BANK_PDF_KIND else parsed.account_number_masked,
         ),
     )  # fmt: skip
 
@@ -554,11 +554,18 @@ def _resolve_account(
 
 def _check_account_number(conn: sqlite3.Connection, account_id: str, parsed: ParsedStatement) -> None:
     row = conn.execute("SELECT account_number_masked FROM accounts WHERE id = ?", (account_id,)).fetchone()
-    account_last4 = None if row is None else masked_last4(row["account_number_masked"])
     statement_last4 = masked_last4(parsed.account_number_masked)
-    if account_last4 is not None and statement_last4 is not None and account_last4 != statement_last4:
+    if row is None or statement_last4 is None:
+        return
+    account_last4 = masked_last4(row["account_number_masked"])
+    if account_last4 is not None and account_last4 != statement_last4:
         raise StatementRejectedError(
             f"ACCOUNT_NUMBER_MISMATCH: the statement belongs to an account ending in {statement_last4}"
+        )
+    bank = (parsed.institution or "").strip()
+    if account_last4 is None and bank and held_by_another_account(conn, bank, statement_last4, account_id):
+        raise StatementRejectedError(
+            f"ACCOUNT_NUMBER_MISMATCH: the statement belongs to another account ending in {statement_last4}"
         )
 
 
