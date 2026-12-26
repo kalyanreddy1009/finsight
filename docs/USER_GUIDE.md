@@ -172,7 +172,8 @@ These are the kinds of highlight the app can write:
 - Spending up from last month: at least 25% and at least ₹500 more than the same days last month. The line is marked as a heads up.
 - Spending down: at least 25% and at least ₹500 less than the same days last month.
 - A category up from last month, by the same rule.
-- A budget over its limit, or close to it. "Close to its limit" starts at the alert level set for the budget.
+- A budget over its limit, or close to it. For a category, "close to its limit" starts at its alert level. For the
+  monthly total it starts at 90%.
 - A bill due in the next 7 days.
 
 Highlights appear only when the data supports them. Some highlights carry the words "Heads up" for screen readers.
@@ -269,11 +270,11 @@ Choose a row to open the **Transaction** dialog. It shows these facts:
 Under **Edit** you can change:
 
 - **Category**. Choose "No category" to clear it.
-- **Tax section**. Choose **None** or one of 80C, 80D, 80CCD, HRA, 24B, LTCG, STCG. These feed the tax summary on Plan.
+- **Tax section**. Choose **None** or one of 80C, 80D, 80CCD, HRA, 24B, LTCG, STCG. Expenses with a section feed the tax summary on Plan.
 - **Notes**.
 
 Choose **Save changes** to save. The button shows **Saving…** while it works. If someone else changed the same transaction in the meantime,
-the form says so and offers **Reload**. Splits of an expense can be edited in the same form when the expense has no repayments.
+the form says so and offers **Reload**. Splits of an expense can be edited in the same form. Someone who has paid something back cannot be removed.
 
 ### Reversing a transaction
 
@@ -476,7 +477,8 @@ Plan holds your budgets, bills, goals, the tax summary and your categories. The 
 
 The progress bar is labelled **Budget used**, and each category shows "<category> used".
 
-Budgets count posted spending only, so a reversed transaction is not included. Categories are added on this page too.
+Budgets count entries by date, and a reversal is dated today. If you reverse an expense from an earlier month, that
+month still counts it, and this month's spending goes down instead. Categories are added on this page too.
 
 ### Bills
 
@@ -525,7 +527,7 @@ Choose **Save goal** to save. A goal row shows a bar labelled "<name> set aside"
 ### Tax
 
 **Tax** shows totals for each tax section for an Indian financial year, from April to March. Choose the year in **Financial year**.
-Transactions show up here when you set their **Tax section**.
+Expenses show up here when you set their **Tax section**. Income is not included, even with a tax section.
 
 The totals are shown against the old-regime limits as information only: 80C ₹1,50,000, 80D ₹25,000, 80CCD ₹50,000 and 24B ₹2,00,000.
 Each limit has a bar labelled "<section> used".
@@ -545,8 +547,8 @@ Choose **Add category** to open the **Add category** dialog. Fill in:
 - **Keep private from AI summaries**: **this has no effect yet**. The app saves your choice, but the
   assistant still sees the category. The assistant runs only on this computer, so nothing leaves it.
 
-Choose **Add category** to save. Each category has **More actions for <name>**, with **Mark as essential** or **Mark as optional**.
-A category that cannot be changed shows "Could not change this category. Try again."
+Choose **Add category** to save. Each spending category you added has **More actions for <name>**, with **Mark as essential** or **Mark as optional**.
+If a change fails, the page shows "Could not change this category. Try again."
 
 ## Assistant
 

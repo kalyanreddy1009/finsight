@@ -183,12 +183,23 @@ server's reply when you choose **Commit statement**.
 | Statement does not reconcile to its closing balance. | The server refused the commit. | Same as above. |
 | Statement has unresolved import errors. | The file has rows that could not be read. | Discard the statement. Fix the row named in the warning (CSV), or get a complete file from your bank, then upload it again. |
 | Statement still has rows pending review. | Some rows are still waiting. | Decide on every pending row, then commit again. |
-| Import statements for this account oldest first. (`STATEMENT_OUT_OF_ORDER`) | A newer statement of this account is already committed, or the account's opening balance is dated after this statement starts. | This statement cannot go into this account, because neither of those can be changed. Discard it. To import older months, use an account whose opening date is on or before the first statement, and import the oldest first. |
+| Import statements for this account oldest first. (`STATEMENT_OUT_OF_ORDER`) | A newer statement of this account is already committed, or the account's opening balance is dated after this statement starts. | Discard it, then see [Importing older months](#importing-older-months). |
 | This account already has a number ending in ... (`ACCOUNT_NUMBER_MISMATCH`) | The statement belongs to another account. | Discard it, then upload it to the right account. |
 | This statement is already committed. | The statement was committed before. | Nothing to do. |
 
 If the ledger balance does not match the statement, a warning appears: **The ledger balance does not match this
 statement's closing balance.** Check the transactions you approved, and any you changed by hand.
+
+### Importing older months
+
+A statement that starts before the account's opening date, or before a statement you already committed, is refused.
+
+- **No statement is committed to the account yet:** on **Transactions**, reverse its **Opening balance** entry and
+  anything you added by hand. Close the account when its balance is ₹0.00. Then add the account again, with the balance
+  and date at the start of the oldest statement, and import the oldest statement first.
+- **A statement is already committed:** older months cannot be imported.
+
+Do not keep two open accounts for the same bank account. Both would count in your net worth and safe to spend.
 
 ## Statement files cannot be opened (master key)
 
@@ -202,7 +213,8 @@ were made with. Changing the key, or losing it, makes the stored files unreadabl
    edited or copied value.
 2. If you do not have the key, take it from a backup made before the key changed. Restore that backup into a practice
    folder, as in [Practice a restore](BACKUPS.md#practice-a-restore). Copy the 64 characters from `master.key` into
-   `.env` (step 7 of [Restore after losing the PC](BACKUPS.md#restore-after-losing-the-pc) shows how to print it), run `docker compose up -d`, then delete the practice folder.
+   `.env` (with Docker, print it with `docker compose run --rm --no-deps api cat /data/practice-1/master.key`; it is a secret, so
+   do not share the screen), run `docker compose up -d`, then delete the practice folder.
 
    **Do not switch FinSight to the restored folder.** You would lose everything entered since that backup.
 3. A file uploaded while the wrong key was set does not open with the old key.

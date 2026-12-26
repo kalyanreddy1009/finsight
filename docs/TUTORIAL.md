@@ -38,8 +38,8 @@ You will learn how to start the app, create the owner account, and sign in.
 ![The Setup screen](media/setup.webp)
 
 Check: the Home tab opens. The navigation shows **Home**, **Transactions**, **Accounts**, **Plan** and
-**Assistant**. If you close the browser and open http://localhost:8080 again, the Sign in screen appears
-and **Sign in** takes you back in with your password.
+**Assistant**. Closing the browser does not sign you out. To do that, choose **Sign out**. The Sign in screen
+then appears, and your password takes you back in.
 
 ## Lesson 2: Add your accounts
 
@@ -134,8 +134,9 @@ day first. See [the CSV format in the README](../README.md#csv-statement-format)
 4. Choose the file under **Statement file (CSV)**, then choose **Upload**.
 5. The **Statement review** screen opens. Check the **Summary**:
    - **Opening balance** is `10,000.00` and **Closing balance** is `55,800.50`.
-   - **Reconciliation** shows **Matches the closing balance**. If it shows **Differs by** an amount, the file or the
-     opening balance is wrong. Do not commit.
+   - **Reconciliation** shows **Matches the closing balance**. If it shows **Differs by** an amount, the file is
+     wrong: a row is missing or repeated, or a figure is mistyped. Discard the statement, fix the file and upload it
+     again.
 6. Look at each row. A row with **Needs review** waits for you. Choose **Approve** to accept it or **Reject** to
    leave it out. **Approve all pending** accepts every row that is waiting.
 7. Set a category for each row that needs one, using the **Choose a category** list.
@@ -168,7 +169,7 @@ Check: the **Budget** section shows how much of the limit you have used this mon
 You will learn what each part of the **Home** tab shows.
 
 1. Open the **Home** tab.
-2. **This month** shows how much you have spent, how much you received, and how many days are left in the month.
+2. **This month** shows what you have spent, what you received and your net worth.
 3. **Where it went** shows your spending by category.
 4. **Coming up** lists your bills that are due soon, and any that are overdue.
 5. **Six months** shows how your spending has changed over the last six months.
