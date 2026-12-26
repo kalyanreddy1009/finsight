@@ -2,13 +2,29 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
+import { getBackupStatus, startBackup } from "../../api/backups";
 import { listDevices, revokeDevice, type Device } from "../../api/devices";
 import { PrivacyPage } from "./PrivacyPage";
 
 vi.mock("../../api/devices", () => ({ listDevices: vi.fn(), revokeDevice: vi.fn() }));
+vi.mock("../../api/backups", () => ({ getBackupStatus: vi.fn(), startBackup: vi.fn() }));
 
 const listMock = vi.mocked(listDevices);
 const revokeMock = vi.mocked(revokeDevice);
+const backupStatusMock = vi.mocked(getBackupStatus);
+const startBackupMock = vi.mocked(startBackup);
+
+const BACKUPS_OFF = {
+  enabled: false,
+  running: false,
+  last_backup: null,
+  is_late: false,
+  second_copy: "OFF" as const,
+  missing_documents: null,
+  last_error: null,
+  warnings: [],
+  keep: 14,
+};
 
 // jsdom may not implement the native dialog methods; these stand-ins toggle the open attribute.
 beforeAll(() => {
@@ -47,6 +63,7 @@ const tablet = device({ id: "d3", device_name: "Tablet" });
 const lost = device({ id: "d4", device_name: "Old phone", is_revoked: true });
 const idle = device({ id: "d5", device_name: "Idle browser", is_expired: true });
 
+const devicesStatus = () => within(screen.getByRole("region", { name: "Signed-in devices" })).getByRole("status");
 const rows = async () => within(await screen.findByRole("list", { name: "Signed-in devices" })).getAllByRole("listitem");
 const signOutButton = (name: string) => screen.getByRole("button", { name: new RegExp(`^Sign out ${name},`) });
 const confirmButton = () => screen.getByRole("button", { name: "Sign out device" });
@@ -63,6 +80,8 @@ describe("PrivacyPage", () => {
     revokeMock.mockReset();
     listMock.mockResolvedValue([tablet, lost, idle, phone, laptop]);
     revokeMock.mockResolvedValue(undefined);
+    backupStatusMock.mockResolvedValue(BACKUPS_OFF);
+    startBackupMock.mockReset();
   });
 
   it("has the page title and sets the document title", async () => {
@@ -160,7 +179,7 @@ describe("PrivacyPage", () => {
     expect(revokeMock).toHaveBeenCalledWith("d2");
     await waitFor(() => expect(screen.queryByText("Phone")).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Phone was signed out.");
+    expect(devicesStatus().textContent).toBe("Phone was signed out.");
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Signed-in devices" }));
     await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
   });
@@ -209,22 +228,43 @@ describe("PrivacyPage", () => {
 
     await waitFor(() => expect(screen.queryByText("Phone")).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Phone was already signed out.");
+    expect(devicesStatus().textContent).toBe("Phone was already signed out.");
     expect(listMock).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Signed-in devices" }));
   });
 
-  it("states where data lives and that there are no backups, without a backup control", async () => {
+  it("states where data lives, and shows the backups section when backups are off", async () => {
     render(<PrivacyPage />);
     await rows();
 
     const data = screen.getByRole("region", { name: "Your data" });
     expect(data.textContent).toContain("stored on the computer that runs FinSight");
     expect(data.textContent).toContain("Uploaded statement files are encrypted.");
-    const backups = screen.getByRole("region", { name: "Backups" });
-    expect(backups.textContent).toContain("FinSight does not make backups yet.");
-    expect(backups.textContent).toContain("Stop FinSight first");
-    expect(backups.textContent).toContain("Without the master key, the statement files cannot be opened.");
+    const backups = await screen.findByRole("region", { name: "Backups" });
+    expect(await within(backups).findByText("Backups are off.")).toBeTruthy();
+    expect(backups.textContent).not.toContain("does not make backups yet");
     expect(within(backups).queryByRole("button")).toBeNull();
+  });
+
+  it("says what is missing when backups are only half set up", async () => {
+    const message = "Set FINSIGHT_BACKUP_RECIPIENT to your age public key.";
+    backupStatusMock.mockResolvedValue({
+      ...BACKUPS_OFF,
+      last_error: { code: "RECIPIENT_MISSING", message, at: new Date(2026, 11, 20).toISOString() },
+    });
+    render(<PrivacyPage />);
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.getByText("Backups are off.")).toBeTruthy();
+  });
+
+  it("shows the live backup status with its button when backups are on", async () => {
+    backupStatusMock.mockResolvedValue({ ...BACKUPS_OFF, enabled: true, last_backup: null });
+    render(<PrivacyPage />);
+    await rows();
+
+    const backups = await screen.findByRole("region", { name: "Backups" });
+    expect(await within(backups).findByRole("button", { name: "Back up now" })).toBeTruthy();
+    expect(backups.textContent).toContain("None yet");
   });
 });
