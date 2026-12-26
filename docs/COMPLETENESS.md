@@ -2,7 +2,7 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26. The §3, §4, §6, §10, §12 and §13 rows for backups and Docker were updated with milestone M7 on 2026-12-26.
 
 Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. It is also used where a later design decision replaced a ui-v3-spec value. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 116 | 28 | 24 | 14 |
+| SPEC (architecture spec §1-§13) | 120 | 33 | 15 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
 | UIV2 (ui-v2-spec) | history, not audited | | | |
 | RULES (web-design-rules) | rewritten from the code | | | |
@@ -70,10 +70,10 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md:83, 169). Spec names a different model. |
 | SPEC-3.1.10 | Ollama unloads after a 2-minute keep-alive | Done | backend/app/ai/ollama_provider.py:14; backend/app/ai/ollama_provider.py:101 | `KEEP_ALIVE = "2m"` is sent with each request. |
 | SPEC-3.1.11 | Optional Gemini or OpenAI cloud providers | Not done | `grep -rn -i "gemini\|openai" backend/app` finds only a CHECK constant in backend/app/database/migrations/0001_initial.sql:295 | |
-| SPEC-3.1.12 | Tailscale mesh and Caddy HTTPS | Not done | `git ls-files` has no Caddy or Tailscale configuration | |
-| SPEC-3.1.13 | Docker Compose, `age` and `rclone` backup stack | Not done | `git ls-files \| grep -i docker` finds nothing; README.md:33 "Docker deployment: Not built" | |
+| SPEC-3.1.12 | Tailscale mesh and Caddy HTTPS | Partial | web/Caddyfile; docker-compose.yml | Caddy serves the web build inside Docker over plain HTTP (`auto_https off`) on 127.0.0.1 by default. No HTTPS and no Tailscale mesh. Not set up or tested. |
+| SPEC-3.1.13 | Docker Compose, `age` and `rclone` backup stack | Partial | docker-compose.yml; backend/Dockerfile; backend/app/backup/encryption.py; backend/app/backup/service.py (`_second_copy`) | Docker Compose and age (through pyrage) are built. `rclone` is not used: a second local folder (`FINSIGHT_BACKUP_COPY_DIR`) takes its place, so nothing is sent off the PC. |
 | SPEC-3.1.14 | Native mobile stack (React Native, Expo, Victory Native, FlashList) | Out of scope | CLAUDE.md:6-9 | "There is no native iOS/Android app." |
-| SPEC-3.2.1 | Container CPU and RAM caps (`.wslconfig`, cgroups) | Not done | no compose or .wslconfig file in the repo | Depends on SPEC-3.1.13. |
+| SPEC-3.2.1 | Container CPU and RAM caps (`.wslconfig`, cgroups) | Partial | docker-compose.yml (`mem_limit`, `cpus` per service) | Per-container caps are set through cgroups (API 2 GB and 2 CPUs, web 128 MB, bridge 64 MB). No `.wslconfig` file, so Docker Desktop's VM is not capped by the project. |
 
 ## §4 Architecture and network
 
@@ -82,7 +82,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-4.1.1 | `/api/v1` gateway with JWT auth, idempotency keys and device checks | Done | backend/app/api/v1/router.py:21; backend/app/api/deps.py:77; backend/tests/test_api_auth.py::test_missing_or_malformed_bearer_is_401 | |
 | SPEC-4.1.2 | Rate limiting on endpoints | Done | backend/app/api/deps.py (`enforce_rate_limit`); backend/app/api/v1/router.py; backend/tests/test_rate_limit.py | Per client address, on every `/api/v1` route except health: 600 reads, 120 writes and 20 AI requests a minute by default. Failed logins and setup attempts have their own throttle. |
 | SPEC-4.1.3 | Air-gapped PDF worker process | Partial | backend/app/ingestion/pdf_worker.py; backend/app/ingestion/pdf_reader.py; backend/tests/test_pdf_reader.py | Bank PDFs are read in a separate process with time, memory and processor limits and no access to the server's secrets through its input or environment. It is not air-gapped: it runs as the same user and nothing blocks its network or file access. |
-| SPEC-4.2.1 | Only the API port binds to the private Tailscale IP | Not done | README.md:55-58 binds to 127.0.0.1; no deployment config | |
+| SPEC-4.2.1 | Only the API port binds to the private Tailscale IP | Partial | docker-compose.yml (`ports`, `FINSIGHT_BIND`) | The API publishes no port. The web container's port 8080 is published on `FINSIGHT_BIND`, which defaults to 127.0.0.1. No Tailscale address is used. |
 | SPEC-4.2.2 | Ollama address restricted to loopback | Done | backend/app/ai/ollama_provider.py:41; backend/tests/test_api_ai.py::test_non_loopback_url_is_refused_with_zero_requests | |
 | SPEC-4.2.3 | Offline replica, outbox and Wake-on-LAN | Out of scope | CLAUDE.md:16-19 | "The offline command outbox and changelog sync … are deferred until offline use is asked for." |
 
@@ -130,7 +130,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-6.2.2 | Committed journal entries cannot be deleted | Done | backend/app/database/migrations/0001_initial.sql:420; backend/tests/test_schema.py::test_posted_committed_entry_cannot_be_deleted | |
 | SPEC-6.2.3 | Lines of a posted entry cannot be updated or deleted | Done | backend/app/database/migrations/0001_initial.sql:399; backend/tests/test_schema.py::test_line_of_posted_entry_cannot_be_updated | |
 | SPEC-6.2.4 | Devices table with revocation flag | Done | backend/app/database/migrations/0001_initial.sql:4; backend/app/api/auth_service.py:89 | |
-| SPEC-6.2.5 | Audit events for auth and statement actions | Partial | backend/app/api/auth_service.py:49; backend/app/ingestion/pipeline.py:444; backend/app/api/auth_service.py:97 | Written for logins, device revocation and statements. Not for password vault or backup events (not built). |
+| SPEC-6.2.5 | Audit events for auth and statement actions | Partial | backend/app/api/auth_service.py:49; backend/app/ingestion/pipeline.py:444; backend/app/api/auth_service.py:97; backend/app/backup/service.py (`_record`) | Written for logins, device revocation, statements and each backup (`BACKUP_CREATED`). Not for password vault events (not built). |
 | SPEC-6.2.6 | Accounts table with subtypes, balances and card fields | Done | backend/app/database/migrations/0001_initial.sql:32; backend/app/finance/queries.py:77 | |
 | SPEC-6.2.7 | Balance snapshots per account and date | Done | backend/app/ingestion/statement_commit.py:311; backend/tests/test_statement_commit.py::test_snapshot_written_when_everything_posts | |
 | SPEC-6.2.8 | Merchants table with embedding blob | Partial | backend/app/database/migrations/0001_initial.sql:87; backend/app/database/migrations/0005_merchant_aliases.sql:6 | Alias table is used. `embedding_blob` is never written. |
@@ -207,7 +207,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
 | SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
 | SPEC-10.1.14 | Live JSON preview before any cloud transmission | Not done | `grep -rn "preview-payload" backend/app web/src` finds nothing | |
-| SPEC-10.1.15 | Device list and backup status on the privacy screen | Partial | web/src/pages/privacy/PrivacyPage.tsx; web/src/pages/privacy/DevicesSection.tsx; web/src/pages/privacy/PrivacyPage.test.tsx | Devices can be listed and signed out. The backup section says there are no backups yet; status waits for SPEC-12.1.5 (M7). |
+| SPEC-10.1.15 | Device list and backup status on the privacy screen | Done | web/src/pages/privacy/PrivacyPage.tsx; web/src/pages/privacy/DevicesSection.tsx; web/src/pages/privacy/BackupsSection.tsx; web/src/pages/privacy/backupText.ts; web/src/pages/privacy/PrivacyPage.test.tsx; web/src/pages/privacy/BackupsSection.test.tsx | Devices can be listed and signed out. The backup section shows the newest backup, late or failed runs, the second copy and warnings, and runs a backup on request. |
 | SPEC-10.2.1 | Encrypted on-device SQLCipher replica and keystore | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … hardware keystore / biometric key storage". |
 
 ## §11 REST API
@@ -236,11 +236,11 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 |---|---|---|---|---|
 | SPEC-12.1.1 | Lost phone: biometric gate and hardware-bound key | Out of scope | CLAUDE.md:12-13 | Native client dropped. |
 | SPEC-12.1.2 | Lost device revoked remotely | Done | backend/app/api/v1/auth.py:178 | Same as SPEC-5.1.5. |
-| SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Partial | backend/app/ingestion/pdf_worker.py | Separate limited process, see SPEC-4.1.3. No container yet; that comes with the Docker release. |
+| SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Partial | backend/app/ingestion/pdf_worker.py; docker-compose.yml | Separate limited process, see SPEC-4.1.3. The API container has no route to the internet (`internal` network), but the worker still runs inside that container, not in a container of its own. |
 | SPEC-12.1.4 | Cloud payloads never carry raw merchant strings; AI reads only rollup views | Partial | backend/app/mcp/server.py:1 | MCP reader is read-only. Cloud payloads are not built and there are no rollup views. |
-| SPEC-12.1.5 | Nightly `VACUUM INTO`, canary check, `age` encryption and offsite sync | Not done | `grep -rn "VACUUM\|rclone" backend` finds nothing | |
+| SPEC-12.1.5 | Nightly `VACUUM INTO`, canary check, `age` encryption and offsite sync | Partial | backend/app/backup/service.py (`snapshot_database`); backend/app/backup/canary.py; backend/app/backup/encryption.py; backend/app/backup/schedule.py | Nightly `VACUUM INTO`, canary check and age encryption are built. Offsite sync is not: the optional second copy is another local folder, which is not offsite unless it is on another disk. |
 | SPEC-12.1.6 | Replica pull within 15 seconds after a keystore reset | Out of scope | CLAUDE.md:12-13 | Mobile replica dropped. |
-| SPEC-12.2.1 | Hardened `docker-compose.yml` and `.wslconfig` | Not done | no such files in `git ls-files` | |
+| SPEC-12.2.1 | Hardened `docker-compose.yml` and `.wslconfig` | Partial | docker-compose.yml | `docker-compose.yml` is hardened: read-only file systems, all capabilities dropped, `no-new-privileges`, internal network. No `.wslconfig`. |
 
 ## §13 Repository, verification and acceptance
 
@@ -251,8 +251,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.1.3 | Hypothesis property tests for ledger invariants | Done | backend/tests/test_ledger_invariants.py:174 | |
 | SPEC-13.1.4 | Synthetic PDF corpus regression tests | Done | backend/tests/test_parsers_regression.py; backend/tests/statement_pdfs.py | Four banks, seven sizes up to 150 rows, swapped columns, missing rows, overdrawn balances and password-protected files. |
 | SPEC-13.1.5 | Privacy gateway tests | Done | backend/tests/test_privacy_gateway.py | |
-| SPEC-13.1.6 | Backup verification script | Not done | `infrastructure/` is not in the repo | |
-| SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Not done | no such files in `git ls-files` | |
+| SPEC-13.1.6 | Backup verification script | Done | backend/app/backup/cli.py (`verify`); backend/app/backup/restore.py (`verify_backup`) | Built as `python -m app.backup verify`, not under `infrastructure/`. The difference is the location only. |
+| SPEC-13.1.7 | Root `docker-compose.yml` and `.env.example` | Done | docker-compose.yml; .env.example | |
 | SPEC-13.2.1 | 10-week delivery schedule | Out of scope | spec §13.2 | A schedule, not a requirement. Its deliverables are audited in §5 to §12. |
 | SPEC-13.3.1 | Encrypted PDFs unlock automatically through the account vault | Done | see SPEC-2.1.2; web/src/pages/accounts/SavedPdfPassword.tsx (forget a saved password) | |
 | SPEC-13.3.2 | Every statement row checked against the running balance | Partial | backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring; backend/tests/test_pdf_parsers.py::test_ingest_reconciles_with_zero_mismatches | CSV and bank PDFs, also scanned ones. ICICI prints no opening balance, so nothing checks the amount of its oldest row. |
@@ -264,7 +264,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.3.8 | Provisional spends merge into statement rows without duplicates | Done | backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
 | SPEC-13.3.9 | Host RAM below 2.5 GB and Ollama unload within 2 minutes | Partial | backend/app/ai/ollama_provider.py:14 | Keep-alive is set. RAM cap is not configured and was not measured in this audit. |
 | SPEC-13.3.10 | No outbound packets to cloud AI without signed consent | Done | backend/app/ai/ollama_provider.py:41 | The only outbound call is to loopback Ollama. No cloud path exists. |
-| SPEC-13.3.11 | Nightly encrypted backups with canary restore | Not done | see SPEC-12.1.5 | |
+| SPEC-13.3.11 | Nightly encrypted backups with canary restore | Done | backend/app/backup/schedule.py; backend/app/backup/restore.py; backend/app/backup/canary.py; backend/tests/test_backup_schedule.py; backend/tests/test_backup_restore.py | The canary runs on each backup, verify and restore. Offsite copy is SPEC-12.1.5. |
 
 ## UI v3 (docs/ui-v3-spec.md)
 
@@ -322,16 +322,15 @@ Web
 - SPEC-10.1.5: a cropped picture of the PDF row that does not balance.
 - SPEC-10.1.7: receipts.
 - SPEC-10.1.11: portfolio screen.
-- SPEC-10.1.15: backup status, once backups exist.
 
 Security
 - SPEC-12.1.3 / SPEC-4.1.3: block the PDF worker's network and file access (container).
-- SPEC-4.2.1: bind API to private network address.
 - SPEC-12.1.4: rollup-only AI read views (cloud not built).
 
 Ops
-- SPEC-3.1.12 / SPEC-3.1.13 / SPEC-3.2.1 / SPEC-12.2.1 / SPEC-13.1.7: Docker, compose, resource caps, Tailscale and Caddy.
-- SPEC-12.1.5 / SPEC-13.1.6 / SPEC-13.3.11: encrypted backups and canary restore.
+- SPEC-3.1.12 / SPEC-4.2.1: Tailscale and HTTPS for Caddy, and the private address for other devices.
+- SPEC-3.2.1 / SPEC-12.2.1: a `.wslconfig` file for the Docker Desktop VM.
+- SPEC-12.1.5: an offsite copy of the backups. The second copy is a local folder only.
 - SPEC-13.3.9: RAM cap and measured unload time.
 
 ## Not audited row by row
