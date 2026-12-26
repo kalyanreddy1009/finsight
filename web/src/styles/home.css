@@ -645,3 +645,55 @@
     forced-color-adjust: none;
   }
 }
+
+/* Very large text on a phone (media queries read the browser's default text size, so 18rem is 576px at 200% and
+   288px at normal size, below any screen we lay out for): rows stack, and long amounts wrap. */
+@media (max-width: 18rem) {
+  .bill-row,
+  .split-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bill-date {
+    grid-row: auto;
+    justify-self: start;
+  }
+
+  .bill-amount {
+    margin-inline-start: 0;
+  }
+
+  .cat-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .cat-name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .cat-amount,
+  .cat-percent {
+    grid-column: 1 / -1;
+    text-align: start;
+  }
+
+  .split-row {
+    grid-template-columns: 10px minmax(0, 1fr);
+  }
+
+  .split-row .split-amount,
+  .split-row .split-percent {
+    grid-row: auto;
+    grid-column: 2;
+    text-align: start;
+  }
+
+  .bill-amount,
+  .cat-amount,
+  .split-row .split-amount {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

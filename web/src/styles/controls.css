@@ -486,3 +486,23 @@ select.field-input:dir(rtl) {
     outline: 2px solid Highlight;
   }
 }
+
+/* Very large text on a phone (media queries read the browser's default text size, so 18rem is 576px at 200% and
+   288px at normal size, below any screen we lay out for): dialogs give some side padding back to their fields. */
+@media (max-width: 18rem) {
+  .dialog-header,
+  .dialog-body {
+    padding-inline: var(--s-3);
+  }
+
+  /* A title too wide to share a line with Close pushes it below, so neither breaks mid-word. */
+  .dialog-header {
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    max-width: 100%;
+    padding-inline: var(--s-3);
+    text-align: center;
+  }
+}

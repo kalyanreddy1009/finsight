@@ -477,3 +477,18 @@
     border-color: var(--control-edge);
   }
 }
+
+/* Very large text on a phone (media queries read the browser's default text size, so 18rem is 576px at 200% and
+   288px at normal size, below any screen we lay out for): chips wrap their words and figures stack. */
+@media (max-width: 18rem) {
+  .assistant .chip {
+    max-width: 100%;
+    height: auto;
+    padding-block: var(--s-2);
+    white-space: normal;
+  }
+
+  .snapshot-figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

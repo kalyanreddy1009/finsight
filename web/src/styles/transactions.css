@@ -60,6 +60,8 @@
 }
 
 .tx-toolbar-filters > * {
+  /* Holds each hidden label inside the scroll row, so it cannot widen the page. */
+  position: relative;
   flex: none;
 }
 
@@ -406,6 +408,15 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
+/* A link among the values: its side padding hangs outside, so its text lines up with theirs. The button keeps its
+   44px height, and a long file name wraps. */
+.tx-details dd .btn-plain {
+  /* The 1px is the button's own border. */
+  margin-inline-end: calc(-1 * var(--s-3) - 1px);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
 .tx-notice.panel {
   gap: var(--s-3);
   padding: var(--s-4);
@@ -594,5 +605,73 @@
   .tx-segment,
   .tx-toolbar .chip {
     transition: none;
+  }
+}
+
+/* Very large text on a phone (media queries read the browser's default text size, so 18rem is 576px at 200% and
+   288px at normal size, below any screen we lay out for): rows and detail pairs stack. */
+@media (max-width: 18rem) {
+  .tx-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s-2);
+    padding-inline: var(--s-3);
+  }
+
+  .tx-row-main {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .tx-item + .tx-item::before {
+    inset-inline-start: var(--s-3);
+  }
+
+  .tx-amount {
+    max-width: 100%;
+    text-align: start;
+    white-space: normal;
+  }
+
+  .tx-day-head {
+    flex-wrap: wrap;
+    padding-inline: var(--s-3);
+  }
+
+  .tx-day-net {
+    white-space: normal;
+  }
+
+  .tx-details > div {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-1);
+    padding-inline: var(--s-3);
+  }
+
+  .tx-details dd {
+    text-align: start;
+  }
+
+  .tx-details dd .btn-plain {
+    margin-inline: calc(-1 * var(--s-3));
+    max-width: none;
+    border-radius: var(--r-control);
+    text-align: start;
+  }
+
+  .tx-segmented {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tx-merchant-review > :is(.section-title, .tx-review-help, .tx-review-status, .field-error),
+  .tx-review-row {
+    padding-inline: var(--s-3);
+  }
+
+  .tx-review-actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
   }
 }

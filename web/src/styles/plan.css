@@ -876,3 +876,129 @@
     background: CanvasText;
   }
 }
+
+/* Very large text on a phone (media queries read the browser's default text size, so 18rem is 576px at 200% and
+   288px at normal size, below any screen we lay out for): rows stack, and controls take their own lines. */
+@media (max-width: 18rem) {
+  .plan-month-nav {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+  }
+
+  .plan-month-name {
+    order: -1;
+    flex: 1 1 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .plan-bill,
+  .plan-cal-agenda .plan-bill {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "chip menu"
+      "main main"
+      "amount amount"
+      "pay pay";
+    row-gap: var(--s-2);
+  }
+
+  .plan-cal-agenda .plan-bill {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "amount";
+  }
+
+  .plan-bill > .plan-date-chip,
+  .plan-bill > .plan-bill-pay {
+    justify-self: start;
+  }
+
+  .plan-bill > .plan-bill-menu {
+    justify-self: end;
+  }
+
+  .plan-bill > .plan-bill-amount,
+  .plan-cal-agenda .plan-bill > .plan-bill-amount {
+    text-align: start;
+  }
+
+  .plan-bill-amount,
+  .plan-tag,
+  .plan-creep,
+  .plan-overdue,
+  .plan-tax-total-amount,
+  .plan-tax-amount {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .plan-suggestion {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "amount"
+      "actions";
+  }
+
+  .plan-suggestion > .plan-suggestion-actions {
+    justify-content: flex-start;
+  }
+
+  .plan-budget-head,
+  .plan-line-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .plan-line-main,
+  .plan-line-head > .row-title {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .plan-line-figures {
+    justify-content: flex-start;
+    text-align: start;
+  }
+
+  .plan-tax-total {
+    flex-wrap: wrap;
+  }
+
+  .plan-category-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan-fy-select .field {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .plan-fy-select .field > label {
+    white-space: normal;
+  }
+
+  .plan-fy-select .field-input {
+    flex: none;
+    width: 100%;
+  }
+
+  .plan-segmented {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The month keeps its seven columns, so it takes the panel padding back to keep two digits on one line. */
+  .plan-cal-weekdays,
+  .plan-cal-days {
+    gap: 0;
+    margin-inline: calc(-1 * var(--s-3));
+  }
+
+  .plan-cal-day {
+    padding-inline: 0;
+  }
+}
