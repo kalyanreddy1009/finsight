@@ -5,6 +5,7 @@ from app.api.v1 import (
     accounts,
     ai,
     auth,
+    backups,
     budgets,
     categories,
     dashboard,
@@ -38,5 +39,6 @@ for module in (
     tax,
     insights,
     ai,
+    backups,
 ):
     api_router.include_router(module.router)
