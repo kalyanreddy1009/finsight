@@ -37,10 +37,10 @@ def _decrypt(decryptor: Decryptor, file: Path, archive: Path) -> None:
         decryptor(file, archive)
     except BackupError:
         raise
-    except Exception as exc:  # the adapter is injected; its message may quote key material
+    except Exception:  # the adapter is injected; its message may quote key material
         raise BackupError(
             "DECRYPTION_FAILED", "The backup could not be decrypted. Check the identity file."
-        ) from exc
+        ) from None
 
 
 def _check_content(content: Path, manifest: dict) -> VerifyResult:
@@ -77,7 +77,7 @@ def verify_backup(file: Path, decryptor: Decryptor) -> VerifyResult:
         with _checked(Path(file), decryptor, None) as (_, result):
             return result
     except OSError as exc:
-        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from exc
+        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from None
 
 
 def _move_into(content: Path, target: Path) -> None:
@@ -116,5 +116,5 @@ def restore_backup(file: Path, decryptor: Decryptor, target_dir: Path) -> Verify
                 target.rmdir()
             raise
     except OSError as exc:
-        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from exc
+        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from None
     return result

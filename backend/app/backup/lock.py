@@ -31,10 +31,10 @@ def backup_lock(path: Path) -> Iterator[None]:
     try:
         try:
             _acquire(descriptor)
-        except OSError as exc:
+        except OSError:
             raise BackupError(
                 "BACKUP_IN_PROGRESS", "Another backup is running. Try again when it has finished."
-            ) from exc
+            ) from None
         yield
     finally:
         os.close(descriptor)  # closing releases the lock

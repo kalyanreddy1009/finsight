@@ -48,6 +48,7 @@ def make_settings(root: Path, **changes) -> Settings:
     """A migrated database with one posted entry, one statement and its encrypted document."""
     data = root / "data"
     data.mkdir()
+    (root / "backups").mkdir()  # backups are never written to a folder that does not exist
     docs = root / "docs_store"
     storage_path = DocumentStore(docs, MASTER_KEY).save(DOCUMENT, DOCUMENT_SHA)
     with closing(connect(data / "live.db")) as conn:

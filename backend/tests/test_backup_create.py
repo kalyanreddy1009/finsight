@@ -136,6 +136,7 @@ def test_missing_and_damaged_documents_are_counted_not_fatal(tmp_path):
 
 
 def test_second_copy_is_made_and_its_failure_reported(tmp_path):
+    (tmp_path / "disk2").mkdir()
     settings = make_settings(tmp_path, backup_copy_dir=str(tmp_path / "disk2"))
     result = run(settings)
     assert result.copy_error is None
@@ -152,7 +153,6 @@ def test_second_copy_is_made_and_its_failure_reported(tmp_path):
 def test_retention_keeps_the_newest_and_ignores_other_files(tmp_path):
     settings = make_settings(tmp_path, backup_keep=2)
     folder = tmp_path / "backups"
-    folder.mkdir()
     others = ["notes.txt", "finsight-20000101T000000Z.tar.age.bak", "old.tar.age"]
     for name in others:
         (folder / name).write_text("keep me")

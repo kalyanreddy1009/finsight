@@ -6,7 +6,7 @@ import shutil
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.backup.archive import file_sha256
@@ -15,6 +15,10 @@ from app.core.config import Settings
 
 NAME_RE = re.compile(r"finsight-(\d{8}T\d{6}Z)\.tar\.age")
 _STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+# Exactly the temporary names publish() makes.
+_PARTIAL_RE = re.compile(rf"\.{NAME_RE.pattern}\.[0-9a-f]{{32}}\.partial")
+_PARTIAL_MAX_AGE = timedelta(days=1)
+_CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,10 @@ def _sync_directory(directory: Path) -> None:
 
 def publish(folder: Path, name: str, write: Callable[[Path], None]) -> Path:
     """Have write() fill a temporary file, flush it, then give it its final name atomically."""
-    folder.mkdir(parents=True, exist_ok=True)
+    if not folder.is_dir():  # never create it: an unplugged disk would silently become a local folder
+        raise BackupError(
+            "BACKUP_DIR_NOT_FOUND", "The backup folder does not exist. Create it or connect the disk."
+        )
     target = folder / name
     if target.exists():
         raise BackupError("BACKUP_EXISTS", f"{name} already exists. Wait a second and try again.")
@@ -73,7 +80,7 @@ def copy_verified(source: Path, folder: Path, sha256_hex: str) -> None:
     publish(folder, source.name, write)
 
 
-def _backups(folder: Path) -> list[Path]:
+def list_backups(folder: Path) -> list[Path]:
     """Real backup files only, newest first. Anything else in the folder is ignored."""
     found = [
         path
@@ -83,34 +90,37 @@ def _backups(folder: Path) -> list[Path]:
     return sorted(found, key=lambda path: path.name, reverse=True)
 
 
-def apply_retention(folder: Path, keep: int, current: str) -> tuple[str, ...]:
-    """Delete all but the newest `keep` backups, never `current`. Returns problems to report."""
+def remove_stale_partials(folder: Path, now: datetime) -> tuple[str, ...]:
+    """Remove our own day-old temporary files left by killed runs. Call only while holding the lock."""
+    if not folder.is_dir():
+        return ()
     try:
-        old = [path for path in _backups(folder)[keep:] if path.name != current]
+        for path in folder.iterdir():
+            if not _PARTIAL_RE.fullmatch(path.name) or path.is_symlink() or not path.is_file():
+                continue
+            if now.timestamp() - path.stat().st_mtime > _PARTIAL_MAX_AGE.total_seconds():
+                path.unlink()
     except OSError as exc:
-        return (f"Old backups could not be listed: {os_reason(exc)}",)
-    problems = []
-    for path in old:
-        try:
-            path.unlink()
-        except OSError as exc:
-            problems.append(f"Old backup {path.name} could not be removed: {os_reason(exc)}")
-    return tuple(problems)
+        return (f"Old temporary backup files could not be removed: {os_reason(exc)}",)
+    return ()
 
 
-def latest_backup(settings: Settings) -> BackupInfo | None:
-    """The newest backup in backup_dir, or None when there is none."""
+def latest_backup(settings: Settings, now: datetime | None = None) -> BackupInfo | None:
+    """The newest backup in backup_dir, or None. Stamps well after `now` are ignored."""
+    latest_allowed = (now or datetime.now(UTC)) + _CLOCK_TOLERANCE
     if not settings.backup_dir or not Path(settings.backup_dir).is_dir():
         return None
     try:
-        for path in _backups(Path(settings.backup_dir)):
+        for path in list_backups(Path(settings.backup_dir)):
             stamp = NAME_RE.fullmatch(path.name).group(1)
             try:
                 created = datetime.strptime(stamp, _STAMP_FORMAT).replace(tzinfo=UTC)
             except ValueError:  # digits that are not a real date: not one of our files
                 continue
+            if created > latest_allowed:
+                continue
             return BackupInfo(path.name, created, path.stat().st_size)
     except OSError as exc:
         reason = os_reason(exc)
-        raise BackupError("FOLDER_UNREADABLE", f"The backup folder cannot be read: {reason}") from exc
+        raise BackupError("FOLDER_UNREADABLE", f"The backup folder cannot be read: {reason}") from None
     return None

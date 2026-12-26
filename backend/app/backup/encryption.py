@@ -17,6 +17,11 @@ Decryptor = Callable[[Path, Path], None]
 
 _SECRET_PREFIX = "AGE-SECRET-KEY-"
 _MAX_IDENTITY_BYTES = 64 * 1024
+# age format: a text header ending in the "--- <mac>" line, a nonce, then chunks that each carry a tag.
+_MAX_HEADER_BYTES = 64 * 1024
+_NONCE_BYTES = 16
+_TAG_BYTES = 16
+_CHUNK_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -55,7 +60,7 @@ def _read_identities(path: Path) -> list[x25519.Identity]:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except OSError as exc:
         reason = os_reason(exc)
-        raise BackupError("IDENTITY_UNREADABLE", f"The identity file cannot be read: {reason}") from exc
+        raise BackupError("IDENTITY_UNREADABLE", f"The identity file cannot be read: {reason}") from None
     except UnicodeDecodeError:
         raise invalid from None
     keys = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
@@ -66,6 +71,28 @@ def _read_identities(path: Path) -> list[x25519.Identity]:
     if not identities:
         raise invalid
     return identities
+
+
+def age_payload_size(plain_size: int) -> int:
+    """Bytes that follow the age header for a plain file of this size."""
+    chunks = max(1, -(-plain_size // _CHUNK_BYTES))
+    return _NONCE_BYTES + plain_size + _TAG_BYTES * chunks
+
+
+def _header_size(encrypted: Path) -> int | None:
+    with encrypted.open("rb") as handle:
+        head = handle.read(_MAX_HEADER_BYTES)
+    mac_line = head.find(b"\n--- ")
+    end = head.find(b"\n", mac_line + 1) if mac_line >= 0 else -1
+    return end + 1 if end >= 0 else None
+
+
+def _is_complete(encrypted: Path, plain: Path) -> bool:
+    """pyrage does not report a failed final flush, so compare the sizes age must produce."""
+    header = _header_size(encrypted)
+    if header is None:
+        return False
+    return encrypted.stat().st_size - header == age_payload_size(plain.stat().st_size)
 
 
 def _guarded(operation: Callable[[], None], target: Path) -> None:
@@ -79,14 +106,32 @@ def _guarded(operation: Callable[[], None], target: Path) -> None:
             target.unlink(missing_ok=True)
 
 
+def _encryption_failed() -> BackupError:
+    return BackupError(
+        "ENCRYPTION_FAILED", "The backup could not be encrypted. Check the free space on the disk."
+    )
+
+
+def _encrypt_completely(source: Path, target: Path, recipient: x25519.Recipient) -> None:
+    pyrage.encrypt_file(str(source), str(target), [recipient])
+    if not _is_complete(target, source):
+        raise _encryption_failed()
+
+
+def _decrypt_completely(source: Path, target: Path, identities: list[x25519.Identity]) -> None:
+    pyrage.decrypt_file(str(source), str(target), identities)
+    if not _is_complete(source, target):
+        raise BackupError(
+            "BACKUP_DAMAGED", "The decrypted backup is incomplete. Check the free space on the disk."
+        )
+
+
 def _encryptor(recipient: x25519.Recipient) -> Encryptor:
     def encrypt(source: Path, target: Path) -> None:
         try:
-            _guarded(lambda: pyrage.encrypt_file(str(source), str(target), [recipient]), target)
-        except (pyrage.EncryptError, OSError) as exc:
-            raise BackupError(
-                "ENCRYPTION_FAILED", "The backup could not be encrypted. Check the free space on the disk."
-            ) from exc
+            _guarded(lambda: _encrypt_completely(source, target, recipient), target)
+        except (pyrage.EncryptError, OSError):
+            raise _encryption_failed() from None
 
     return encrypt
 
@@ -94,18 +139,18 @@ def _encryptor(recipient: x25519.Recipient) -> Encryptor:
 def _decryptor(identities: list[x25519.Identity]) -> Decryptor:
     def decrypt(source: Path, target: Path) -> None:
         try:
-            _guarded(lambda: pyrage.decrypt_file(str(source), str(target), identities), target)
-        except pyrage.DecryptError as exc:
+            _guarded(lambda: _decrypt_completely(source, target, identities), target)
+        except pyrage.DecryptError:
             raise BackupError(
                 "WRONG_KEY",
                 "The backup could not be decrypted. The identity file does not match it, or the file is "
                 "not an age backup.",
-            ) from exc
-        except OSError as exc:
+            ) from None
+        except OSError:
             raise BackupError(
                 "BACKUP_DAMAGED",
                 "The backup could not be decrypted. It is damaged or was changed, or the disk is full.",
-            ) from exc
+            ) from None
 
     return decrypt
 
@@ -127,7 +172,8 @@ def generate_identity(path: Path, created: datetime) -> str:
     except FileExistsError:
         raise BackupError("IDENTITY_EXISTS", "That file already exists. Choose a new file name.") from None
     except OSError as exc:
-        raise BackupError("IDENTITY_UNWRITABLE", f"The file cannot be created: {os_reason(exc)}") from exc
+        reason = os_reason(exc)
+        raise BackupError("IDENTITY_UNWRITABLE", f"The file cannot be created: {reason}") from None
     try:
         with os.fdopen(descriptor, "w", encoding="ascii") as handle:
             handle.write(text)
@@ -135,5 +181,6 @@ def generate_identity(path: Path, created: datetime) -> str:
             os.fsync(handle.fileno())
     except OSError as exc:
         path.unlink(missing_ok=True)
-        raise BackupError("IDENTITY_UNWRITABLE", f"The file cannot be written: {os_reason(exc)}") from exc
+        reason = os_reason(exc)
+        raise BackupError("IDENTITY_UNWRITABLE", f"The file cannot be written: {reason}") from None
     return public

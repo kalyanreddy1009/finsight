@@ -32,6 +32,17 @@ def _is_allowed_name(name: str) -> bool:
     return name.startswith(prefix) and DOCUMENT_PATH_RE.fullmatch(name[len(prefix) :]) is not None
 
 
+def _require_within_limits(source_dir: Path, names: list[str]) -> None:
+    """Never write a backup that extraction would refuse."""
+    sizes = [(source_dir / name).stat().st_size for name in names]
+    if (
+        len(names) > MAX_MEMBERS
+        or sum(sizes) > MAX_TOTAL_BYTES
+        or (source_dir / MANIFEST_NAME).stat().st_size > MAX_MANIFEST_BYTES
+    ):
+        raise BackupError("BACKUP_TOO_LARGE", "The data is larger than a backup can hold.")
+
+
 def write_archive(source_dir: Path, archive: Path, details: dict[str, Any]) -> None:
     """Write manifest.json (details plus a hash of every member) and tar it with the members."""
     members = sorted(
@@ -43,6 +54,7 @@ def write_archive(source_dir: Path, archive: Path, details: dict[str, Any]) -> N
     }
     manifest = {"format_version": FORMAT_VERSION, **details, "members": listing}
     (source_dir / MANIFEST_NAME).write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    _require_within_limits(source_dir, [MANIFEST_NAME, *members])
     with tarfile.open(archive, "w") as tar:
         for name in [MANIFEST_NAME, *members]:
             tar.add(source_dir / name, arcname=name, recursive=False)

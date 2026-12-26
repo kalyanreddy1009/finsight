@@ -1,6 +1,7 @@
 """create_backup: snapshot, canary, archive, encrypt, record, then apply retention."""
 
 import json
+import logging
 import shutil
 import sqlite3
 import tempfile
@@ -13,16 +14,27 @@ from pathlib import Path
 
 from app.backup.archive import DATABASE_NAME, DOCS_NAME, KEY_NAME, file_sha256, write_archive
 from app.backup.canary import DatabaseFacts, check_database, schema_version
-from app.backup.documents import DocumentCounts, check_documents, copy_documents
+from app.backup.documents import (
+    DocumentCounts,
+    check_documents,
+    copy_documents,
+    require_documents_folder,
+)
 from app.backup.encryption import Encryptor
 from app.backup.errors import BackupError, os_reason
-from app.backup.folder import apply_retention, backup_name, copy_verified, publish
+from app.backup.folder import backup_name, copy_verified, publish, remove_stale_partials
 from app.backup.lock import backup_lock
+from app.backup.retention import Quality, apply_retention
 from app.core.config import Settings
 from app.database.session import connect, transaction
 from app.ingestion.document_store import KEY_BYTES
 
 Clock = Callable[[], datetime]
+_log = logging.getLogger(__name__)
+_STAGING_WARNING = (
+    "A temporary folder with unencrypted backup data could not be removed. It is beside the database; "
+    "delete it by hand."
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +48,7 @@ class BackupResult:
     # None when no second folder is configured or the copy succeeded.
     copy_error: str | None
     retention_errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 def utc_now() -> datetime:
@@ -55,6 +68,10 @@ def _database_path(settings: Settings) -> Path:
             raise BackupError(
                 "BACKUP_DIR_UNSAFE", "A backup folder must not contain the database. Choose another one."
             )
+    if not Path(settings.backup_dir).is_dir():
+        raise BackupError(
+            "BACKUP_DIR_NOT_FOUND", "The backup folder does not exist. Create it or connect the disk."
+        )
     return database
 
 
@@ -71,18 +88,27 @@ def _master_key(settings: Settings) -> bytes | None:
     return key
 
 
+def _remove_staging(folder: Path, warnings: list[str]) -> None:
+    """Best effort: a stuck folder must not fail a saved backup, hide an error or block later runs."""
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        _log.warning("%s (%s)", _STAGING_WARNING, os_reason(exc))
+        warnings.append(_STAGING_WARNING)
+
+
 @contextmanager
-def _staging(database: Path) -> Iterator[Path]:
+def _staging(database: Path, warnings: list[str]) -> Iterator[Path]:
     """A private folder beside the database, removed afterwards. Call only while holding the lock."""
     prefix = f".{database.name}.backup-staging-"
     for leftover in database.parent.iterdir():  # from a run that was killed
         if leftover.name.startswith(prefix) and leftover.is_dir() and not leftover.is_symlink():
-            shutil.rmtree(leftover)
+            _remove_staging(leftover, warnings)
     staging = Path(tempfile.mkdtemp(dir=database.parent, prefix=prefix))
     try:
         yield staging
     finally:
-        shutil.rmtree(staging)
+        _remove_staging(staging, warnings)
 
 
 def snapshot_database(database: Path, target: Path) -> str:
@@ -103,6 +129,7 @@ def _build_archive(
     docs_dir = Path(settings.docs_dir)
     included = copy_documents(docs_dir, content / DOCS_NAME)
     facts = check_database(snapshot, live_version)
+    require_documents_folder(snapshot, docs_dir)
     documents = check_documents(snapshot, content / DOCS_NAME, docs_dir, master_key, included)
     if master_key is not None:
         (content / KEY_NAME).write_text(master_key.hex(), encoding="ascii")
@@ -122,8 +149,8 @@ def _encrypt(encryptor: Encryptor, archive: Path, target: Path) -> None:
         encryptor(archive, target)
     except BackupError:
         raise
-    except Exception as exc:  # the adapter is injected; its message may quote key material
-        raise BackupError("ENCRYPTION_FAILED", "Encryption failed, so no backup was saved.") from exc
+    except Exception:  # the adapter is injected; its message may quote key material
+        raise BackupError("ENCRYPTION_FAILED", "Encryption failed, so no backup was saved.") from None
 
 
 def _second_copy(settings: Settings, backup: Path, digest: str) -> str | None:
@@ -145,6 +172,7 @@ def _record(database: Path, result: BackupResult) -> None:
         "sha256": result.sha256,
         "posted_entries": result.posted_entries,
         "documents": asdict(result.documents),
+        "master_key_included": result.master_key_included,
         "second_copy_failed": result.copy_error is not None,
     }
     try:
@@ -160,19 +188,25 @@ def _record(database: Path, result: BackupResult) -> None:
         ) from exc
 
 
-def _retain(settings: Settings, result: BackupResult) -> tuple[str, ...]:
-    folders = [settings.backup_dir]
+def _retain(settings: Settings, database: Path, result: BackupResult) -> tuple[str, ...]:
+    folders = [Path(settings.backup_dir)]
     if settings.backup_copy_dir and result.copy_error is None:
-        folders.append(settings.backup_copy_dir)
-    return tuple(
-        problem
-        for folder in folders
-        for problem in apply_retention(Path(folder), settings.backup_keep, result.name)
+        folders.append(Path(settings.backup_copy_dir))
+    quality = Quality(
+        result.posted_entries,
+        result.documents.missing,
+        result.documents.unreadable,
+        result.master_key_included,
     )
+    return apply_retention(folders, settings.backup_keep, result.name, quality, database)
 
 
 def _run(settings: Settings, database: Path, encryptor: Encryptor, created: datetime) -> BackupResult:
-    with _staging(database) as staging:
+    warnings: list[str] = []
+    for folder in (settings.backup_dir, settings.backup_copy_dir):
+        if folder:
+            warnings.extend(remove_stale_partials(Path(folder), created))
+    with _staging(database, warnings) as staging:
         archive, facts, documents = _build_archive(settings, database, staging, created)
         backup = publish(
             Path(settings.backup_dir),
@@ -190,7 +224,8 @@ def _run(settings: Settings, database: Path, encryptor: Encryptor, created: date
         copy_error=_second_copy(settings, backup, digest),
     )
     _record(database, result)
-    return replace(result, retention_errors=_retain(settings, result))
+    problems = _retain(settings, database, result)
+    return replace(result, retention_errors=problems, warnings=tuple(warnings))
 
 
 def create_backup(settings: Settings, encryptor: Encryptor, clock: Clock = utc_now) -> BackupResult:
@@ -200,6 +235,6 @@ def create_backup(settings: Settings, encryptor: Encryptor, clock: Clock = utc_n
         with backup_lock(database.with_name(f"{database.name}.backup.lock")):
             return _run(settings, database, encryptor, clock())
     except OSError as exc:
-        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from exc
+        raise BackupError("FILE_ERROR", f"A file operation failed: {os_reason(exc)}") from None
     except sqlite3.Error as exc:
         raise BackupError("DATABASE_ERROR", "The database could not be read. It may be damaged.") from exc

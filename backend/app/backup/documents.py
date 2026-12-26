@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.backup.canary import open_read_only
+from app.backup.errors import BackupError
 from app.ingestion.document_store import KEY_BYTES, DocumentStore, DocumentStoreError
 
 DOCUMENT_PATH_RE = re.compile(r"(?P<shard>[0-9a-f]{2})/(?P=shard)[0-9a-f]{62}\.bin")
@@ -39,6 +40,17 @@ def copy_documents(docs_dir: Path, target_dir: Path) -> int:
         target.write_bytes(content)
         copied += 1
     return copied
+
+
+def require_documents_folder(database: Path, docs_dir: Path) -> None:
+    """Refuse when the database refers to documents but their folder is not there at all."""
+    if docs_dir.is_dir():
+        return
+    with open_read_only(database) as conn:
+        if conn.execute("SELECT 1 FROM statements LIMIT 1").fetchone() is not None:
+            raise BackupError(
+                "DOCS_DIR_MISSING", "The documents folder was not found. Check FINSIGHT_DOCS_DIR."
+            )
 
 
 def check_documents(

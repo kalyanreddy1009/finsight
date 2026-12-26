@@ -96,7 +96,7 @@ def test_private_key_pasted_as_recipient_is_refused_without_echo(tmp_path, keys,
 
     output = capsys.readouterr().out
     assert "private key" in output and secret not in output
-    assert not (tmp_path / "backups").exists()
+    assert files_in(tmp_path / "backups") == []
 
 
 @pytest.mark.parametrize("recipient", [None, "", "age1notakey"])
@@ -106,7 +106,7 @@ def test_missing_or_invalid_recipient_is_refused(tmp_path, recipient, capsys):
     assert cli(["create"], settings) == 1
 
     assert "FINSIGHT_BACKUP_RECIPIENT" in capsys.readouterr().out
-    assert not (tmp_path / "backups").exists() or files_in(tmp_path / "backups") == []
+    assert files_in(tmp_path / "backups") == []
 
 
 def test_key_typed_on_the_command_line_is_never_echoed(tmp_path, keys, capsys):

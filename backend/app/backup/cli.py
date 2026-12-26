@@ -65,7 +65,7 @@ def _create(settings: Settings, factory: EncryptionFactory, clock: Clock) -> int
     print(_describe(result.documents))
     if not result.master_key_included:
         print("No master key is configured, so the backup does not contain one.")
-    for problem in result.retention_errors:
+    for problem in (*result.warnings, *result.retention_errors):
         print(problem)
     if result.copy_error is not None:
         print(f"The second copy failed. {result.copy_error}")
@@ -73,10 +73,10 @@ def _create(settings: Settings, factory: EncryptionFactory, clock: Clock) -> int
     return 0
 
 
-def _status(settings: Settings) -> int:
+def _status(settings: Settings, clock: Clock) -> int:
     if not settings.backup_dir:
         raise BackupError("BACKUP_DIR_MISSING", "Set FINSIGHT_BACKUP_DIR to the folder for backups.")
-    latest = latest_backup(settings)
+    latest = latest_backup(settings, clock())
     if latest is None:
         print("There is no backup yet.")
     else:
@@ -115,7 +115,7 @@ def main(
         settings = settings or get_settings()
         if args.command == "create":
             return _create(settings, factory, clock)
-        return _status(settings)
+        return _status(settings, clock)
     except BackupError as exc:
         print(exc.message)
     except ValidationError as exc:
