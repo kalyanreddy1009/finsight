@@ -93,9 +93,9 @@ def list_backups(folder: Path) -> list[Path]:
 
 def remove_stale_partials(folder: Path, now: datetime) -> tuple[str, ...]:
     """Remove our own day-old temporary files left by killed runs. Call only while holding the lock."""
-    if not folder.is_dir():
-        return ()
     try:
+        if not folder.is_dir():
+            return ()
         for path in folder.iterdir():
             if not _PARTIAL_RE.fullmatch(path.name) or path.is_symlink() or not path.is_file():
                 continue

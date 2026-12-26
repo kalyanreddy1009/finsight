@@ -228,9 +228,8 @@ def test_second_copy_outcome(tmp_path, error, expected):
     assert scheduler.status()["missing_documents"] == 2
 
 
-@pytest.mark.parametrize("missing", ["backup_dir", "backup_recipient"])
-def test_off_state_does_nothing(tmp_path, missing):
-    scheduler, _, backup = make(tmp_path, **{missing: None})
+def test_off_state_does_nothing(tmp_path, caplog):
+    scheduler, _, backup = make(tmp_path, backup_dir=None, backup_recipient=None)
 
     scheduler.start()
     scheduler.run_if_due()
@@ -238,7 +237,105 @@ def test_off_state_does_nothing(tmp_path, missing):
 
     assert scheduler._nightly is None and backup.calls == 0
     assert status["enabled"] is False and status["is_late"] is False
-    assert status["last_error"] is None
+    assert status["last_error"] is None and caplog.records == []
+
+
+@pytest.mark.parametrize(
+    ("missing", "code", "setting"),
+    [
+        ("backup_dir", "BACKUP_DIR_MISSING", "FINSIGHT_BACKUP_DIR"),
+        ("backup_recipient", "RECIPIENT_MISSING", "FINSIGHT_BACKUP_RECIPIENT"),
+    ],
+)
+def test_half_set_up_is_off_but_says_what_is_missing(tmp_path, caplog, missing, code, setting):
+    scheduler, _, backup = make(tmp_path, **{missing: None})
+
+    scheduler.start()
+    scheduler.run_if_due()
+    scheduler.status()
+    status = scheduler.status()
+
+    assert scheduler._nightly is None and backup.calls == 0
+    assert status["enabled"] is False and status["is_late"] is False
+    assert status["last_error"]["code"] == code and setting in status["last_error"]["message"]
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+
+
+def test_lock_held_by_another_process_is_not_a_failure(tmp_path):
+    scheduler, clock, backup = make(tmp_path)
+    backup.error = BackupError("BACKUP_IN_PROGRESS", "Another backup is running.")
+
+    scheduler.run_if_due()
+    assert scheduler.status()["last_error"] is None
+
+    backup.error = None
+    clock.advance(minutes=10)
+    scheduler.run_if_due()
+    assert backup.calls == 2
+
+
+def locked_out() -> BackupError:
+    return BackupError("BACKUP_IN_PROGRESS", "Another backup is running.")
+
+
+def run_manually(scheduler: BackupScheduler) -> None:
+    scheduler.start_manual()
+    scheduler.stop(timeout=2)
+
+
+def test_manual_run_that_never_ran_is_an_error_but_does_not_delay_the_night_check(tmp_path):
+    scheduler, _, backup = make(tmp_path)
+    backup.error = locked_out()
+
+    run_manually(scheduler)
+    error = scheduler.status()["last_error"]
+    backup.error = None
+    scheduler.run_if_due()
+
+    assert error is not None and error["code"] == "BACKUP_IN_PROGRESS"
+    assert error["message"] == "Another backup is running."
+    assert backup.calls == 2
+
+
+@pytest.mark.parametrize(("minutes", "shown"), [(-60, True), (1, False)])
+def test_error_is_left_out_once_a_newer_backup_exists(tmp_path, minutes, shown):
+    scheduler, clock, backup = make(tmp_path)
+    backup.error = BackupError("FILE_ERROR", "A file operation failed: disk full")
+    run_manually(scheduler)
+    folder = tmp_path / "backups"
+    folder.mkdir()
+
+    (folder / backup_name(clock.now + timedelta(minutes=minutes))).write_bytes(b"from the command line")
+    clock.advance(minutes=2)
+
+    assert (scheduler.status()["last_error"] is not None) is shown
+
+
+def test_folder_read_error_is_shown_instead_of_an_older_run_error(tmp_path, monkeypatch):
+    scheduler, _, backup = make(tmp_path)
+    backup.error = locked_out()
+    run_manually(scheduler)
+    (tmp_path / "backups").mkdir()
+
+    def refuse(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    assert scheduler.status()["last_error"]["code"] == "FOLDER_UNREADABLE"
+
+
+def test_night_check_does_nothing_while_a_manual_run_holds_the_claim(tmp_path):
+    scheduler, _, backup = make(tmp_path)
+    backup.release.clear()
+    scheduler.start_manual()
+    assert backup.started.wait(2)
+
+    scheduler.run_if_due()
+    backup.release.set()
+    scheduler.stop(timeout=2)
+
+    assert backup.calls == 1
 
 
 def test_clock_offset_does_not_change_the_answer():

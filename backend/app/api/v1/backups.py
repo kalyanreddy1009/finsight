@@ -1,5 +1,6 @@
-"""Backup status and "Back up now"."""
+"""Backup status and "Back up now". Both touch files and the database, so they run on a thread."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -24,12 +25,12 @@ SchedulerDep = Annotated[BackupScheduler, Depends(get_backup_scheduler)]
 
 @router.get("/status")
 async def status(scheduler: SchedulerDep, _: DeviceId) -> dict:
-    return ok(scheduler.status())
+    return ok(await asyncio.to_thread(scheduler.status))
 
 
 @router.post("", status_code=202)
 async def back_up_now(scheduler: SchedulerDep, _: DeviceId) -> dict:
     try:
-        return ok(scheduler.start_manual())
+        return ok(await asyncio.to_thread(scheduler.start_manual))
     except BackupError as exc:
         raise ApiError(_START_STATUS_CODES[exc.code], exc.code, exc.message) from exc

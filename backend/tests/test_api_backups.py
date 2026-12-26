@@ -1,5 +1,6 @@
 """Backup status and "Back up now" over HTTP, with a fake backup."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -124,3 +125,28 @@ def test_lifespan_starts_and_stops_the_nightly_thread(tmp_path):
         assert scheduler._nightly.is_alive()
 
     assert not scheduler._nightly.is_alive()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "name"),
+    [("get", "/backups/status", "status"), ("post", "/backups", "start_manual")],
+)
+def test_file_and_database_work_stays_off_the_event_loop(tmp_path, monkeypatch, method, path, name):
+    env, _ = configured(tmp_path)
+    scheduler = env.app.state.backup_scheduler
+    original = getattr(scheduler, name)
+    on_loop = []
+
+    def spy():
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return original()
+
+    monkeypatch.setattr(scheduler, name, spy)
+    env.client.request(method, f"{API}{path}")
+    finish(env)
+
+    assert on_loop == [False]
