@@ -24,7 +24,7 @@ function Where() {
   return <p data-testid="where">{location.pathname + location.search}</p>;
 }
 
-function tree(transactionId: string, onSelect = vi.fn()) {
+function tree(transactionId: string, onSelect = vi.fn(), busy = false) {
   return (
     <MemoryRouter initialEntries={["/transactions"]}>
       <Routes>
@@ -32,7 +32,7 @@ function tree(transactionId: string, onSelect = vi.fn()) {
           path="/transactions"
           element={
             <dl>
-              <SourceStatement transactionId={transactionId} onSelect={onSelect} />
+              <SourceStatement transactionId={transactionId} onSelect={onSelect} busy={busy} />
             </dl>
           }
         />
@@ -61,6 +61,20 @@ describe("SourceStatement", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("where").textContent).toBe("/accounts?statement=st%201");
     expect(load).toHaveBeenCalledWith("tx-1");
+  });
+
+  it("stays put while a change is being saved", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    load.mockResolvedValue(makeRef());
+    render(tree("tx-1", onSelect, true));
+
+    const link = await screen.findByRole("link", { name: "From may.pdf" });
+    await user.click(link);
+
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId("where").textContent).toBe("/transactions");
   });
 
   it.each([

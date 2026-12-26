@@ -4,6 +4,8 @@ import { downloadStatementOriginal, type Statement } from "../../api/statements"
 import { Button } from "../../components/Button";
 import { saveBlob } from "../../lib/download";
 
+// Failures the server explains better than "try again".
+const EXPLAINED_CODES: readonly string[] = ["DOCUMENT_UNAVAILABLE", "STORAGE_NOT_CONFIGURED"];
 const FAILED_MESSAGE = "Could not download the file. Check your connection and try again.";
 
 interface DownloadOriginalProps {
@@ -39,8 +41,8 @@ export function DownloadOriginal({ statement }: DownloadOriginalProps) {
       }
     } catch (failure) {
       if (mountedRef.current) {
-        const gone = failure instanceof ApiError && failure.code === "DOCUMENT_UNAVAILABLE";
-        setError(gone ? failure.message : FAILED_MESSAGE);
+        const explained = failure instanceof ApiError && EXPLAINED_CODES.includes(failure.code);
+        setError(explained ? failure.message : FAILED_MESSAGE);
       }
     } finally {
       busyRef.current = false;

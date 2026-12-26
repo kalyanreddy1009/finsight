@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigationType } from "react-router-dom";
 import { listCategories } from "../../api/categories";
 import { getStatementReview } from "../../api/statements";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -36,10 +36,21 @@ export function StatementReviewView({ statementId }: StatementReviewViewProps) {
       noticeRef.current?.focus();
     }
   }, [noticeShown]);
+  // Opened from a link or an upload: that control is gone, so focus starts at the title. A reload or Back is left alone.
+  const openedByLink = useNavigationType() !== "POP";
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (openedByLink) {
+      titleRef.current?.focus({ preventScroll: true });
+    }
+    // Only when the review opens, not when the navigation type changes later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div className="accounts-page">
       <PageHeader
         title="Statement review"
+        titleRef={titleRef}
         meta={
           <Link className="back-link" to=".">
             Back to Accounts

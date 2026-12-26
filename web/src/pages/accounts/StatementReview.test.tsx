@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import {
@@ -96,6 +96,29 @@ function importErrorFixture(): StatementImportError {
 function reviewFixture(statement: ReviewStatement, rows: StatementRow[], importErrors: StatementImportError[] = []): StatementReview {
   return { statement, rows, import_errors: importErrors };
 }
+
+it("starts focus at the title when opened from a link, but not on a reload", async () => {
+  vi.mocked(getStatementReview).mockResolvedValue(reviewFixture(statementFixture(), [rowFixture({ id: "r1" })]));
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={["/transactions"]}>
+      <Routes>
+        <Route path="/transactions" element={<Link to="/accounts?statement=st-1">From may.pdf</Link>} />
+        <Route path="/accounts" element={<AccountsPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await user.click(screen.getByRole("link", { name: "From may.pdf" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Statement review" }));
+  cleanup();
+
+  render(
+    <MemoryRouter initialEntries={["/accounts?statement=st-1"]}>
+      <AccountsPage />
+    </MemoryRouter>,
+  );
+  expect(document.activeElement).toBe(document.body);
+});
 
 function renderReview() {
   return render(

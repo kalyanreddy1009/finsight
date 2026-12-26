@@ -48,9 +48,12 @@ describe("DownloadOriginal", () => {
     expect(download).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the server message when the file is gone", async () => {
+  it.each([
+    [404, "DOCUMENT_UNAVAILABLE"],
+    [503, "STORAGE_NOT_CONFIGURED"],
+  ])("shows the server message for %i %s", async (status, code) => {
     const user = userEvent.setup();
-    download.mockRejectedValue(new ApiError(404, "DOCUMENT_UNAVAILABLE", GONE));
+    download.mockRejectedValue(new ApiError(status, code, GONE));
     render(<DownloadOriginal statement={statement} />);
 
     await user.click(button());

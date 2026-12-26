@@ -6,6 +6,8 @@ interface SourceStatementProps {
   transactionId: string;
   // Called when the link is selected, so the dialog holding it can close.
   onSelect: () => void;
+  // A change is being saved: leaving now would hide a failure.
+  busy?: boolean;
 }
 
 interface Loaded {
@@ -14,7 +16,7 @@ interface Loaded {
 }
 
 // The "Statement" row of the transaction details: a link to the review of the statement it was imported from.
-export function SourceStatement({ transactionId, onSelect }: SourceStatementProps) {
+export function SourceStatement({ transactionId, onSelect, busy = false }: SourceStatementProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
 
   useEffect(() => {
@@ -47,7 +49,14 @@ export function SourceStatement({ transactionId, onSelect }: SourceStatementProp
         <Link
           className="btn btn-plain"
           to={`/accounts?statement=${encodeURIComponent(statement.id)}`}
-          onClick={onSelect}
+          aria-disabled={busy || undefined}
+          onClick={(event) => {
+            if (busy) {
+              event.preventDefault();
+              return;
+            }
+            onSelect();
+          }}
         >
           {`From ${statement.original_filename}`}
         </Link>

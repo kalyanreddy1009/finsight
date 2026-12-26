@@ -1,10 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 // How far the page scrolls before the header turns into frosted chrome over the content below it.
 const SCROLL_EDGE_PX = 4;
 
 interface PageHeaderProps {
   title: string;
+  // Set when the page moves focus to its title.
+  titleRef?: Ref<HTMLHeadingElement>;
   // A quiet line under the title, e.g. today's date on Home.
   meta?: ReactNode;
   // Page actions, right-aligned beside the title (e.g. the primary "Add expense" button).
@@ -39,13 +41,15 @@ function useScrolledPastEdge(): boolean {
 }
 
 // The sticky page header (docs/ui-v3-spec.md §3): transparent at rest, frosted chrome once content scrolls under it.
-export function PageHeader({ title, meta, actions, toolbar }: PageHeaderProps) {
+export function PageHeader({ title, titleRef, meta, actions, toolbar }: PageHeaderProps) {
   const scrolled = useScrolledPastEdge();
   return (
     <header className={scrolled ? "page-header is-scrolled" : "page-header"}>
       <div className="page-header-row">
         <div className="page-header-titles">
-          <h1 className="page-title">{title}</h1>
+          <h1 className="page-title" ref={titleRef} tabIndex={titleRef === undefined ? undefined : -1}>
+            {title}
+          </h1>
           {meta === undefined ? null : <p className="caption page-header-meta">{meta}</p>}
         </div>
         {actions === undefined ? null : <div className="page-header-actions">{actions}</div>}

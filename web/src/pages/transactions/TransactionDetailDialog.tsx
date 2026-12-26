@@ -42,6 +42,7 @@ export function TransactionDetailDialog({
           key={`${transaction.id}:${transaction.version}`}
           transaction={transaction}
           categories={categories}
+          busy={editing || reversing}
           onClose={onClose}
           onSaved={onSaved}
           onReversed={onReversed}
@@ -56,6 +57,7 @@ export function TransactionDetailDialog({
 interface TransactionDetailBodyProps {
   transaction: Transaction;
   categories: readonly Category[];
+  busy: boolean;
   onClose: () => void;
   onSaved: (transaction: Transaction) => void;
   onReversed: () => void;
@@ -66,6 +68,7 @@ interface TransactionDetailBodyProps {
 function TransactionDetailBody({
   transaction,
   categories,
+  busy,
   onClose,
   onSaved,
   onReversed,
@@ -75,14 +78,14 @@ function TransactionDetailBody({
   if (transaction.review_status === "SUPERSEDED") {
     return (
       <div className="tx-dialog-body">
-        <TransactionFacts transaction={transaction} onClose={onClose} />
+        <TransactionFacts transaction={transaction} busy={busy} onClose={onClose} />
         <p className="panel tx-notice">This transaction was reversed, so it can no longer be changed.</p>
       </div>
     );
   }
   return (
     <div className="tx-dialog-body">
-      <TransactionFacts transaction={transaction} onClose={onClose} />
+      <TransactionFacts transaction={transaction} busy={busy} onClose={onClose} />
       <h3 className="section-title">Edit</h3>
       <TransactionEditForm
         transaction={transaction}
@@ -95,7 +98,13 @@ function TransactionDetailBody({
   );
 }
 
-function TransactionFacts({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
+interface TransactionFactsProps {
+  transaction: Transaction;
+  busy: boolean;
+  onClose: () => void;
+}
+
+function TransactionFacts({ transaction, busy, onClose }: TransactionFactsProps) {
   const moneyIn = isMoneyIn(transaction);
   const title = displayTitle(transaction);
   const facts: Array<[string, ReactNode]> = [
@@ -128,7 +137,7 @@ function TransactionFacts({ transaction, onClose }: { transaction: Transaction; 
             <dd>{value}</dd>
           </div>
         ))}
-        <SourceStatement transactionId={transaction.id} onSelect={onClose} />
+        <SourceStatement transactionId={transaction.id} busy={busy} onSelect={onClose} />
       </dl>
     </section>
   );
