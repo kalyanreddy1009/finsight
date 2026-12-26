@@ -3,6 +3,7 @@ import type { Category, Transaction } from "../../api/types";
 import { Money } from "../../components/Money";
 import { displayName } from "../../lib/displayName";
 import { ReverseSection } from "./ReverseSection";
+import { SourceStatement } from "./SourceStatement";
 import { TransactionEditForm } from "./TransactionEditForm";
 import { Dialog } from "../../components/Dialog";
 import { formatDateHeading } from "./groupByDate";
@@ -41,6 +42,7 @@ export function TransactionDetailDialog({
           key={`${transaction.id}:${transaction.version}`}
           transaction={transaction}
           categories={categories}
+          onClose={onClose}
           onSaved={onSaved}
           onReversed={onReversed}
           onEditBusyChange={setEditing}
@@ -54,6 +56,7 @@ export function TransactionDetailDialog({
 interface TransactionDetailBodyProps {
   transaction: Transaction;
   categories: readonly Category[];
+  onClose: () => void;
   onSaved: (transaction: Transaction) => void;
   onReversed: () => void;
   onEditBusyChange: (busy: boolean) => void;
@@ -63,6 +66,7 @@ interface TransactionDetailBodyProps {
 function TransactionDetailBody({
   transaction,
   categories,
+  onClose,
   onSaved,
   onReversed,
   onEditBusyChange,
@@ -71,14 +75,14 @@ function TransactionDetailBody({
   if (transaction.review_status === "SUPERSEDED") {
     return (
       <div className="tx-dialog-body">
-        <TransactionFacts transaction={transaction} />
+        <TransactionFacts transaction={transaction} onClose={onClose} />
         <p className="panel tx-notice">This transaction was reversed, so it can no longer be changed.</p>
       </div>
     );
   }
   return (
     <div className="tx-dialog-body">
-      <TransactionFacts transaction={transaction} />
+      <TransactionFacts transaction={transaction} onClose={onClose} />
       <h3 className="section-title">Edit</h3>
       <TransactionEditForm
         transaction={transaction}
@@ -91,7 +95,7 @@ function TransactionDetailBody({
   );
 }
 
-function TransactionFacts({ transaction }: { transaction: Transaction }) {
+function TransactionFacts({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
   const moneyIn = isMoneyIn(transaction);
   const title = displayTitle(transaction);
   const facts: Array<[string, ReactNode]> = [
@@ -124,6 +128,7 @@ function TransactionFacts({ transaction }: { transaction: Transaction }) {
             <dd>{value}</dd>
           </div>
         ))}
+        <SourceStatement transactionId={transaction.id} onSelect={onClose} />
       </dl>
     </section>
   );

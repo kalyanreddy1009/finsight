@@ -1,5 +1,6 @@
 """Statement upload, review, row review and commit. Thin handlers over app.ingestion.pipeline."""
 
+import logging
 import os
 import re
 import sqlite3
@@ -9,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import anyio.to_thread
 from fastapi import APIRouter, Form, Query, Response, UploadFile
 from pydantic import SecretStr
 
@@ -19,15 +21,16 @@ from app.api.errors import ApiError, not_found, unauthorized
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
 from app.finance import pdf_passwords
-from app.ingestion import pipeline, statement_commit, statement_discard
+from app.ingestion import pipeline, statement_commit, statement_discard, statement_document
 from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
-from app.ingestion.document_store import KEY_BYTES, DocumentStore
+from app.ingestion.document_store import KEY_BYTES, DocumentStore, DocumentStoreError
 from app.ingestion.drift_guard import LayoutDriftError, verify_layout
 from app.ingestion.password_vault import PDFPasswordVault, StatementSecurityAndDriftError
 from app.ingestion.pdf_protocol import ReadRequest
 from app.ingestion.pdf_reader import PdfReader, PdfReaderBusyError
 
+_log = logging.getLogger("finsight.api")
 router = APIRouter(prefix="/statements", tags=["statements"])
 
 MAX_UPLOAD_BYTES = pipeline.MAX_FILE_BYTES
@@ -274,6 +277,32 @@ async def update_statement_row(row_id: str, body: RowUpdateIn, conn: Conn, _: De
     except pipeline.InvalidRowUpdateError as exc:
         raise ApiError(422, "VALIDATION_ERROR", str(exc)) from None
     return ok(pipeline.get_statement_row(conn, row_id))
+
+
+@router.get("/{statement_id}/document")
+async def download_statement_document(
+    statement_id: str, conn: Conn, settings: SettingsDep, _: DeviceId
+) -> Response:
+    document = statement_document.find_document(conn, statement_id)
+    if document is None:
+        raise not_found("Statement")
+    store = _document_store(settings)
+    try:
+        # Reading and decrypting up to 25 MB leaves the event loop. The connection stays on this thread.
+        content = await anyio.to_thread.run_sync(store.load, document.storage_path, document.sha256_hex)
+    except (DocumentStoreError, ValueError) as exc:
+        # The store's messages are fixed text: no path, file name or key material.
+        _log.warning("Original file of statement %s is unavailable: %s", statement_id, exc)
+        raise ApiError(404, "DOCUMENT_UNAVAILABLE", "The original file is no longer available.") from None
+    return Response(
+        content=content,
+        media_type=document.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{document.download_name}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/{statement_id}/commit", status_code=201)

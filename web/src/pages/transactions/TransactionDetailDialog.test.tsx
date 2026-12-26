@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import * as transactionsApi from "../../api/transactions";
@@ -13,6 +14,7 @@ vi.mock("../../api/transactions", () => ({
   getTransaction: vi.fn(),
   patchTransaction: vi.fn(),
   reverseTransaction: vi.fn(),
+  getTransactionStatement: vi.fn(),
 }));
 
 vi.mock("../../api/splits", () => ({
@@ -23,6 +25,7 @@ const patchTransaction = vi.mocked(transactionsApi.patchTransaction);
 const getTransaction = vi.mocked(transactionsApi.getTransaction);
 const reverseTransaction = vi.mocked(transactionsApi.reverseTransaction);
 const listTransactionSplits = vi.mocked(splitsApi.listTransactionSplits);
+const getTransactionStatement = vi.mocked(transactionsApi.getTransactionStatement);
 const categories = [makeCategory({ id: "cat-food", name: "Food" }), makeCategory({ id: "cat-fuel", name: "Fuel" })];
 const CONFLICT_TEXT = "This transaction changed elsewhere. Reload to see the latest.";
 const PEOPLE_ERROR_TEXT = "Could not load who you split with. Check your connection and try again.";
@@ -59,7 +62,9 @@ const ravi = makeSplit({ id: "s-2", counterparty_name: "Ravi", owed_amount_minor
 
 function renderDetail(transaction = makeTransaction()) {
   const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onReversed: vi.fn() };
-  render(<TransactionDetailDialog transaction={transaction} categories={categories} {...handlers} />);
+  render(<TransactionDetailDialog transaction={transaction} categories={categories} {...handlers} />, {
+    wrapper: MemoryRouter,
+  });
   return handlers;
 }
 
@@ -73,6 +78,25 @@ describe("TransactionDetailDialog", () => {
     getTransaction.mockReset();
     reverseTransaction.mockReset();
     listTransactionSplits.mockReset();
+    getTransactionStatement.mockReset();
+    getTransactionStatement.mockResolvedValue(null);
+  });
+
+  it("adds a Statement fact that closes the dialog when the transaction came from one", async () => {
+    const user = userEvent.setup();
+    getTransactionStatement.mockResolvedValue({
+      id: "st-1",
+      original_filename: "may.pdf",
+      statement_start_date: "2026-05-01",
+      statement_end_date: "2026-05-31",
+    });
+    const { onClose } = renderDetail();
+
+    const link = await screen.findByRole("link", { name: "From may.pdf" });
+    expect(link.getAttribute("href")).toBe("/accounts?statement=st-1");
+    await user.click(link);
+
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("saves changed notes with the row's version and reports the updated row", async () => {

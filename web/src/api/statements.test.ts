@@ -1,22 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { request } from "./client";
+import { request, requestFile } from "./client";
 import {
   commitStatement,
   discardStatement,
+  downloadStatementOriginal,
   getStatementReview,
   listStatements,
   patchStatementRow,
   uploadStatement,
 } from "./statements";
 
-vi.mock("./client", () => ({ request: vi.fn() }));
+vi.mock("./client", () => ({ request: vi.fn(), requestFile: vi.fn() }));
 
 const requestMock = vi.mocked(request);
+const requestFileMock = vi.mocked(requestFile);
 
 describe("statements API", () => {
   beforeEach(() => {
     requestMock.mockReset();
     requestMock.mockResolvedValue({ data: {}, meta: null });
+  });
+
+  it("downloads the original file under the server's name, or a fixed name by kind", async () => {
+    const blob = new Blob(["x"]);
+    requestFileMock.mockResolvedValueOnce({ blob, filename: "statement-2026-05-01-2026-05-31.pdf" });
+    requestFileMock.mockResolvedValue({ blob, filename: null });
+
+    const named = await downloadStatementOriginal({ id: "st 1", statement_kind: "BANK_PDF" });
+    const csv = await downloadStatementOriginal({ id: "st-2", statement_kind: "CSV" });
+    const pdf = await downloadStatementOriginal({ id: "st-3", statement_kind: "CARD_PDF" });
+
+    expect(requestFileMock).toHaveBeenNthCalledWith(1, "/statements/st%201/document");
+    expect(named).toEqual({ blob, filename: "statement-2026-05-01-2026-05-31.pdf" });
+    expect(csv.filename).toBe("statement.csv");
+    expect(pdf.filename).toBe("statement.pdf");
   });
 
   it("lists all statements, or only one account's when an account id is given", async () => {

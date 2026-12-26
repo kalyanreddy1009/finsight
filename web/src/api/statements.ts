@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, requestFile } from "./client";
 
 // Statement endpoints (backend/app/api/v1/statements.py) and GET /categories.
 // Money is integer paise.
@@ -146,6 +146,14 @@ export async function getStatementReview(statementId: string): Promise<Statement
 export async function patchStatementRow(rowId: string, patch: RowPatch): Promise<StatementRow> {
   const { data } = await request<StatementRow>("PATCH", `/statements/rows/${encodeURIComponent(rowId)}`, { body: patch });
   return data;
+}
+
+// GET /statements/{id}/document: the uploaded file, unchanged. The server names it; the fallback covers a missing name.
+export async function downloadStatementOriginal(
+  statement: Pick<Statement, "id" | "statement_kind">,
+): Promise<{ blob: Blob; filename: string }> {
+  const { blob, filename } = await requestFile(`/statements/${encodeURIComponent(statement.id)}/document`);
+  return { blob, filename: filename ?? (statement.statement_kind === "CSV" ? "statement.csv" : "statement.pdf") };
 }
 
 // DELETE /statements/{id}: removes an uploaded statement before it is committed.
