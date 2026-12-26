@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # age public key ("age1...") that backups are encrypted to; the private identity never lives here.
     backup_recipient: str | None = None
     backup_keep: int = Field(default=14, ge=1)
+    # Local hour after which the nightly backup is due.
+    backup_hour: int = Field(default=2, ge=0, le=23)
 
 
 @lru_cache

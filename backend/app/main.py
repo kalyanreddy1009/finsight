@@ -1,11 +1,16 @@
 """FastAPI application factory."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.deps import Clock, default_clock
 from app.api.errors import install_error_handlers
 from app.api.v1.router import api_router
+from app.backup.schedule import BackupScheduler
 from app.core import security
 from app.core.config import Settings, get_settings
 from app.core.replay_cache import ReplayCache
@@ -29,6 +34,17 @@ def _prepare_database(settings: Settings) -> None:
         conn.close()
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Nightly backups run only while the server does, not for every app that is built."""
+    scheduler: BackupScheduler = app.state.backup_scheduler
+    scheduler.start()
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(scheduler.stop)
+
+
 def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     """Build the app; fails fast on a missing/short JWT secret, then migrates and seeds the DB."""
     settings = settings or get_settings()
@@ -37,13 +53,14 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         raise RuntimeError("FINSIGHT_ALLOWED_ORIGINS must list explicit origins; '*' is not allowed.")
     _prepare_database(settings)
 
-    app = FastAPI(title="FinSight API", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="FinSight API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
     app.state.settings = settings
     app.state.clock = clock or default_clock
     app.state.login_throttle = security.LoginThrottle(clock=lambda: app.state.clock().timestamp())
     app.state.rate_limiter = security.RateLimiter()
     app.state.ai_replays = ReplayCache()
     app.state.pdf_reader = PdfReader()
+    app.state.backup_scheduler = BackupScheduler(settings, clock=lambda: app.state.clock())
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
