@@ -1,6 +1,7 @@
 # Only what the image needs. Data files must never end up in an image.
 *
 !app
+!docker
 !requirements.lock
 **/__pycache__
 **/*.db*

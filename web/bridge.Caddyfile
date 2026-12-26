@@ -1,14 +1,12 @@
 # Carries the assistant's requests from the API container to Ollama on this computer (docs/DOCKER.md).
-# LISTEN and TARGET come from docker-compose.yml.
 {
 	admin off
 	auto_https off
 	persist_config off
 }
 
-http://{$LISTEN} {
-	bind {$BIND}
-	reverse_proxy {$TARGET} {
+http://:11434 {
+	reverse_proxy host.docker.internal:11434 {
 		# Ollama refuses requests that do not name the local computer.
 		header_up Host localhost:11434
 	}

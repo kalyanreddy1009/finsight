@@ -11,20 +11,12 @@ x-hardened: &hardened
     driver: json-file
     options: { max-size: 10m, max-file: "3" }
 
-x-bridge: &bridge
-  <<: *hardened
-  image: finsight-web
-  profiles: [assistant]
-  command: [caddy-plain, run, --config, /etc/caddy/bridge.Caddyfile, --adapter, caddyfile]
-  tmpfs: ["/tmp:size=16M,noexec,nosuid,nodev,mode=1777"]
-  mem_limit: 64m
-  cpus: 0.5
-
 services:
   api:
     <<: *hardened
     image: finsight-api
     build: ./backend
+    init: true
     environment:
       FINSIGHT_JWT_SECRET: ${FINSIGHT_JWT_SECRET:?copy .env.example to .env and fill it in}
       FINSIGHT_MASTER_KEY: ${FINSIGHT_MASTER_KEY:?copy .env.example to .env and fill it in}
@@ -33,15 +25,20 @@ services:
       FINSIGHT_DB_PATH: /data/${FINSIGHT_DATA_SET:-live}/finsight.db
       FINSIGHT_DOCS_DIR: /data/${FINSIGHT_DATA_SET:-live}/docs
       FINSIGHT_BACKUP_DIR: ${FINSIGHT_BACKUP_RECIPIENT:+/backups}
+      FINSIGHT_BACKUP_COPY_DIR: ${FINSIGHT_BACKUP_COPY_FOLDER:+/backups-copy}
       FINSIGHT_BACKUP_RECIPIENT: ${FINSIGHT_BACKUP_RECIPIENT:-}
       FINSIGHT_BACKUP_KEEP: ${FINSIGHT_BACKUP_KEEP:-14}
       FINSIGHT_BACKUP_HOUR: ${FINSIGHT_BACKUP_HOUR:-2}
       FINSIGHT_OLLAMA_MODEL: ${FINSIGHT_OLLAMA_MODEL:-finsight-sft:2b}
+      # Reaches Ollama through ai-bridge; without that container the assistant shows as not running.
+      FINSIGHT_OLLAMA_RELAY: ai-bridge:11434
       TZ: ${TZ:-Asia/Kolkata}
     volumes:
       # A volume, not a Windows folder: SQLite's write-ahead log is not safe on a shared Windows folder.
       - data:/data
       - ${FINSIGHT_BACKUP_FOLDER:-./backups}:/backups
+      # Unused unless a second folder is named: FINSIGHT_BACKUP_COPY_DIR is then empty.
+      - ${FINSIGHT_BACKUP_COPY_FOLDER:-./backups}:/backups-copy
     tmpfs: ["/tmp:size=256M,noexec,nosuid,nodev,mode=1777"]
     networks: [internal]
     mem_limit: 2g
@@ -68,20 +65,18 @@ services:
     mem_limit: 128m
     cpus: 1
 
-  # The assistant (optional). The app only talks to an AI model on its own computer, so ai-local listens on
-  # the API container's own loopback address and ai-bridge passes requests on to Ollama on this PC and nowhere
-  # else. The API container itself has no way to the internet.
-  ai-local:
-    <<: *bridge
-    network_mode: "service:api"
-    environment: { LISTEN: ":11434", BIND: 127.0.0.1, TARGET: "ai-bridge:11434" }
-    depends_on: [api, ai-bridge]
-
+  # The assistant (optional; COMPOSE_PROFILES=assistant). Passes requests on to Ollama on this PC and nowhere
+  # else, so the API container itself needs no way to the internet.
   ai-bridge:
-    <<: *bridge
-    environment: { LISTEN: ":11434", BIND: 0.0.0.0, TARGET: "host.docker.internal:11434" }
+    <<: *hardened
+    image: finsight-web
+    profiles: [assistant]
+    command: [caddy-plain, run, --config, /etc/caddy/bridge.Caddyfile, --adapter, caddyfile]
+    tmpfs: ["/tmp:size=16M,noexec,nosuid,nodev,mode=1777"]
     networks: [internal, edge]
     extra_hosts: ["host.docker.internal:host-gateway"]
+    mem_limit: 64m
+    cpus: 0.5
 
 volumes:
   data:

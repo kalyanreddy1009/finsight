@@ -14,9 +14,8 @@ RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin finsight \
     && install -d -o finsight -g finsight /backups
 COPY --from=packages /opt/venv /opt/venv
 COPY app /srv/finsight/app
+COPY docker /srv/finsight/docker
 WORKDIR /srv/finsight
 USER finsight
 EXPOSE 8000
-# Only the web container can reach this port, and it always sets X-Forwarded-For itself.
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
-     "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["sh", "/srv/finsight/docker/start.sh"]
