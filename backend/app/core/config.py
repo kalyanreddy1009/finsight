@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     rate_limit_reads_per_minute: int = Field(default=600, gt=0)
     rate_limit_writes_per_minute: int = Field(default=120, gt=0)
     rate_limit_ai_per_minute: int = Field(default=20, gt=0)
+    # Encrypted backups. backup_copy_dir is an optional second folder (for example another disk).
+    backup_dir: str | None = None
+    backup_copy_dir: str | None = None
+    # age public key ("age1...") that backups are encrypted to; the private identity never lives here.
+    backup_recipient: str | None = None
+    backup_keep: int = Field(default=14, ge=1)
 
 
 @lru_cache
