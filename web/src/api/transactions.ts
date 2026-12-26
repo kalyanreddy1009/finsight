@@ -120,6 +120,22 @@ export async function reverseTransaction(id: string, idempotencyKey: string): Pr
   return data;
 }
 
+// GET /transactions/{id}/statement: the statement a transaction was imported from.
+export interface SourceStatementRef {
+  id: string;
+  original_filename: string;
+  statement_start_date: string;
+  statement_end_date: string;
+}
+
+export async function getTransactionStatement(id: string): Promise<SourceStatementRef | null> {
+  const { data } = await request<{ statement: SourceStatementRef | null }>(
+    "GET",
+    `/transactions/${encodeURIComponent(id)}/statement`,
+  );
+  return data.statement;
+}
+
 // Accounts for the pickers. The Accounts tab owns api/accounts.ts; this is a read-only call.
 // Shares the "accounts" loader cache key with listAccounts (api/accounts.ts). Keep the same shape.
 export async function listAccountsForPicker(): Promise<Account[]> {

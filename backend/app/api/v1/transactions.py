@@ -22,6 +22,7 @@ from app.api.v1.schemas import (
 from app.api.versions import parse_if_match_version
 from app.finance import queries
 from app.finance.ledger_service import LedgerService, SplitShareSpec
+from app.ingestion import statement_document
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -98,6 +99,15 @@ async def get_transaction(transaction_id: str, conn: Conn, _: DeviceId) -> dict:
     if record is None:
         raise not_found("Transaction")
     return ok(record)
+
+
+# Separate from the transaction record: that query also feeds the AI tools, whose output shape is pinned.
+@router.get("/{transaction_id}/statement")
+async def get_transaction_statement(transaction_id: str, conn: Conn, _: DeviceId) -> dict:
+    exists, statement = statement_document.source_of_transaction(conn, transaction_id)
+    if not exists:
+        raise not_found("Transaction")
+    return ok({"statement": statement})
 
 
 @router.patch("/{transaction_id}")

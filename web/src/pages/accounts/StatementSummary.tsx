@@ -1,6 +1,7 @@
 import type { ReviewStatement, StatementImportError, StatementRow } from "../../api/statements";
 import { Money } from "../../components/Money";
 import { formatMinor } from "../../lib/money";
+import { DownloadOriginal } from "./DownloadOriginal";
 import { periodText } from "./format";
 import { ReconciliationWarning } from "./ReconciliationWarning";
 
@@ -49,6 +50,7 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
           <SummaryItem label="Reconciliation" value={reconciliationText(difference)} />
         </dl>
         {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
+        <DownloadOriginal statement={statement} />
       </div>
     </section>
   );

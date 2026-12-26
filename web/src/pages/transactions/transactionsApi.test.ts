@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
 import {
   createTransaction,
+  getTransactionStatement,
   listTransactions,
   patchTransaction,
   reverseTransaction,
@@ -15,6 +16,21 @@ const requestMock = vi.mocked(request);
 describe("transactions api wrappers", () => {
   beforeEach(() => {
     requestMock.mockReset();
+  });
+
+  it("reads the statement a transaction came from, or null", async () => {
+    const statement = {
+      id: "st-1",
+      original_filename: "may.pdf",
+      statement_start_date: "2026-05-01",
+      statement_end_date: "2026-05-31",
+    };
+    requestMock.mockResolvedValueOnce({ data: { statement }, meta: null });
+    requestMock.mockResolvedValueOnce({ data: { statement: null }, meta: null });
+
+    expect(await getTransactionStatement("tx 1")).toEqual(statement);
+    expect(await getTransactionStatement("tx-2")).toBeNull();
+    expect(requestMock).toHaveBeenNthCalledWith(1, "GET", "/transactions/tx%201/statement");
   });
 
   it("builds the list query and reads next_cursor from meta", async () => {
