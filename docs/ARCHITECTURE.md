@@ -318,7 +318,7 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 - **Upload limits.** 25 MB per file (`MAX_FILE_BYTES` in `backend/app/ingestion/pipeline.py`). Up to 100 text PDF pages (`MAX_PAGES` in `backend/app/ingestion/pdf_text.py`). Scans up to 10 pages (`MAX_SCANNED_PAGES` in `backend/app/ingestion/pdf_scan.py`).
 - **Container limits.** Set per service in `docker-compose.yml`. The `api` container has a read-only file system, 2 GB memory, 2 CPUs and 200 processes. The `web` container has 128 MB and 1 CPU. The `ai-bridge` container has 64 MB and 0.5 CPU. All containers drop Linux capabilities and set `no-new-privileges`. The API runs as user 10001 (`backend/Dockerfile`).
 - **Web headers.** `web/Caddyfile` sets a Content Security Policy, `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`. `/api` responses are `no-store`.
-- **Secrets.** Only from environment variables. The app does not read a `.env` file (`backend/app/core/config.py`).
+- **Secrets.** Only from environment variables. The app does not read a `.env` file (`backend/app/core/config.py`). With Docker, Compose reads `.env` and passes the named settings on.
 
 ## Limits and open work
 

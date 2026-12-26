@@ -142,7 +142,7 @@ Each step below is marked where the owner must agree.
    match the tag:
 
    ```powershell
-   git rev-parse v1.0.0^{commit}
+   git rev-parse 'v1.0.0^{commit}'
    git rev-parse HEAD
    git ls-remote --tags origin v1.0.0
    ```

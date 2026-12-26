@@ -332,8 +332,9 @@ Choose **Add account** to save. The button shows **Adding…** while it works.
 
 Each account row has a **More actions for <account name>** button with these choices:
 
-- **Edit** opens the **Edit account** dialog. Change the same fields as when adding. **Save changes** saves them.
-- **Close account** opens the **Close account** dialog. Confirm to close it. A closed account moves into the **Closed** group.
+- **Edit** opens the **Edit account** dialog. You can change the name, the institution and, for cards, the limit and
+  days. The type, opening balance and opening date cannot be changed. **Save changes** saves them.
+- **Close account** opens the **Close account** dialog. Only an account with a balance of ₹0.00 can be closed. A closed account moves into the **Closed** group.
 - **Reopen account** brings a closed account back.
 
 Closing an account also removes its saved PDF password, as the README describes.
@@ -437,7 +438,7 @@ Commit is blocked until the statement is ready. The commit panel explains why:
 
 A row that cannot be checked against the running balance is shown in a reconciliation warning with its page and row number.
 
-Reconciliation compares the rows with the closing balance printed on the statement. A statement that adds up is ready to commit once every row has a decision.
+Reconciliation compares the rows with the closing balance printed on the statement. A CSV without a balance column has no closing balance to compare, so it always matches: check it against your bank yourself. A statement that adds up is ready to commit once every row has a decision.
 
 ### Discard
 
@@ -665,6 +666,7 @@ Other limits:
 - Refunds cannot be added from the add dialog. The **Entry type** choices are Expense, Income and Transfer only.
 - Bank PDF support covers SBI, HDFC, ICICI and Axis account statements. Other layouts are refused.
 - Scanned PDFs are read on this computer and need a careful check before commit.
-- Reversed transactions cannot be edited. Use a reversal and add a new entry.
+- Amounts, dates and accounts cannot be edited. Reverse the transaction and add a new one. A reversed transaction cannot be changed.
+- Statements of one account must be committed oldest first, and none may start before the account's opening date.
 - Amounts are stored as whole paise.
 - Nothing is deleted from the ledger.

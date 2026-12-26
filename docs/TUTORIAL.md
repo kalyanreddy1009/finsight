@@ -57,8 +57,11 @@ mean.
      your bank app.
 4. Save the account. Repeat for each account you use.
 
-FinSight cannot change the account type or the opening balance after you add an account. Check them before you
-save. You can change the name and other details with **Edit account**.
+Think about the opening date first. FinSight refuses a statement that starts before it. To import past months, use
+the balance at the start of the oldest statement you want, with that date.
+
+FinSight cannot change the account type, the opening balance or its date after you add an account. Check them before
+you save. You can change the name and other details with **Edit account**.
 
 Check: each account appears on the **Accounts** tab with its current figure. The net worth figure at the top
 shows the total of your accounts.

@@ -61,7 +61,7 @@ Your data stays on your own computer.
 | **Private** | No cloud account, no tracking and no bank login. The optional AI assistant runs on your computer too. |
 | **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
 | **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
-| **Careful** | A statement is imported only after its rows add up to its closing balance and you have approved them. |
+| **Careful** | A statement is imported only after you have approved its rows and they add up to its closing balance. |
 
 ## Quick start
 
@@ -202,7 +202,10 @@ paise, posted lines cannot be changed, and the assistant can only read. More in
 
 On the Accounts tab, choose "Upload statement". Check the rows, set categories, approve them, then commit. Nothing
 reaches your ledger before that. A commit is refused until the rows match the closing balance and none is waiting for
-review.
+review. A CSV without a balance column has nothing to check against, so compare it with your bank yourself.
+
+Import the oldest statement first. An account whose opening balance is dated later than a statement cannot take that
+statement, so date the opening balance on or before the first one you want to import.
 
 ### PDF statements
 
@@ -263,6 +266,8 @@ The Assistant tab answers questions with a model that runs on this machine throu
    export FINSIGHT_OLLAMA_MODEL=qwen3.5:2b
    ```
 
+   With Docker, put `FINSIGHT_OLLAMA_MODEL=qwen3.5:2b` in `.env` instead of using `export`.
+
 3. Start Ollama. The desktop app runs the server in the background. `ollama serve` runs it in a
    terminal. The default address is `http://127.0.0.1:11434`.
 4. Start the backend and the web client, sign in, and open the Assistant tab. The Local AI card
@@ -311,6 +316,9 @@ means, and the limits are in [docs/BACKUPS.md](docs/BACKUPS.md). In Docker, the 
 ### All settings
 
 Settings are read from `FINSIGHT_*` environment variables only. The app does not read a `.env` file.
+
+With Docker, Compose reads `.env` and passes on only the settings named in `docker-compose.yml`. Any other line in
+`.env` is ignored, for example the AI time limit and the rate limits.
 
 | Variable | Required | What it is | How to get a value |
 |---|---|---|---|
@@ -432,8 +440,10 @@ still reads no `.env` file.
   session will not persist.
 - Run Setup before exposing the port. Until the owner exists, the setup code is the only protection.
 - Login throttling is in memory: 5 failed attempts per client address and 50 across all addresses, per
-  15 minutes. Setup-code failures count too. Counters reset on restart. `X-Forwarded-For` is not trusted.
-- Secrets come only from environment variables. Do not commit them or put them in a `.env` file.
+  15 minutes. Setup-code failures count too. Counters reset on restart. `X-Forwarded-For` is trusted only
+  in Docker, where the web container sets it.
+- Secrets reach the app only as environment variables. With Docker, Compose reads them from `.env`: never commit or
+  share that file.
 - The only outbound HTTP call is to the local Ollama server at `FINSIGHT_OLLAMA_URL`, and only when
   the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
   and proxy environment variables are ignored for this call.

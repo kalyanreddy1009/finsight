@@ -110,7 +110,7 @@ The assistant is off by default. It uses Ollama, which runs on this PC and not i
    ```
 
 The first answer can take a long time. On a PC short of memory, the first answer took 109 seconds. Later
-answers took a few seconds. The limit is 120 seconds (`FINSIGHT_AI_TIMEOUT_SECONDS`).
+answers took a few seconds. The limit is 120 seconds. Changing it in `.env` has no effect with Docker.
 
 To switch the assistant off again, add the `#` back and run `docker compose up -d`.
 

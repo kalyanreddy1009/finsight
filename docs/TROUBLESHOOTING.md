@@ -43,6 +43,10 @@ message that ends in `copy .env.example to .env and fill it in`.
 
 2. Open `.env` and fill in the empty values. Each value is created as described in
    [DOCKER.md](DOCKER.md#first-start). Do not share the values.
+
+   **If you have used FinSight on this PC before, do not make a new master key.** Your stored statement files open
+   only with the old one. Put it back from your saved copy, or from a backup. See
+   [Statement files cannot be opened](#statement-files-cannot-be-opened-master-key).
 3. Start the app again:
 
    ```powershell
@@ -161,7 +165,7 @@ app has no more specific text.
 | `ACCOUNT_INACTIVE` (This statement belongs to an account you closed.) | The account is closed. | Reopen the account, then upload again. |
 | `ACCOUNT_REQUIRED` (Choose the account this statement belongs to.) | No account was chosen. | Choose the account in **Account**. |
 | `STATEMENT_KIND_MISMATCH` (A bank statement cannot be imported into a credit card account.) | A bank statement was sent to a card account. | Choose the bank account. |
-| `LAYOUT_DRIFT` (This statement's layout differs from the last one for this account.) | The columns differ from earlier statements of the account. | Check the columns. Upload the CSV from your bank if it changed. |
+| `LAYOUT_DRIFT` (This statement's layout differs from the last one for this account.) | The columns differ from earlier statements of the account. | For a PDF, upload the CSV from your bank instead. For a CSV, make the header row match the last CSV you committed for this account, in names and order. |
 | `DUPLICATE_STATEMENT` (This file was already uploaded.) | The same file was uploaded before. | Open the statement it points to. Do not upload it again. |
 | `STORAGE_NOT_CONFIGURED` (The server's document storage is not configured (FINSIGHT_MASTER_KEY).) | `FINSIGHT_MASTER_KEY` is missing or not 64 hex characters. | See [Statement files cannot be opened](#statement-files-cannot-be-opened-master-key). |
 
@@ -173,13 +177,13 @@ server's reply when you choose **Commit statement**.
 | Message | Meaning | What to do |
 |---|---|---|
 | N row(s) still need a decision. Approve or reject every pending row to commit. | Some rows say **Needs review**. | Choose **Approve** or **Reject** on each one, or **Approve all pending**. |
-| The statement does not reconcile with its closing balance, so it cannot be committed yet. | The rows do not add up to the closing balance. | Check the account's opening balance and the rows. Do not commit until **Reconciliation** shows **Matches the closing balance**. |
-| This statement has not been reconciled yet, so it cannot be committed. | The check has not run. | Wait for the review to load, or upload the file again. |
+| The statement does not reconcile with its closing balance, so it cannot be committed yet. | The rows do not add up to the closing balance. | Approving or rejecting rows does not change this. Choose **Discard statement**, get a complete file from your bank, and upload it again. |
+| This statement has not been reconciled yet, so it cannot be committed. | The check has not run. | Discard the statement, then upload the file again. |
 | Confirm above that the scan matches the original. | A scan needs your check. | Compare the summary with the original scan, then confirm. |
 | Statement does not reconcile to its closing balance. | The server refused the commit. | Same as above. |
-| Statement has unresolved import errors. | The file has rows that could not be read. | Check the review for the row, then commit again. |
+| Statement has unresolved import errors. | The file has rows that could not be read. | Discard the statement. Fix the row named in the warning (CSV), or get a complete file from your bank, then upload it again. |
 | Statement still has rows pending review. | Some rows are still waiting. | Decide on every pending row, then commit again. |
-| Import statements for this account oldest first. (`STATEMENT_OUT_OF_ORDER`) | A newer statement of this account is already committed. | Commit the older statement first. |
+| Import statements for this account oldest first. (`STATEMENT_OUT_OF_ORDER`) | A newer statement of this account is already committed, or the account's opening balance is dated after this statement starts. | This statement cannot go into this account, because neither of those can be changed. Discard it. To import older months, use an account whose opening date is on or before the first statement, and import the oldest first. |
 | This account already has a number ending in ... (`ACCOUNT_NUMBER_MISMATCH`) | The statement belongs to another account. | Discard it, then upload it to the right account. |
 | This statement is already committed. | The statement was committed before. | Nothing to do. |
 
@@ -194,10 +198,15 @@ were made with. Changing the key, or losing it, makes the stored files unreadabl
 
 **Fix:**
 
-1. Put back the key you used before. It is 64 hex characters. Check `.env` for an edited or copied value.
-2. If you do not have the key, the files cannot be opened. Restore a backup. The backup holds the master key that
-   was in use when it was made. See [Restore after losing the PC](BACKUPS.md#restore-after-losing-the-pc).
-3. Keep a copy of the master key somewhere safe. Never put it in a chat or a shared screen.
+1. Put back the key you used before, then run `docker compose up -d`. It is 64 hex characters. Check `.env` for an
+   edited or copied value.
+2. If you do not have the key, take it from a backup made before the key changed. Restore that backup into a practice
+   folder, as in [Practice a restore](BACKUPS.md#practice-a-restore). Copy the 64 characters from `master.key` into
+   `.env` (step 7 of [Restore after losing the PC](BACKUPS.md#restore-after-losing-the-pc) shows how to print it), run `docker compose up -d`, then delete the practice folder.
+
+   **Do not switch FinSight to the restored folder.** You would lose everything entered since that backup.
+3. A file uploaded while the wrong key was set does not open with the old key.
+4. Keep a copy of the master key somewhere safe. Never put it in a chat or a shared screen.
 
 ## The assistant is not ready, slow or busy
 
@@ -238,7 +247,7 @@ Errors that appear when you run a backup:
 
 | Message | Cause | Fix |
 |---|---|---|
-| Set FINSIGHT_BACKUP_DIR to the folder for backups. (`BACKUP_DIR_MISSING`) | No backup folder is set. | Set the folder in `.env` (Docker) or the environment variable. |
+| Set FINSIGHT_BACKUP_DIR to the folder for backups. (`BACKUP_DIR_MISSING`) | No backup folder is set. | With Docker, set `FINSIGHT_BACKUP_RECIPIENT` (your `age1...` public key) in `.env`, then run `docker compose up -d`. Without Docker, set `FINSIGHT_BACKUP_DIR`. |
 | The backup folder does not exist. Create it or connect the disk. (`BACKUP_DIR_NOT_FOUND`) | The folder is missing, or its drive is away. | Create the folder with the exact name in `.env`, or reconnect the disk. |
 | The database file was not found. Check FINSIGHT_DB_PATH. (`DATABASE_MISSING`) | `FINSIGHT_DB_PATH` points to a file that is not there. | Check the path. |
 | FINSIGHT_MASTER_KEY must be 64 hex characters. (`MASTER_KEY_INVALID`) | The key is the wrong length or has other characters. | Check `FINSIGHT_MASTER_KEY` in `.env`. |
