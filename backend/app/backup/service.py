@@ -35,6 +35,7 @@ _STAGING_WARNING = (
     "A temporary folder with unencrypted backup data could not be removed. It is beside the database; "
     "delete it by hand."
 )
+_NOTES_WARNING = "The notes about this backup could not be recorded, so they will be gone after a restart."
 
 
 @dataclass(frozen=True)
@@ -51,27 +52,58 @@ class BackupResult:
     warnings: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class RecordedRun:
+    """What the audit log says about the last backup, made by any process."""
+
+    name: str
+    second_copy_failed: bool
+    missing_documents: int
+    notes: tuple[str, ...]
+
+
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def backup_dir_missing() -> BackupError:
+    return BackupError("BACKUP_DIR_MISSING", "Set FINSIGHT_BACKUP_DIR to the folder for backups.")
+
+
+def _dir_not_found() -> BackupError:
+    return BackupError(
+        "BACKUP_DIR_NOT_FOUND", "The backup folder does not exist. Create it or connect the disk."
+    )
+
+
+def _holds_database(folder: str, database: Path) -> bool:
+    """Falls back to comparing the paths as written when the disk cannot be asked."""
+    try:
+        resolved = Path(folder).resolve()
+    except (OSError, RuntimeError):
+        resolved = Path(folder).absolute()
+    return database.parent.is_relative_to(resolved)
 
 
 def _database_path(settings: Settings) -> Path:
     if settings.db_driver == "sqlcipher":
         raise BackupError("SQLCIPHER_NOT_SUPPORTED", "Backups do not support SQLCipher databases yet.")
     if not settings.backup_dir:
-        raise BackupError("BACKUP_DIR_MISSING", "Set FINSIGHT_BACKUP_DIR to the folder for backups.")
+        raise backup_dir_missing()
     database = Path(settings.db_path).resolve()
     if not database.is_file():
         raise BackupError("DATABASE_MISSING", "The database file was not found. Check FINSIGHT_DB_PATH.")
     for folder in (settings.backup_dir, settings.backup_copy_dir):
-        if folder and database.parent.is_relative_to(Path(folder).resolve()):
+        if folder and _holds_database(folder, database):
             raise BackupError(
                 "BACKUP_DIR_UNSAFE", "A backup folder must not contain the database. Choose another one."
             )
-    if not Path(settings.backup_dir).is_dir():
-        raise BackupError(
-            "BACKUP_DIR_NOT_FOUND", "The backup folder does not exist. Create it or connect the disk."
-        )
+    try:
+        found = Path(settings.backup_dir).is_dir()
+    except OSError:
+        raise _dir_not_found() from None
+    if not found:
+        raise _dir_not_found()
     return database
 
 
@@ -188,6 +220,54 @@ def _record(database: Path, result: BackupResult) -> None:
         ) from exc
 
 
+def _record_notes(database: Path, name: str, notes: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep the notes for the status after a restart. The backup is saved, so failing only warns."""
+    if not notes:
+        return ()
+    try:
+        with closing(connect(database)) as conn, transaction(conn):
+            conn.execute(
+                "INSERT INTO audit_events (id, event_type, target_object_type, target_object_id, "
+                "metadata_json) VALUES (?, 'BACKUP_CREATED', 'backup_notes', ?, ?)",
+                (str(uuid.uuid4()), name, json.dumps({"notes": list(notes)})),
+            )
+    except sqlite3.Error:
+        _log.warning(_NOTES_WARNING)
+        return (_NOTES_WARNING,)
+    return ()
+
+
+def _read_last_run(conn: sqlite3.Connection) -> RecordedRun | None:
+    row = conn.execute(
+        "SELECT target_object_id, metadata_json FROM audit_events WHERE event_type = 'BACKUP_CREATED' "
+        "AND target_object_type = 'backup' ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    noted = conn.execute(
+        "SELECT metadata_json FROM audit_events WHERE event_type = 'BACKUP_CREATED' "
+        "AND target_object_type = 'backup_notes' AND target_object_id = ? ORDER BY rowid DESC LIMIT 1",
+        (row[0],),
+    ).fetchone()
+    data = json.loads(row[1])
+    notes = () if noted is None else tuple(str(note) for note in json.loads(noted[0])["notes"])
+    return RecordedRun(row[0], bool(data["second_copy_failed"]), int(data["documents"]["missing"]), notes)
+
+
+def last_recorded_run(settings: Settings) -> RecordedRun | None:
+    """None when there is no usable row or the database cannot be read."""
+    database = Path(settings.db_path)
+    try:
+        # Connecting to a missing file would create an empty database.
+        if settings.db_driver == "sqlcipher" or not database.is_file():
+            return None
+        with closing(connect(database)) as conn:
+            return _read_last_run(conn)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        _log.warning("The last backup could not be read from the audit log (%s).", type(exc).__name__)
+        return None
+
+
 def _retain(settings: Settings, database: Path, result: BackupResult) -> tuple[str, ...]:
     folders = [Path(settings.backup_dir)]
     if settings.backup_copy_dir and result.copy_error is None:
@@ -225,7 +305,8 @@ def _run(settings: Settings, database: Path, encryptor: Encryptor, created: date
     )
     _record(database, result)
     problems = _retain(settings, database, result)
-    return replace(result, retention_errors=problems, warnings=tuple(warnings))
+    unrecorded = _record_notes(database, result.name, (*warnings, *problems))
+    return replace(result, retention_errors=problems, warnings=(*warnings, *unrecorded))
 
 
 def create_backup(settings: Settings, encryptor: Encryptor, clock: Clock = utc_now) -> BackupResult:

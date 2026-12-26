@@ -15,7 +15,14 @@ from typing import Any
 from app.backup.encryption import age_encryption
 from app.backup.errors import BackupError
 from app.backup.folder import CLOCK_TOLERANCE, BackupInfo, latest_backup
-from app.backup.service import BackupResult, Clock, create_backup
+from app.backup.service import (
+    BackupResult,
+    Clock,
+    RecordedRun,
+    backup_dir_missing,
+    create_backup,
+    last_recorded_run,
+)
 from app.core.config import Settings
 
 logger = logging.getLogger("finsight.backup")
@@ -86,17 +93,19 @@ class BackupScheduler:
         self._result: BackupResult | None = None
         self._error: RunError | None = None
         self._failed_at: datetime | None = None
-        self._check_recipient()
+        self._check_setup()
 
     @property
     def enabled(self) -> bool:
         return bool(self._settings.backup_dir and self._settings.backup_recipient)
 
-    def _check_recipient(self) -> None:
-        """Show a bad recipient straight away, not only when the first backup is due."""
-        if not self.enabled:
+    def _check_setup(self) -> None:
+        """Show a half or bad set-up straight away, not only when the first backup is due."""
+        if not (self._settings.backup_dir or self._settings.backup_recipient):
             return
         try:
+            if not self._settings.backup_dir:
+                raise backup_dir_missing()
             age_encryption(self._settings.backup_recipient, None)
         except BackupError as exc:
             self._error = RunError(exc.code, exc.message, self._clock().astimezone(UTC))
@@ -148,8 +157,11 @@ class BackupScheduler:
         try:
             # Read before the thread starts, so a quick run cannot report running false.
             status = self.status()
-            self._manual = threading.Thread(target=self._execute, name="finsight-backup-now", daemon=True)
-            self._manual.start()
+            thread = threading.Thread(
+                target=self._execute, kwargs={"manual": True}, name="finsight-backup-now", daemon=True
+            )
+            thread.start()
+            self._manual = thread  # only a started thread may be joined by stop()
         except BaseException:
             self._release()
             raise
@@ -166,12 +178,12 @@ class BackupScheduler:
         with self._lock:
             self._running = False
 
-    def _execute(self) -> None:
+    def _execute(self, manual: bool = False) -> None:
         """Run the backup for a caller that holds the claim, and record the outcome."""
         try:
             self._record_success(self._backup(self._settings, self._clock))
         except Exception as exc:  # the thread must outlive any failure
-            self._record_failure(exc)
+            self._record_failure(exc, manual)
         finally:
             self._release()
 
@@ -185,7 +197,13 @@ class BackupScheduler:
         if result.retention_errors:
             logger.warning("%d note(s) about old backups.", len(result.retention_errors))
 
-    def _record_failure(self, exc: Exception) -> None:
+    def _record_failure(self, exc: Exception, manual: bool = False) -> None:
+        # Another process holding the lock is not a failure: the next check decides again. A run
+        # asked for by hand is still reported, or it would look as if it had saved a backup.
+        locked_out = isinstance(exc, BackupError) and exc.code == "BACKUP_IN_PROGRESS"
+        if locked_out and not manual:
+            logger.info("Another process is running a backup.")
+            return
         if isinstance(exc, BackupError):
             code, message = exc.code, exc.message
             logger.error("Backup failed: %s: %s", code, message)
@@ -196,7 +214,8 @@ class BackupScheduler:
         now = self._clock()
         with self._lock:
             self._error = RunError(code, message, now.astimezone(UTC))
-            self._failed_at = now
+            if not locked_out:  # a run that never started must not delay the night check
+                self._failed_at = now
 
     def _waiting_after_failure(self, now: datetime) -> bool:
         with self._lock:
@@ -212,20 +231,38 @@ class BackupScheduler:
         except BackupError as exc:
             return None, RunError(exc.code, exc.message, now.astimezone(UTC))
 
-    def _second_copy(self, result: BackupResult | None) -> str:
+    def _last_run(self, result: BackupResult | None) -> RecordedRun | None:
+        """The newer of this process's result and the audit log, which also sees the command line."""
+        recorded = last_recorded_run(self._settings)
+        if result is None or (recorded is not None and recorded.name != result.name):
+            return recorded
+        return RecordedRun(
+            result.name,
+            result.copy_error is not None,
+            result.documents.missing,
+            (*result.warnings, *result.retention_errors),
+        )
+
+    def _second_copy(self, run: RecordedRun | None) -> str:
         if not self._settings.backup_copy_dir:
             return "OFF"
-        if result is None:
+        if run is None:
             return "UNKNOWN"
-        return "OK" if result.copy_error is None else "FAILED"
+        return "FAILED" if run.second_copy_failed else "OK"
 
     def status(self) -> dict[str, Any]:
+        """Reads the folder and the database, so async callers run it on a thread."""
         now = self._clock()
         with self._lock:
             running, result, error = self._running, self._result, self._error
         latest, read_error = self._read_folder(now)
-        error = (read_error or error) if self.enabled else None
+        if error and latest and latest.created_at > error.at:
+            error = None  # another process has backed up since
+        # While off, the only possible error is a half set-up.
+        if self.enabled:
+            error = read_error or error
         late = now - latest.created_at > LATE_AFTER if latest else error is not None
+        run = self._last_run(result)
         return {
             "enabled": self.enabled,
             "running": running,
@@ -233,11 +270,11 @@ class BackupScheduler:
             if latest is None
             else {"created_at": latest.created_at.isoformat(), "size_bytes": latest.size_bytes},
             "is_late": self.enabled and late,
-            "second_copy": self._second_copy(result),
-            "missing_documents": None if result is None else result.documents.missing,
+            "second_copy": self._second_copy(run),
+            "missing_documents": None if run is None else run.missing_documents,
             "last_error": None
             if error is None
             else {"code": error.code, "message": error.message, "at": error.at.isoformat()},
-            "warnings": [] if result is None else [*result.warnings, *result.retention_errors],
+            "warnings": [] if run is None else list(run.notes),
             "keep": self._settings.backup_keep,
         }

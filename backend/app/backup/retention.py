@@ -12,7 +12,8 @@ from app.database.session import connect
 
 _WORSE = (
     "Old backups were kept: this backup holds less than an earlier one (fewer entries, more missing or "
-    "unreadable documents, or no master key). Check the database, documents folder and master key."
+    "unreadable documents, or no master key). Check the database, documents folder and master key. "
+    "Once you have checked, move the older backups to another folder."
 )
 _UNKNOWN = (
     "Old backups were kept: some were not recorded by this database. Move or delete them by hand if they "
@@ -54,7 +55,8 @@ def _quality(metadata_json: str) -> Quality | None:
 def _recorded(database: Path) -> dict[str, Quality]:
     with closing(connect(database)) as conn:
         rows = conn.execute(
-            "SELECT target_object_id, metadata_json FROM audit_events WHERE event_type = 'BACKUP_CREATED'"
+            "SELECT target_object_id, metadata_json FROM audit_events "
+            "WHERE event_type = 'BACKUP_CREATED' AND target_object_type = 'backup'"
         ).fetchall()
     return {name: quality for name, text in rows if (quality := _quality(text)) is not None}
 
