@@ -250,7 +250,7 @@ finsight/
 │   ├── app/
 │   │   ├── api/          routes (v1/), deps.py, envelope.py, errors.py, auth_service.py, versions.py
 │   │   ├── core/         config.py, money.py, security.py, replay_cache.py
-│   │   ├── database/     session.py, migrate.py, seed.py, migrations/ (0001 to 0018)
+│   │   ├── database/     session.py, migrate.py, seed.py, migrations/ (0001 to 0019)
 │   │   ├── finance/      ledger_service.py, queries.py, safe_to_spend.py, rollups, recurring, tax, goals
 │   │   ├── ingestion/    pipeline.py, statement_commit.py, pdf_reader.py, pdf_worker.py, parsers/
 │   │   ├── ai/           tool_agent.py, assistant.py, figure_guard.py, ollama_provider.py
@@ -325,7 +325,7 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 - Not built: card and CAS PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), investments and XIRR screens (`backend/app/finance/xirr_engine.py` has no caller), offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
   internet. Without Docker, nothing blocks its network access.
-- "Keep private from AI summaries" on a category is stored (`is_sensitive_private`), but no assistant code reads it yet.
+- Categories marked private (`is_sensitive_private`) are left out of what a model can read, or merged into one "Private" amount. Overall and tax section totals still include them. The rules are in `app/finance/ai_privacy.py`, and the assistant, the monthly insight and the MCP tools share them.
 - The web page is plain HTTP on `127.0.0.1`. HTTPS through Tailscale is not set up.
 - Docker has been tested on Windows only.
 - Login throttle and rate limit counters are in memory and reset on restart.

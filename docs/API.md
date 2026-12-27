@@ -187,7 +187,7 @@ main ones the route returns; the general codes are listed after the tables.
 |---|---|---|---|---|---|
 | GET | /api/v1/categories | Lists the spending and income categories. | 200 | `Authorization` | 401 |
 | POST | /api/v1/categories | Creates an expense or income category, with a tax section and flags. | 201 | `Authorization` | 422 `VALIDATION_ERROR` |
-| PATCH | /api/v1/categories/{category_id} | Sets whether one of your own expense categories is optional (`is_discretionary`). | 200 | `Authorization` | 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` (system categories cannot change) |
+| PATCH | /api/v1/categories/{category_id} | Sets whether one of your own expense categories is optional (`is_discretionary`), or whether any category you added is hidden from AI (`is_sensitive_private`). Send at least one. | 200 | `Authorization` | 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` (system categories cannot change) |
 
 ### Transactions
 

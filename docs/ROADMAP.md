@@ -123,8 +123,9 @@ Still open:
 - M8.3 `USER_GUIDE.md`, `TUTORIAL.md` and `TROUBLESHOOTING.md`. The tutorial's sample statement was imported for real.
 - M8.4 `RELEASING.md` and `CHANGELOG.md`. Nothing has been released.
 
-Found while writing, still open: "Keep private from AI summaries" is saved but ignored; no screen records a refund;
-a forgotten password cannot be reset; the backend and web version numbers differ.
+Found while writing, and fixed: the names and transactions of private categories are now hidden from AI; a forgotten password can be reset with
+a command; a file without balances no longer says that it matches. Still open: no screen records a refund; reversing an
+old expense lowers this month's spending; the backend and web version numbers differ.
 
 ## M2 to M8
 

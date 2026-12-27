@@ -416,7 +416,7 @@ so you can compare it.
 The review page is titled **Statement review**. It has three parts.
 
 - **Summary** shows **Account**, **File**, **Period**, **Rows**, and **Reconciliation**. Reconciliation reads "Not checked yet",
-  or "Matches the closing balance".
+  or "Matches the closing balance", or "Not checked: the file states no closing balance".
 - Transactions (count) lists every row. Each row shows its direction ("In" or "Out"), its amount, and a status:
   - **Needs review**: choose **Approve** or **Reject**.
   - **Auto-approved**: choose **Reject** to refuse it.
@@ -439,7 +439,7 @@ Commit is blocked until the statement is ready. The commit panel explains why:
 
 A row that cannot be checked against the running balance is shown in a reconciliation warning with its page and row number.
 
-Reconciliation compares the rows with the closing balance printed on the statement. A CSV without a balance column has no closing balance to compare, so it always matches: check it against your bank yourself. A statement that adds up is ready to commit once every row has a decision.
+Reconciliation compares the rows with the closing balance printed on the statement. A file that states no closing balance, such as a CSV without a balance column, cannot be checked: the page says so, and shows **Not in the file** for the missing balances. You can still commit it, but compare the rows with your bank first. A statement that adds up is ready to commit once every row has a decision.
 
 ### Discard
 
@@ -544,11 +544,25 @@ Choose **Add category** to open the **Add category** dialog. Fill in:
 - **Type**: **Spending** or **Income**.
 - **Tax section**, if the category is tax related.
 - **Essential spending**: tick for needs, so the category counts as essential on Home.
-- **Keep private from AI summaries**: **this has no effect yet**. The app saves your choice, but the
-  assistant still sees the category. The assistant runs only on this computer, so nothing leaves it.
+- **Hide from the assistant**: keeps the category private from AI. See [below](#hiding-a-category-from-the-assistant).
 
-Choose **Add category** to save. Each spending category you added has **More actions for <name>**, with **Mark as essential** or **Mark as optional**.
+Choose **Add category** to save. Each category you added has **More actions for <name>**, with **Hide from the assistant** or
+**Show to the assistant**. Spending categories also have **Mark as essential** or **Mark as optional**.
 If a change fails, the page shows "Could not change this category. Try again."
+
+#### Hiding a category from the assistant
+
+A hidden category has a **Private** tag. The assistant, the monthly summary and any AI tool connected through the MCP
+server then see only one combined amount called "Private" for all hidden categories. They do not see the names, or the
+transactions, bills and budget lines in them. Shops you use only for hidden categories are left out too.
+
+- Totals, safe to spend and tax section totals still include the amounts.
+- If you ask about a hidden category, the assistant says that it cannot see it.
+- Your own pages, such as Home and Transactions, still show everything.
+- A shop's name and its bills can still appear if you also use it for other categories.
+- Repayments of shared expenses are hidden when FinSight cannot tell that they belong to a category you show.
+- Earlier answers in an open chat are sent along with your next question. Those that name a hidden category or shop are
+  left out, but choose **Clear conversation** after hiding a category to be sure.
 
 ## Assistant
 

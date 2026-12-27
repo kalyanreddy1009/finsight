@@ -36,6 +36,9 @@ every change is under Unreleased.
 - A privacy page that lists signed-in devices and lets you sign any of them out.
 - Encrypted nightly backups with age, checked before they are saved, with a restore that goes into a
   separate folder.
+- Hiding a category from the assistant, the monthly summary and connected AI tools.
+- A command that resets a forgotten password on the computer that runs FinSight.
+- A clear "Not checked" result for statements that state no closing balance.
 - Docker setup with separate containers for the API, the web page and the optional AI bridge.
 
 ### Changed
@@ -48,6 +51,7 @@ every change is under Unreleased.
 
 ### Fixed
 
+- The assistant says what it searched when it finds no transactions, instead of showing an error.
 - Equal reimbursable splits are allowed, because paying the whole bill for someone else is a real case.
 - Refunds are left out of the tax totals.
 - Essential and optional spending add up to 100 percent.

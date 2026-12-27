@@ -81,8 +81,27 @@ match. Other setup messages are listed here.
 | FinSight is already set up. | The owner account already exists. | Do not run setup again. Sign in with your password. |
 | Setup did not finish. Check the details and try again. | Any other setup problem. | Check that the password is at least 12 characters and both passwords match. |
 
-If you have forgotten the password, there is no way to reset it yet. A backup does not help, because it holds the
-same password. Keep the password in a password manager.
+## Forgotten password
+
+Reset it on the computer that runs FinSight. There is no reset page on the web, because anyone who could open the app
+could use it. Your data is not changed, and every browser is signed out.
+
+With Docker, run this in PowerShell from the project folder, while FinSight is running:
+
+```powershell
+docker compose exec api python -m app.account reset-password
+```
+
+Without Docker, run this from `backend/`, with the same `FINSIGHT_` settings as the server:
+
+```powershell
+uv run python -m app.account reset-password
+```
+
+The command names the database it will change, then asks for the new password twice. Nothing appears while you type. Use
+at least 12 characters. If it says to use a terminal window, run it in PowerShell instead of Git Bash.
+
+A backup holds the password from the day it was made. After restoring an old backup, use that password or reset it.
 
 ## Too many sign-in attempts
 

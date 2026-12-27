@@ -202,7 +202,7 @@ paise, posted lines cannot be changed, and the assistant can only read. More in
 
 On the Accounts tab, choose "Upload statement". Check the rows, set categories, approve them, then commit. Nothing
 reaches your ledger before that. A commit is refused until the rows match the closing balance and none is waiting for
-review. A CSV without a balance column has nothing to check against, so compare it with your bank yourself.
+review. A CSV without a balance column has nothing to check against: the page says so, and you compare it with your bank yourself.
 
 Import the oldest statement first. An account whose opening balance is dated later than a statement cannot take that
 statement, so date the opening balance on or before the first one you want to import.
@@ -497,9 +497,9 @@ finsight/
 
 **Not built**
 
-- "Keep private from AI summaries" on a category is saved but has no effect yet: the local assistant still sees that
-  category.
-- No screen records a refund, and a forgotten password cannot be reset.
+- Tax section totals and overall totals that the assistant sees still include categories hidden from it.
+- No screen records a refund. A forgotten password is reset with a
+  [command on the computer that runs FinSight](docs/TROUBLESHOOTING.md#forgotten-password).
 - Reading credit card statements, CAS files and investment holdings. You can keep investments as accounts with a balance.
 - An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.
 - Offline use, cloud AI and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
