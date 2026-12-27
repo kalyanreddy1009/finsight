@@ -126,7 +126,10 @@ def test_migration_keeps_every_existing_audit_event(tmp_path: Path) -> None:
     )
     before = [tuple(row) for row in conn.execute("SELECT * FROM audit_events ORDER BY rowid")]
 
-    assert apply_migrations(conn, MIGRATIONS_DIR) == ["0018_statement_discard_event"]
+    assert apply_migrations(conn, MIGRATIONS_DIR) == [
+        "0018_statement_discard_event",
+        "0019_unverified_statement_balances",
+    ]
 
     assert [tuple(row) for row in conn.execute("SELECT * FROM audit_events ORDER BY rowid")] == before
     with pytest.raises(sqlite3.IntegrityError):

@@ -227,6 +227,7 @@ class GenericCsvParser:
             closing_balance_minor=closing,
             layout_fingerprint=compute_layout_fingerprint(headers, None),
             rows=tuple(rows),
+            closing_is_stated=rows[-1].stated_running_balance_minor is not None,
         )
 
 

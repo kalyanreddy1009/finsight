@@ -1,5 +1,10 @@
 import { useRef, useState } from "react";
-import { commitStatement, type CommitResult, type Statement, type StatementRow } from "../../api/statements";
+import {
+  commitStatement,
+  type CommitResult,
+  type ReviewStatement,
+  type StatementRow,
+} from "../../api/statements";
 import { Button } from "../../components/Button";
 import { hasErrorCode } from "../transactions/transactionErrors";
 import { messageFor } from "./format";
@@ -8,7 +13,7 @@ const MISMATCH_MESSAGE =
   "This statement belongs to a different account number. Discard it, then upload it to the right account.";
 
 interface CommitPanelProps {
-  statement: Statement;
+  statement: ReviewStatement;
   rows: readonly StatementRow[];
   // True while a scan under review has not been confirmed against the original.
   scanUnconfirmed: boolean;
@@ -71,7 +76,9 @@ export function CommitPanel({ statement, rows, scanUnconfirmed, onCommitted }: C
         </h2>
       </div>
       <div className="panel">
-        {result ? <CommitOutcomeText outcome={result} /> : null}
+        {result ? (
+          <CommitOutcomeText outcome={result} unverified={statement.balance_source === "UNVERIFIED"} />
+        ) : null}
         {!result && readOnly ? <p className="caption">This statement is already committed.</p> : null}
         {readOnly || result !== null ? null : (
           <>
@@ -98,7 +105,7 @@ export function CommitPanel({ statement, rows, scanUnconfirmed, onCommitted }: C
   );
 }
 
-function CommitOutcomeText({ outcome }: { outcome: CommitResult }) {
+function CommitOutcomeText({ outcome, unverified }: { outcome: CommitResult; unverified: boolean }) {
   if (outcome.already_committed) {
     return (
       <p className="row-title" role="status">
@@ -111,7 +118,11 @@ function CommitOutcomeText({ outcome }: { outcome: CommitResult }) {
     <div role="status">
       <p className="row-title">{`Committed ${outcome.committed_count} ${noun}`}</p>
       {outcome.snapshot_written ? null : (
-        <p className="accounts-warning">The ledger balance does not match this statement's closing balance.</p>
+        <p className="accounts-warning">
+          {unverified
+            ? "The closing balance was not checked, because the file does not state one."
+            : "The ledger balance does not match this statement's closing balance."}
+        </p>
       )}
     </div>
   );

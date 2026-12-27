@@ -452,3 +452,36 @@ def test_can_parse_false_for_non_utf8_content():
 
     # Act / Assert
     assert GenericCsvParser().can_parse(content, FILENAME) is False
+
+
+def test_csv_without_balance_column_does_not_state_its_closing_balance():
+    # Arrange / Act
+    statement = _parse("01/03/2026,Coffee,50.00,,", "02/03/2026,Salary,,500.00,", header=SPLIT_HEADER)
+
+    # Assert
+    assert statement.closing_is_stated is False
+
+
+def test_csv_with_balance_on_every_row_states_its_closing_balance():
+    # Arrange / Act
+    statement = _parse("01/03/2026,Coffee,50.00,,950.00", "02/03/2026,Salary,,500.00,1450.00")
+
+    # Assert
+    assert statement.closing_is_stated is True
+
+
+def test_csv_with_balance_only_on_an_early_row_does_not_state_its_closing_balance():
+    # Arrange / Act
+    statement = _parse("01/03/2026,Coffee,50.00,,950.00", "02/03/2026,Salary,,500.00,")
+
+    # Assert
+    assert statement.closing_is_stated is False
+
+
+def test_newest_first_csv_with_balances_states_its_closing_balance():
+    # Arrange / Act
+    statement = _parse("02/03/2026,Salary,,500.00,1450.00", "01/03/2026,Coffee,50.00,,950.00")
+
+    # Assert
+    assert statement.closing_balance_minor == 145_000
+    assert statement.closing_is_stated is True

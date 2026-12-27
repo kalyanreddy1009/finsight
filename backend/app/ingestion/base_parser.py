@@ -31,6 +31,8 @@ class ParsedStatement:
     rows: tuple[RawParsedRow, ...]
     # Recognised from an image, so a person has to check every row.
     from_scan: bool = False
+    # False when the file states no closing balance, so the closing figure was computed from the rows.
+    closing_is_stated: bool = True
 
 
 class StatementParser(Protocol):

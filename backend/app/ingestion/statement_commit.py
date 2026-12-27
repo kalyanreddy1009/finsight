@@ -350,7 +350,7 @@ def _finalize(
         (stmt["id"],),
     )
     as_of_end = _ledger_balance_as_of(conn, stmt["account_id"], stmt["statement_end_date"])
-    snapshot = as_of_end == stmt["closing_balance_minor"]
+    snapshot = stmt["balance_source"] != "UNVERIFIED" and as_of_end == stmt["closing_balance_minor"]
     if snapshot:
         conn.execute(
             "INSERT INTO account_balance_snapshots (id, account_id, snapshot_date, balance_minor, source) "

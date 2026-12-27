@@ -157,6 +157,7 @@ _PARSED_CHECKS: dict[str, Callable[[Any], Any]] = {
     "layout_fingerprint": _text,
     "rows": _rows,
     "from_scan": _boolean,
+    "closing_is_stated": _boolean,
 }
 
 

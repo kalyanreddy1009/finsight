@@ -17,6 +17,9 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
   const rejected = rows.filter((row) => row.row_status === "REJECTED").length;
   const difference = statement.reconciliation_diff_minor;
   const needsCheck = (difference !== null && difference !== 0) || importErrors.length > 0;
+  const unverified = statement.balance_source === "UNVERIFIED";
+  // The opening balance comes from the first row, which can state a balance when the last row does not.
+  const openingUnknown = unverified && (rows[0]?.stated_balance_minor ?? null) === null;
   return (
     <section className="accounts-block" aria-labelledby="summary-heading">
       <div className="accounts-block-head">
@@ -29,13 +32,13 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
           <div className="summary-metric">
             <dt className="caption">Opening balance</dt>
             <dd className="metric">
-              <Money minor={statement.opening_balance_minor} />
+              {openingUnknown ? "Not in the file" : <Money minor={statement.opening_balance_minor} />}
             </dd>
           </div>
           <div className="summary-metric">
             <dt className="caption">Closing balance</dt>
             <dd className="metric">
-              <Money minor={statement.closing_balance_minor} />
+              {unverified ? "Not in the file" : <Money minor={statement.closing_balance_minor} />}
             </dd>
           </div>
         </dl>
@@ -47,8 +50,16 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
             label="Rows"
             value={`${rows.length} in total, ${pending} pending, ${duplicates} duplicate, ${rejected} rejected`}
           />
-          <SummaryItem label="Reconciliation" value={reconciliationText(difference)} />
+          <SummaryItem
+            label="Reconciliation"
+            value={unverified ? "Not checked: the file states no closing balance" : reconciliationText(difference)}
+          />
         </dl>
+        {unverified && statement.processing_status === "REVIEW_REQUIRED" ? (
+          <p className="accounts-warning">
+            FinSight cannot tell if rows are missing. Compare the rows with your bank before you commit.
+          </p>
+        ) : null}
         {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
         <DownloadOriginal statement={statement} />
       </div>

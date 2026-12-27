@@ -2,12 +2,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
-import { commitStatement, type Statement } from "../../api/statements";
+import { commitStatement, type ReviewStatement } from "../../api/statements";
 import { CommitPanel, commitBlocker } from "./CommitPanel";
 
 vi.mock("../../api/statements", () => ({ commitStatement: vi.fn() }));
 
-const STATEMENT: Statement = {
+const STATEMENT: ReviewStatement = {
   id: "stmt-1",
   account_id: "acc-1",
   statement_kind: "CSV",
@@ -20,6 +20,10 @@ const STATEMENT: Statement = {
   processing_status: "REVIEW_REQUIRED",
   uploaded_at: "2026-06-01T00:00:00Z",
   approved_at: null,
+  account_name: "Savings",
+  read_from_scan: false,
+  balance_source: "STATEMENT",
+  balance_note: null,
 };
 
 function renderPanel() {
@@ -131,5 +135,49 @@ describe("CommitPanel account number mismatch", () => {
         "This statement belongs to a different account number. Discard it, then upload it to the right account.",
       ),
     ).toBeTruthy();
+  });
+});
+
+describe("CommitPanel balance source", () => {
+  const UNVERIFIED: ReviewStatement = {
+    ...STATEMENT,
+    balance_source: "UNVERIFIED",
+    balance_note: "This file does not state its closing balance, so FinSight could not check that every row is present.",
+  };
+
+  async function commitWithoutSnapshot(statement: ReviewStatement) {
+    vi.mocked(commitStatement).mockReset();
+    vi.mocked(commitStatement).mockResolvedValue({
+      statement_id: "stmt-1",
+      committed_count: 2,
+      skipped_count: 0,
+      already_committed: false,
+      snapshot_written: false,
+    });
+    const user = userEvent.setup();
+    render(<CommitPanel statement={statement} rows={[]} scanUnconfirmed={false} onCommitted={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Commit statement" }));
+    await screen.findByRole("status");
+  }
+
+  it("says the closing balance was not checked for an unverified statement", async () => {
+    await commitWithoutSnapshot(UNVERIFIED);
+
+    expect(
+      screen.getByText("The closing balance was not checked, because the file does not state one."),
+    ).not.toBeNull();
+    expect(screen.queryByText(/does not match this statement's closing balance/)).toBeNull();
+  });
+
+  it("keeps the mismatch warning for a statement with a stated balance", async () => {
+    await commitWithoutSnapshot(STATEMENT);
+
+    expect(screen.getByText("The ledger balance does not match this statement's closing balance.")).not.toBeNull();
+  });
+
+  it("allows an unverified statement to be committed", () => {
+    render(<CommitPanel statement={UNVERIFIED} rows={[]} scanUnconfirmed={false} onCommitted={vi.fn()} />);
+
+    expect((screen.getByRole("button", { name: "Commit statement" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

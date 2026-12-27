@@ -95,11 +95,15 @@ def test_supplied_outstanding_replaces_the_csv_balance_column(conn, store, card)
 
 def test_card_statement_without_balances_is_marked_unverified_but_commits(conn, store, card):
     parsed = make_statement([(day(3), "AMAZON", 20_000, 0)], opening=0)
-    bare = replace(parsed, rows=tuple(replace(r, stated_running_balance_minor=None) for r in parsed.rows))
+    bare = replace(
+        parsed,
+        rows=tuple(replace(r, stated_running_balance_minor=None) for r in parsed.rows),
+        closing_is_stated=False,
+    )
     result = stage(conn, store, card, [], parsed=bare)
     review = get_review(conn, result.statement_id)
     assert review.statement["balance_source"] == "UNVERIFIED"
-    assert "could not be verified" in review.statement["balance_note"]
+    assert "does not state its closing balance" in review.statement["balance_note"]
     assert commit(conn, result.statement_id).committed_count == 1
 
 

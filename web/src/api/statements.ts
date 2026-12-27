@@ -34,6 +34,9 @@ export interface Statement {
 export interface ReviewStatement extends Statement {
   account_name: string;
   read_from_scan: boolean;
+  // UNVERIFIED: the file states no closing balance, so FinSight could not check that every row is present.
+  balance_source: "STATEMENT" | "USER_SUPPLIED" | "UNVERIFIED";
+  balance_note: string | null;
 }
 
 // statement_rows (the fields the review screen reads)

@@ -46,6 +46,8 @@ function statementFixture(overrides: Partial<ReviewStatement> = {}): ReviewState
     uploaded_at: "2026-06-01T00:00:00Z",
     approved_at: null,
     read_from_scan: false,
+    balance_source: "STATEMENT",
+    balance_note: null,
     ...overrides,
   };
 }

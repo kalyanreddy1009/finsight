@@ -169,11 +169,8 @@ def _card_balances(
     Per-row stated balances are dropped when outstanding amounts are supplied: card exports state
     them in the owed-is-positive convention, and the opening/closing check already covers them.
     """
-    if subtype != CARD_SUBTYPE:
-        return parsed, "STATEMENT"
-    if opening is None and closing is None:
-        has_balances = any(r.stated_running_balance_minor is not None for r in parsed.rows)
-        return parsed, "STATEMENT" if has_balances else "UNVERIFIED"
+    if subtype != CARD_SUBTYPE or (opening is None and closing is None):
+        return parsed, "STATEMENT" if parsed.closing_is_stated else "UNVERIFIED"
     rows = tuple(replace(r, stated_running_balance_minor=None) for r in parsed.rows)
     return (
         replace(
@@ -648,8 +645,8 @@ def ingest_statement(
 # ------------------------------------------------------------------ review API
 
 _BALANCE_NOTES = {
-    "UNVERIFIED": "The balance could not be verified: the file has no balance column and no "
-    "opening/closing outstanding was supplied.",
+    "UNVERIFIED": "This file does not state its closing balance, so FinSight could not check that "
+    "every row is present.",
 }
 _SUMMARY_SQL = (
     "SELECT s.id, s.account_id, s.statement_kind, s.original_filename, s.parser_name, s.parser_version, "
