@@ -16,6 +16,10 @@ import {
   type CategoryType,
 } from "./categoryForm";
 
+const PRIVATE_HINT_ID = "category-private-hint";
+const PRIVATE_HINT =
+  "The assistant sees only one combined total for hidden categories, never their names or transactions.";
+
 interface AddCategoryDialogProps {
   open: boolean;
   onClose: () => void;
@@ -106,17 +110,23 @@ function AddCategoryForm({ onCancel, onCreated }: AddCategoryFormProps) {
           Essential spending
         </label>
       ) : null}
-      <label className="switch-row">
-        <input
-          type="checkbox"
-          role="switch"
-          className="switch"
-          checked={values.privateToAi}
-          disabled={saving}
-          onChange={(event) => update({ privateToAi: event.target.checked })}
-        />
-        Keep private from AI summaries
-      </label>
+      <div>
+        <label className="switch-row">
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            checked={values.privateToAi}
+            disabled={saving}
+            aria-describedby={PRIVATE_HINT_ID}
+            onChange={(event) => update({ privateToAi: event.target.checked })}
+          />
+          Hide from the assistant
+        </label>
+        <p id={PRIVATE_HINT_ID} className="caption">
+          {PRIVATE_HINT}
+        </p>
+      </div>
       {serverError ? (
         <p className="field-error" role="alert">
           {serverError}

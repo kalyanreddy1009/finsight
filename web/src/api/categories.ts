@@ -27,3 +27,11 @@ export async function setCategoryEssential(id: string, essential: boolean): Prom
   });
   return data;
 }
+
+// PATCH /categories/{id}: the private-from-assistant flag is is_sensitive_private.
+export async function setCategoryPrivate(id: string, isPrivate: boolean): Promise<Category> {
+  const { data } = await request<Category>("PATCH", `/categories/${encodeURIComponent(id)}`, {
+    body: { is_sensitive_private: isPrivate },
+  });
+  return data;
+}

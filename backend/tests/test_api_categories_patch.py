@@ -59,9 +59,59 @@ def test_income_category_cannot_be_changed(env: ApiEnv) -> None:
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"is_discretionary": False, "name": "Other"}, {"is_discretionary": "no"}],
+    [
+        {},
+        {"is_discretionary": False, "name": "Other"},
+        {"is_discretionary": "no"},
+        {"is_discretionary": None},
+        {"is_sensitive_private": None},
+        {"is_sensitive_private": "yes"},
+        {"is_discretionary": False, "is_sensitive_private": None},
+    ],
 )
 def test_bad_body_is_a_validation_error(env: ApiEnv, body: dict) -> None:
     rent = env.category("Rent")
     response = patch(env, rent, body)
     assert response.status_code == 422
+
+
+def stored_flags(env: ApiEnv, category_id: str) -> tuple[int, int]:
+    row = env.sql(
+        "SELECT is_discretionary, is_sensitive_private FROM categories WHERE id = ?", (category_id,)
+    )[0]
+    return row["is_discretionary"], row["is_sensitive_private"]
+
+
+@pytest.mark.parametrize("category_type", ["EXPENSE", "INCOME"])
+def test_own_category_can_be_marked_private_and_back(env: ApiEnv, category_type: str) -> None:
+    category = env.category("Therapy", category_type)
+
+    marked = patch(env, category, {"is_sensitive_private": True})
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["data"]["is_sensitive_private"] is True
+
+    cleared = patch(env, category, {"is_sensitive_private": False})
+    assert cleared.json()["data"]["is_sensitive_private"] is False
+
+
+def test_both_flags_are_written_together(env: ApiEnv) -> None:
+    rent = env.category("Rent")
+    response = patch(env, rent, {"is_discretionary": False, "is_sensitive_private": True})
+    assert response.status_code == 200, response.text
+    assert stored_flags(env, rent) == (0, 1)
+
+
+def test_nothing_is_written_when_one_of_two_flags_is_not_allowed(env: ApiEnv) -> None:
+    salary = env.category("Salary", "INCOME")
+    before = stored_flags(env, salary)
+    response = patch(env, salary, {"is_discretionary": False, "is_sensitive_private": True})
+    assert response.status_code == 422
+    assert stored_flags(env, salary) == before
+
+
+def test_system_category_cannot_be_marked_private(env: ApiEnv) -> None:
+    row = env.sql("SELECT id FROM categories WHERE is_system_category = 1 AND name = 'Uncategorized'")[0]
+    response = patch(env, row["id"], {"is_sensitive_private": True})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert response.json()["error"]["message"] == "Built-in categories cannot be marked private."

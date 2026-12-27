@@ -32,9 +32,18 @@ async def patch_category(category_id: str, body: CategoryPatchIn, conn: Conn, _:
     category = queries.get_category(conn, category_id)
     if category is None:
         raise not_found("Category")
-    if category["is_system_category"] or category["category_type"] != "EXPENSE":
+    if body.is_discretionary is not None and (
+        category["is_system_category"] or category["category_type"] != "EXPENSE"
+    ):
         raise ApiError(
             422, "VALIDATION_ERROR", "Only your own spending categories can be marked essential or optional."
         )
-    chart.set_category_discretionary(conn, category_id, body.is_discretionary)
+    if body.is_sensitive_private is not None and category["is_system_category"]:
+        raise ApiError(422, "VALIDATION_ERROR", "Built-in categories cannot be marked private.")
+    chart.set_category_flags(
+        conn,
+        category_id,
+        is_discretionary=body.is_discretionary,
+        is_sensitive_private=body.is_sensitive_private,
+    )
     return ok(queries.get_category(conn, category_id))

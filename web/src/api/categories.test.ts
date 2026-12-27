@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "./client";
-import { createCategory, listCategories, setCategoryEssential, type CategoryBody } from "./categories";
+import {
+  createCategory,
+  listCategories,
+  setCategoryEssential,
+  setCategoryPrivate,
+  type CategoryBody,
+} from "./categories";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
 
@@ -42,5 +48,21 @@ describe("categories API", () => {
     await setCategoryEssential("c 1", true);
 
     expect(requestMock).toHaveBeenCalledWith("PATCH", "/categories/c%201", { body: { is_discretionary: false } });
+  });
+
+  it("hides a category from the assistant with a PATCH that sends is_sensitive_private", async () => {
+    requestMock.mockResolvedValue({ data: { id: "c 1" }, meta: null });
+
+    await setCategoryPrivate("c 1", true);
+
+    expect(requestMock).toHaveBeenCalledWith("PATCH", "/categories/c%201", { body: { is_sensitive_private: true } });
+  });
+
+  it("shows a category to the assistant with a PATCH that sends is_sensitive_private false", async () => {
+    requestMock.mockResolvedValue({ data: { id: "c1" }, meta: null });
+
+    await setCategoryPrivate("c1", false);
+
+    expect(requestMock).toHaveBeenCalledWith("PATCH", "/categories/c1", { body: { is_sensitive_private: false } });
   });
 });

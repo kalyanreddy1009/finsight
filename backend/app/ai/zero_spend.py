@@ -36,15 +36,20 @@ def with_zero_rows(
     """The lookup result, plus a zero row for each category the question names that had no spending.
 
     A period that has not started, or that ends before the first record, gets no zero: nothing is known.
+    A category marked private never gets a row.
     """
     period = _period(name, payload)
     if period is None or period[0] > today.isoformat():
         return payload
-    rows = conn.execute("SELECT id, name, ledger_account_id FROM categories WHERE category_type = 'EXPENSE'")
+    rows = conn.execute(
+        "SELECT id, name, ledger_account_id, is_sensitive_private FROM categories "
+        "WHERE category_type = 'EXPENSE'"
+    )
     by_name: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
         by_name.setdefault(row["name"].casefold(), []).append(row)
     named = [by_name[key] for key in names_in(question, by_name)]
+    named = [same for same in named if not any(row["is_sensitive_private"] for row in same)]
     if not named or conn.execute(_HAS_RECORDS_SQL, (period[1],)).fetchone() is None:
         return payload
     listed = {item["category_id"] for item in payload["categories"]}

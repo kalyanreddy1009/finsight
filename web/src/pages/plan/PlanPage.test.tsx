@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createCategory, listCategories, setCategoryEssential } from "../../api/categories";
+import { createCategory, listCategories, setCategoryEssential, setCategoryPrivate } from "../../api/categories";
 import { getBudget } from "../../api/budgets";
 import { listGoals } from "../../api/goals";
 import { listRecurring, listRecurringSuggestions } from "../../api/recurring";
@@ -15,6 +15,7 @@ vi.mock("../../api/categories", () => ({
   listCategories: vi.fn(),
   createCategory: vi.fn(),
   setCategoryEssential: vi.fn(),
+  setCategoryPrivate: vi.fn(),
 }));
 vi.mock("../../api/budgets", () => ({ getBudget: vi.fn(), saveBudget: vi.fn(), deleteBudget: vi.fn() }));
 vi.mock("../../api/recurring", () => ({
@@ -188,7 +189,17 @@ describe("PlanPage essential marks", () => {
     expect(screen.getByRole("menuitem", { name: "Mark as essential" })).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("button", { name: "More actions for Uncategorized" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "More actions for Salary" })).toBeNull();
+  });
+
+  it("offers only the assistant item on income categories", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    render(<PlanPage />);
+    await screen.findByText("Salary");
+
+    await openMenu(user, "Salary");
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Hide from the assistant"]);
   });
 
   it("shows and announces the saved mark, and keeps focus in a menu reopened while saving", async () => {
@@ -252,5 +263,110 @@ describe("PlanPage essential marks", () => {
     expect(setCategoryEssential).toHaveBeenCalledTimes(1);
     finish(categoryFixture({ id: "c1", name: "Groceries" }));
     expect(await screen.findByText(/^Groceries marked as/)).toBeTruthy();
+  });
+});
+
+describe("PlanPage assistant visibility", () => {
+  const withOptional = [...categories, categoryFixture({ id: "c4", name: "Fun", is_discretionary: true })];
+
+  function rowOf(name: string): HTMLElement {
+    const row = screen.getByRole("button", { name: `More actions for ${name}` }).closest("li");
+    expect(row).not.toBeNull();
+    return row as HTMLElement;
+  }
+
+  async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(screen.getByRole("button", { name: `More actions for ${name}` }));
+  }
+
+  it("lists the essential and assistant items on spending categories, in that order", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(withOptional);
+    render(<PlanPage />);
+    await screen.findByText("Fun");
+
+    await openMenu(user, "Fun");
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Mark as essential", "Hide from the assistant"]);
+  });
+
+  it("shows the Show item on a private category and sends is_sensitive_private false", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    vi.mocked(setCategoryPrivate).mockResolvedValue(categoryFixture({ id: "c1", name: "Groceries", is_discretionary: false }));
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Show to the assistant" }));
+
+    expect(setCategoryPrivate).toHaveBeenCalledWith("c1", false);
+    expect(await screen.findByText("Groceries is now visible to the assistant.")).toBeTruthy();
+    expect(screen.queryByText("Private")).toBeNull();
+  });
+
+  it("hides a visible category and shows the Private tag once saved", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(withOptional);
+    vi.mocked(setCategoryPrivate).mockResolvedValue(categoryFixture({ id: "c4", name: "Fun", is_discretionary: true, is_sensitive_private: true }));
+    render(<PlanPage />);
+    await screen.findByText("Fun");
+
+    await openMenu(user, "Fun");
+    await user.click(screen.getByRole("menuitem", { name: "Hide from the assistant" }));
+
+    expect(setCategoryPrivate).toHaveBeenCalledWith("c4", true);
+    expect(await screen.findByText("Fun is now hidden from the assistant.")).toBeTruthy();
+    expect(within(rowOf("Fun")).getByText("Private")).toBeTruthy();
+  });
+
+  it("keeps the old tag and shows the error when the change fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue(categories);
+    vi.mocked(setCategoryPrivate).mockRejectedValue(new Error("offline"));
+    render(<PlanPage />);
+    await screen.findByText("Groceries");
+
+    await openMenu(user, "Groceries");
+    await user.click(screen.getByRole("menuitem", { name: "Show to the assistant" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Could not change this category. Try again.");
+    expect(within(rowOf("Groceries")).getByText("Private")).toBeTruthy();
+  });
+
+  it("sends one request when the assistant item is activated again while it is saving", async () => {
+    const user = userEvent.setup();
+    let finish: (value: Category) => void = () => undefined;
+    vi.mocked(listCategories).mockResolvedValue(withOptional);
+    vi.mocked(setCategoryPrivate).mockReturnValue(
+      new Promise<Category>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<PlanPage />);
+    await screen.findByText("Fun");
+
+    await openMenu(user, "Fun");
+    await user.click(screen.getByRole("menuitem", { name: "Hide from the assistant" }));
+    await openMenu(user, "Fun");
+    await user.click(screen.getByRole("menuitem", { name: "Hide from the assistant" }));
+
+    expect(setCategoryPrivate).toHaveBeenCalledTimes(1);
+    finish(categoryFixture({ id: "c4", name: "Fun", is_discretionary: true, is_sensitive_private: true }));
+    expect(await screen.findByText("Fun is now hidden from the assistant.")).toBeTruthy();
+  });
+
+  it("describes the hide switch in the add dialog with the aggregate-total hint", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCategories).mockResolvedValue([]);
+    render(<PlanPage />);
+
+    await user.click(await screen.findByRole("button", { name: "Add category" }));
+    const dialog = screen.getByRole("dialog", { name: "Add category" });
+    const hide = within(dialog).getByRole("switch", { name: "Hide from the assistant" });
+    expect(hide.getAttribute("aria-describedby")).toBeTruthy();
+    expect(hide.getAttribute("aria-describedby")).toBe(within(dialog).getByText(/combined total/).id);
+    expect(within(dialog).getByText("The assistant sees only one combined total for hidden categories, never their names or transactions.")).toBeTruthy();
   });
 });

@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any
 
 from app.database.session import transaction
-from app.finance import insights, queries
+from app.finance import ai_privacy, insights, queries
 from app.finance import plan_queries as plan
 
 Record = dict[str, Any]
@@ -80,7 +80,9 @@ def _recent_transactions(conn: sqlite3.Connection) -> list[Record]:
         "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
         "LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN merchants m ON m.id = t.merchant_id "
         "WHERE e.status = 'POSTED' AND e.entry_type != 'OPENING_BALANCE' "
-        "AND t.review_status != 'SUPERSEDED' ORDER BY t.transaction_date DESC, t.id DESC LIMIT ?",
+        "AND t.review_status != 'SUPERSEDED' "
+        f"AND t.id NOT IN ({ai_privacy.PRIVATE_TX_IDS_SQL}) "
+        "ORDER BY t.transaction_date DESC, t.id DESC LIMIT ?",
         (RECENT_TRANSACTION_LIMIT,),
     ).fetchall()
     return [
@@ -96,7 +98,7 @@ def _recent_transactions(conn: sqlite3.Connection) -> list[Record]:
     ]
 
 
-def _budget_facts(budget: Record | None) -> Record | None:
+def _budget_facts(budget: Record | None, hidden: frozenset[str]) -> Record | None:
     if budget is None:
         return None
     return {
@@ -109,12 +111,12 @@ def _budget_facts(budget: Record | None) -> Record | None:
                 "limit_minor": c["limit_minor"],
                 "spent_minor": c["spent_minor"],
             }
-            for c in budget["categories"]
+            for c in ai_privacy.without_private(budget["categories"], hidden)
         ],
     }
 
 
-def _bill_facts(conn: sqlite3.Connection, today: date) -> list[Record]:
+def _bill_facts(conn: sqlite3.Connection, today: date, hidden: frozenset[str]) -> list[Record]:
     return [
         {
             "name": _clean_text(r["merchant_name"]),
@@ -124,7 +126,7 @@ def _bill_facts(conn: sqlite3.Connection, today: date) -> list[Record]:
             "next_due_date": r["next_expected_date"],
             "is_mandatory": r["is_mandatory"],
         }
-        for r in plan.list_recurring(conn, today)
+        for r in ai_privacy.without_private_bills(conn, plan.list_recurring(conn, today), hidden)
         if r["is_active"]
     ]
 
@@ -158,7 +160,8 @@ def _account_facts(conn: sqlite3.Connection) -> list[Record]:
 def build_facts(conn: sqlite3.Connection, today: date) -> Record:
     """Snapshot of deterministic engine output; amounts carry both ``*_minor`` and ``*_inr``."""
     dashboard = queries.dashboard_summary(conn, today)
-    summary = insights.spending_summary(conn, today)
+    summary = insights.spending_summary(conn, today, hide_private=True)
+    hidden = ai_privacy.private_category_ids(conn)
     month = summary["month"]
     facts = {
         "as_of": today.isoformat(),
@@ -177,8 +180,8 @@ def build_facts(conn: sqlite3.Connection, today: date) -> Record:
             "trend": summary["trend"],
             "highlights": [h["detail"] for h in summary["highlights"]],
         },
-        "budget": _budget_facts(plan.get_budget(conn, month)),
-        "recurring_bills": _bill_facts(conn, today),
+        "budget": _budget_facts(plan.get_budget(conn, month), hidden),
+        "recurring_bills": _bill_facts(conn, today, hidden),
         "goals": _goal_facts(conn),
         "accounts": _account_facts(conn),
         "recent_transactions": _recent_transactions(conn),

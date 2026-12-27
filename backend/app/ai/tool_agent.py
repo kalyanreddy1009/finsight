@@ -10,6 +10,7 @@ import functools
 import inspect
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
@@ -29,8 +30,9 @@ from app.ai.figure_guard import (
     without_wrong_total,
 )
 from app.ai.ollama_provider import CUT_OFF, INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
-from app.ai.question_hints import with_hints
+from app.ai.question_hints import _EVERYDAY_NAMES, _EVERYDAY_SHOPS, names_in, with_hints
 from app.ai.zero_spend import with_zero_rows
+from app.finance import ai_privacy
 from app.finance.insights import clean_name
 from app.mcp import server as mcp_server
 from app.mcp import tools
@@ -59,6 +61,28 @@ TOOL_RESULT_MAX_CHARS = 12_000
 # Free text the user or a bank supplied. It is cleaned before the model reads it.
 NAME_KEYS = frozenset({"name", "institution", "merchant", "merchant_name", "category", "category_name"})
 UNKNOWN_TOOL = "unknown"
+PRIVATE_CATEGORY_ANSWER = (
+    "{name} is marked private, so I can't see it. You can look it up yourself in Transactions."
+)
+PRIVATE_MERCHANT_ANSWER = (
+    "{name} is in a category you marked private, so I can't see it. "
+    "You can look it up yourself in Transactions."
+)
+PRIVATE_LEFT_OUT = "Transactions in categories you marked private are left out."
+# A search text that only names a date, such as "December 2026" or "20 Dec".
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MONTH = (
+    "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    "|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
+_ISO_TEXT = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})(?:-(?P<day>\d{2}))?")
+_WORD_DATE_TEXT = re.compile(
+    rf"(?:(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\s+)?(?P<month>{_MONTH})"
+    r"(?:\s+(?P<day_after>\d{1,2})(?:st|nd|rd|th)?)?(?:,?\s*(?P<year>\d{4}))?",
+    re.IGNORECASE,
+)
+# What may follow a category name that is also an everyday word.
+_AFTER_NAME = "this|last|next|in|during|from|since|between|over|for|and|or|vs|today|yesterday|category|so"
 UNCONFIRMED_ANSWER = (
     "I could not confirm the figures for that, so I have not guessed. "
     "Try asking about one month, category or account at a time."
@@ -129,6 +153,29 @@ def _clean_names(value: Any) -> Any:
     }
 
 
+def _repeats_the_dates(arguments: Record) -> bool:
+    """Whether the search text only repeats the day or month the date filter already covers. Such a text
+    matches no description. A lone "May" may be a shop, so a month name needs a day or a year with it."""
+    text, start, end = (arguments.get(key) for key in ("text", "start_date", "end_date"))
+    if not all(isinstance(value, str) for value in (text, start, end)):
+        return False
+    match = _ISO_TEXT.fullmatch(text.strip()) or _WORD_DATE_TEXT.fullmatch(text.strip())
+    if match is None:
+        return False
+    found = match.groupdict()
+    month = found["month"].casefold()
+    month_number = int(month) if month.isdigit() else _MONTHS.index(month[:3]) + 1
+    day, year = found["day"] or found.get("day_after"), found["year"]
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if (first.year, first.month) != (last.year, last.month) or first.month != month_number:
+        return False
+    if year is not None and int(year) != first.year:
+        return False
+    if day is not None:
+        return first == last and int(day) == first.day
+    return year is not None
+
+
 def run_tool(
     name: str, arguments: Record, conn: sqlite3.Connection, today: date, question: str = ""
 ) -> Record:
@@ -136,7 +183,10 @@ def run_tool(
     arguments = {**server_defaults(name), **arguments}
     if name in TOOLS_WITH_TODAY:
         arguments = {**arguments, "today": today}
-    payload = with_zero_rows(name, getattr(tools, name)(conn, **arguments), question, conn, today)
+    payload = getattr(tools, name)(conn, **arguments)
+    if name == "list_transactions" and not payload["total"] and _repeats_the_dates(arguments):
+        payload = tools.list_transactions(conn, **{**arguments, "text": None})
+    payload = with_zero_rows(name, payload, question, conn, today)
     return add_rupee_fields(_clean_names(payload))
 
 
@@ -295,6 +345,117 @@ def _merchant_names(conn: sqlite3.Connection) -> list[str]:
     return [row[0] for row in conn.execute("SELECT canonical_name FROM merchants ORDER BY canonical_name")]
 
 
+@dataclass(frozen=True)
+class _Names:
+    """Category and merchant names, read once per question. The private ones are casefolded."""
+
+    categories: dict[str, str]
+    merchants: list[str]
+    private: frozenset[str]
+    hidden: frozenset[str]
+
+
+def _names(conn: sqlite3.Connection) -> _Names:
+    """A name shared with a private category or a hidden merchant counts as private."""
+    rows = conn.execute("SELECT name FROM categories WHERE is_sensitive_private = 1")
+    private = frozenset(row[0].casefold() for row in rows)
+    hidden = ai_privacy.hidden_merchants(conn).values() if private else ()
+    return _Names(
+        _category_ids(conn), _merchant_names(conn), private, frozenset(name.casefold() for name in hidden)
+    )
+
+
+def _asks_about(question: str, name: str) -> bool:
+    """Whether the question uses a name as a category, such as "spent on Personal" or "Personal budget".
+
+    names_in skips everyday words, because "my personal loan" does not ask about a category Personal.
+    """
+    word = re.escape(name)
+    ends = rf"\s*(?:$|[?.,!;]|\b(?:{_AFTER_NAME})\b)"
+    before = rf"\b(?:on|in|for|to|under|category)\s+(?:my\s+|the\s+)?{word}(?={ends})"
+    after = rf"(?<!\w){word}\s+(?:category|spend\w*|expenses?|budget|bills?|transactions?)\b"
+    hindi = rf"(?<!\w){word}\s+(?:ka|ke|ki|pe|par|mein|me)\s+(?:kharch\w*|kitn\w*)"
+    return re.search(f"{before}|{after}|{hindi}", question, re.IGNORECASE) is not None
+
+
+def _private_answer(question: str, names: _Names) -> str | None:
+    """The fixed answer when the question names something private, so the model is not asked at all."""
+    if not names.private:
+        return None
+    shops = [name for name in names.merchants if name.casefold() not in _EVERYDAY_SHOPS]
+    named = names_in(question, {*names.categories, *shops})
+    everyday = [name for name in names.categories if name.casefold() in _EVERYDAY_NAMES]
+    named += [name for name in everyday if _asks_about(question, name)]
+    for private, template in (
+        (names.private, PRIVATE_CATEGORY_ANSWER),
+        (names.hidden, PRIVATE_MERCHANT_ANSWER),
+    ):
+        found = sorted(name for name in named if name.casefold() in private)
+        if found:
+            return template.format(name=clean_name(found[0]))
+    return None
+
+
+def _open_history(history: Sequence[Record], names: _Names) -> Sequence[Record]:
+    """The history without each question and answer that names something private: an answer may be older
+    than the mark."""
+    dropped: set[int] = set()
+    for index, turn in enumerate(history):
+        if _private_answer(str(turn["content"]), names) is None:
+            continue
+        dropped.add(index)
+        other = index + 1 if turn["role"] == "user" else index - 1
+        if 0 <= other < len(history) and history[other]["role"] != turn["role"]:
+            dropped.add(other)
+    return [turn for index, turn in enumerate(history) if index not in dropped]
+
+
+def _hinted(question: str, today: date, names: _Names) -> str:
+    """The question with its hints, which never carry a private or hidden name."""
+    categories = {n: i for n, i in names.categories.items() if n.casefold() not in names.private}
+    merchants = [n for n in names.merchants if n.casefold() not in names.hidden]
+    return with_hints(question, today, categories, merchants)
+
+
+def _day(value: Any) -> str:
+    day = date.fromisoformat(value)
+    return f"{day.day} {day:%B %Y}"
+
+
+def _filters_exist(conn: sqlite3.Connection, searched: Record) -> bool:
+    """Whether the category and account searched are real. A made-up id finds nothing, which says nothing."""
+    for key, query in (
+        ("category_id", "SELECT 1 FROM categories WHERE id = ?"),
+        ("account_id", "SELECT 1 FROM accounts WHERE id = ?"),
+    ):
+        if searched.get(key) is not None and conn.execute(query, (searched[key],)).fetchone() is None:
+            return False
+    return True
+
+
+def _nothing_found(conn: sqlite3.Connection, outcomes: Sequence[CallOutcome]) -> str | None:
+    """The answer when the model looked for transactions first and every such listing was empty. The small
+    model often says nothing then. It names what was searched, which may not be quite what was asked."""
+    listings = [outcome for outcome in outcomes if outcome.name == "list_transactions"]
+    if not listings or outcomes[0] is not listings[0] or not all(outcome.valid for outcome in listings):
+        return None
+    payloads = [json.loads(outcome.result) for outcome in listings]
+    if any(payload["total"] for payload in payloads):
+        return None
+    searched = listings[0].arguments or {}
+    if not _filters_exist(conn, searched):
+        return None
+    parts = ["I found no transactions"]
+    words = [searched.get("merchant"), None if _repeats_the_dates(searched) else searched.get("text")]
+    parts += [f'matching "{clean_name(word)}"' for word in words if word]
+    parts += [f"in that {key}" for key in ("category", "account") if searched.get(f"{key}_id")]
+    start, end = searched.get("start_date"), searched.get("end_date")
+    if start and end:
+        parts.append(f"on {_day(start)}" if start == end else f"from {_day(start)} to {_day(end)}")
+    answer = " ".join(parts) + "."
+    return f"{answer} {PRIVATE_LEFT_OUT}" if "private_note" in payloads[0] else answer
+
+
 def tool_dialogue(
     conn: sqlite3.Connection,
     today: date,
@@ -308,10 +469,16 @@ def tool_dialogue(
     The app and the eval script both drive this, so what is scored is what ships. Up to MAX_TOOL_ROUNDS
     rounds of tool calls are followed by one request with no tools offered. An answer whose figures the
     lookups do not support is retried once. If that fails, the wrong part is left out where the rest can
-    stand without it, else the answer is withheld.
+    stand without it, else the answer is withheld. A question naming something marked private is answered
+    at once, with no request to the model.
     """
+    names = _names(conn)
+    blocked = _private_answer(question, names)
+    if blocked is not None:
+        return DialogueResult(blocked, ())
+    history = _open_history(history, names)
     tool_names = frozenset(spec["function"]["name"] for spec in specs)
-    asked = with_hints(question, today, _category_ids(conn), _merchant_names(conn))
+    asked = _hinted(question, today, names)
     messages: list[Record] = [
         {"role": "system", "content": system_prompt.format(today=today.isoformat())},
         *history,
@@ -331,6 +498,8 @@ def tool_dialogue(
     answer = _message_text(message).strip()
     if looks_like_bad_call(answer, tool_names):
         return DialogueResult("", tuple(outcomes), bad_call=True)
+    if not answer and (nothing := _nothing_found(conn, outcomes)) is not None:
+        return DialogueResult(nothing, tuple(outcomes))
     evidence = _evidence(question, history, outcomes)
     settled = _settled(message, evidence)
     if settled is not None:

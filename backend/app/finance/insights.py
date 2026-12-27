@@ -10,6 +10,7 @@ import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
+from app.finance import ai_privacy
 from app.finance import plan_queries as plan
 from app.finance.due_dates import effective_bills
 
@@ -254,7 +255,7 @@ def _budget_item(label: str, spent: int, limit: int, alert_pct: int) -> Record |
     return None
 
 
-def _budget_highlights(conn: sqlite3.Connection, month: str) -> list[Record]:
+def _budget_highlights(conn: sqlite3.Connection, month: str, hidden: frozenset[str]) -> list[Record]:
     budget = plan.get_budget(conn, month)
     if budget is None:
         return []
@@ -271,16 +272,16 @@ def _budget_highlights(conn: sqlite3.Connection, month: str) -> list[Record]:
             c["limit_minor"],
             c["alert_threshold_pct"],
         )
-        for c in budget["categories"]
+        for c in ai_privacy.without_private(budget["categories"], hidden)
     ]
     return [c for c in candidates if c is not None]
 
 
-def _bill_highlights(conn: sqlite3.Connection, today: date) -> list[Record]:
+def _bill_highlights(conn: sqlite3.Connection, today: date, hidden: frozenset[str]) -> list[Record]:
     lo, hi = today.isoformat(), (today + timedelta(days=BILL_DUE_DAYS)).isoformat()
     bills = [
         bill
-        for bill in effective_bills(conn, today)
+        for bill in ai_privacy.without_private_bills(conn, effective_bills(conn, today), hidden)
         if bill["is_active"] and lo <= bill["next_expected_date"] <= hi
     ]
     found = []
@@ -312,7 +313,10 @@ def _rank(items: list[Record]) -> list[Record]:
 # ----------------------------------------------------------------- summary
 
 
-def spending_summary(conn: sqlite3.Connection, today: date, months: int = DEFAULT_MONTHS) -> Record:
+def spending_summary(
+    conn: sqlite3.Connection, today: date, months: int = DEFAULT_MONTHS, *, hide_private: bool = False
+) -> Record:
+    """``hide_private`` is for what an AI model reads. The owner's own screens leave it off."""
     if isinstance(months, bool) or not isinstance(months, int) or not 1 <= months <= MAX_MONTHS:
         raise ValueError(f"months must be between 1 and {MAX_MONTHS}")
     first = today.replace(day=1)
@@ -330,11 +334,13 @@ def spending_summary(conn: sqlite3.Connection, today: date, months: int = DEFAUL
     cutoff = previous_cutoff(today)
     previous_to_date = _flows(conn, previous_first, cutoff).get(previous_first.strftime("%Y-%m"), (0, 0))[1]
     categories = _categories(conn, first, next_first, previous_first, cutoff, expense)
+    hidden = ai_privacy.private_category_ids(conn) if hide_private else frozenset()
+    categories = ai_privacy.merge_private_categories(categories, hidden, expense)
 
     if _has_posted_activity(conn, first, next_first):
         found = _spending_highlights(expense, previous_to_date, categories)
-        found += _budget_highlights(conn, first.strftime("%Y-%m"))
-        found += _bill_highlights(conn, today)
+        found += _budget_highlights(conn, first.strftime("%Y-%m"), hidden)
+        found += _bill_highlights(conn, today, hidden)
         highlights = _rank(found)
     else:
         highlights = [

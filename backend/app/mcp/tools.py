@@ -14,7 +14,7 @@ from datetime import date
 from typing import Any
 
 from app.api.v1.tax import SECTION_LIMITS_MINOR
-from app.finance import insights, queries
+from app.finance import ai_privacy, insights, queries
 from app.finance import plan_queries as plan
 
 Record = dict[str, Any]
@@ -120,13 +120,15 @@ def monthly_summary(conn: sqlite3.Connection, month: str | None, today: date) ->
     is_current = first == today.replace(day=1)
     as_of = today if is_current else _month_end(first)
     payload: Record = {"currency": CURRENCY, "is_current_month": is_current}
-    payload.update(insights.spending_summary(conn, as_of))
+    payload.update(insights.spending_summary(conn, as_of, hide_private=True))
+    private = ai_privacy.private_category_ids(conn)
     if is_current:
         dashboard = queries.dashboard_summary(conn, today)
         payload.update({key: dashboard[key] for key in LIVE_KEYS})
+        payload["upcoming_bills"] = ai_privacy.without_private_bills(conn, payload["upcoming_bills"], private)
     else:
         payload.update(dict.fromkeys(LIVE_KEYS))
-    return payload
+    return ai_privacy.with_note(payload, private)
 
 
 # ----------------------------------------------------------- transactions
@@ -196,6 +198,9 @@ def list_transactions(
             f"(t.clean_description LIKE ? ESCAPE '{_ESCAPE}' OR t.description LIKE ? ESCAPE '{_ESCAPE}')"
         )
         params += [pattern, pattern]
+    private = ai_privacy.private_category_ids(conn)
+    if private:
+        clauses.append(f"t.id NOT IN ({ai_privacy.PRIVATE_TX_IDS_SQL})")
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     total = conn.execute(
         f"SELECT COUNT(*) FROM transactions t LEFT JOIN merchants m ON m.id = t.merchant_id{where}",
@@ -205,13 +210,14 @@ def list_transactions(
         f"{_TX_SELECT}{where} ORDER BY t.transaction_date DESC, t.id DESC LIMIT ? OFFSET ?",
         (*params, limit, offset),
     ).fetchall()
-    return {
+    payload = {
         "currency": CURRENCY,
         "items": [_transaction_item(r) for r in rows],
         "total": int(total),
         "limit": limit,
         "offset": offset,
     }
+    return ai_privacy.with_note(payload, private)
 
 
 # -------------------------------------------------------- spending by period
@@ -239,7 +245,11 @@ _MERCHANT_TOTALS_SQL = (
     "THEN via_reversed_refund.merchant_id ELSE via_reversal.merchant_id END, via_adjustment.merchant_id, "
     "CASE WHEN own.linked_transaction_id IS NOT NULL THEN via_refund.merchant_id "
     "ELSE own.merchant_id END) AS merchant_id, "
-    "l.signed_amount_minor AS amount_minor "
+    # The transaction that decides the merchant above, so that a private one takes its line with it.
+    "COALESCE(CASE WHEN via_reversal.linked_transaction_id IS NOT NULL "
+    "THEN via_reversed_refund.id ELSE via_reversal.id END, via_adjustment.id, "
+    "CASE WHEN own.linked_transaction_id IS NOT NULL THEN via_refund.id ELSE own.id END) AS owner_id, "
+    "l.account_id, l.signed_amount_minor AS amount_minor "
     "FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
     "JOIN accounts a ON a.id = l.account_id "
     "LEFT JOIN transactions own ON own.journal_entry_id = e.id "
@@ -248,11 +258,17 @@ _MERCHANT_TOTALS_SQL = (
     "LEFT JOIN transactions via_reversed_refund "
     "ON via_reversed_refund.id = via_reversal.linked_transaction_id "
     "LEFT JOIN transactions via_adjustment ON via_adjustment.id = e.adjusts_transaction_id "
-    "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date BETWEEN ? AND ?) "
-    "SELECT owned.merchant_id, m.canonical_name AS merchant, SUM(owned.amount_minor) AS spent_minor "
-    "FROM owned LEFT JOIN merchants m ON m.id = owned.merchant_id "
-    "GROUP BY owned.merchant_id, m.canonical_name HAVING SUM(owned.amount_minor) > 0 "
-    "ORDER BY spent_minor DESC, merchant, owned.merchant_id LIMIT ?"
+    "WHERE e.status = 'POSTED' AND a.account_class = 'EXPENSE' AND e.entry_date BETWEEN ? AND ?), "
+    "marked AS (SELECT merchant_id, amount_minor, "
+    f"COALESCE(account_id IN ({ai_privacy.PRIVATE_LEDGER_IDS_SQL}) "
+    f"OR owner_id IN ({ai_privacy.PRIVATE_TX_IDS_SQL}), 0) AS hidden FROM owned), "
+    "shown AS (SELECT CASE WHEN hidden THEN NULL ELSE merchant_id END AS merchant_id, hidden, "
+    "amount_minor FROM marked) "
+    "SELECT shown.merchant_id, m.canonical_name AS merchant, shown.hidden, "
+    "SUM(shown.amount_minor) AS spent_minor "
+    "FROM shown LEFT JOIN merchants m ON m.id = shown.merchant_id "
+    "GROUP BY shown.hidden, shown.merchant_id, m.canonical_name HAVING SUM(shown.amount_minor) > 0 "
+    "ORDER BY spent_minor DESC, merchant, shown.merchant_id LIMIT ?"
 )
 
 
@@ -276,13 +292,15 @@ def spending_by_category(conn: sqlite3.Connection, start_date: Any, end_date: An
         for r in rows
     ]
     categories.sort(key=lambda c: (-c["spent_minor"], c["name"], c["category_id"]))
-    return {
+    private = ai_privacy.private_category_ids(conn)
+    payload = {
         "currency": CURRENCY,
         "start_date": first.isoformat(),
         "end_date": last.isoformat(),
         "total_expense_minor": total,
-        "categories": categories,
+        "categories": ai_privacy.merge_private_categories(categories, private, total),
     }
+    return ai_privacy.with_note(payload, private)
 
 
 def spending_by_merchant(
@@ -303,12 +321,12 @@ def spending_by_merchant(
     items = [
         {
             "merchant_id": r["merchant_id"],
-            "merchant": _clean(r["merchant"]) or None,
+            "merchant": ai_privacy.PRIVATE_NAME if r["hidden"] else _clean(r["merchant"]) or None,
             "spent_minor": int(r["spent_minor"]),
         }
         for r in rows[:bounded]
     ]
-    return {
+    payload = {
         "currency": CURRENCY,
         "start_date": first.isoformat(),
         "end_date": last.isoformat(),
@@ -317,6 +335,7 @@ def spending_by_merchant(
         "truncated": len(rows) > bounded,
         "items": items,
     }
+    return ai_privacy.with_note(payload, ai_privacy.private_category_ids(conn))
 
 
 # ------------------------------------------------------- accounts and plans
@@ -327,12 +346,18 @@ def accounts_and_balances(conn: sqlite3.Connection) -> Record:
 
 
 def bills(conn: sqlite3.Connection, today: date) -> Record:
-    return {"currency": CURRENCY, "items": plan.list_recurring(conn, today)}
+    private = ai_privacy.private_category_ids(conn)
+    items = ai_privacy.without_private_bills(conn, plan.list_recurring(conn, today), private)
+    return ai_privacy.with_note({"currency": CURRENCY, "items": items}, private)
 
 
 def budgets(conn: sqlite3.Connection, month: str | None, today: date) -> Record:
     key = (_parse_month(month) if month is not None else today.replace(day=1)).strftime("%Y-%m")
-    return {"currency": CURRENCY, "month": key, "budget": plan.get_budget(conn, key)}
+    private = ai_privacy.private_category_ids(conn)
+    budget = plan.get_budget(conn, key)
+    if budget is not None:
+        budget = {**budget, "categories": ai_privacy.without_private(budget["categories"], private)}
+    return ai_privacy.with_note({"currency": CURRENCY, "month": key, "budget": budget}, private)
 
 
 def goals(conn: sqlite3.Connection) -> Record:
@@ -374,8 +399,11 @@ def search_merchants(conn: sqlite3.Connection, query: Any, limit: Any = MERCHANT
     """Merchants whose name contains the query, case-insensitively. Returns only id and name."""
     text = _text(query, "query")
     bounded = _bounded_int(limit, "limit", 1, MERCHANT_MAX_LIMIT)
-    rows = conn.execute(_MERCHANT_SEARCH_SQL, (_contains_pattern(text), bounded)).fetchall()
-    return {
-        "items": [{"merchant_id": r["id"], "name": _clean(r["canonical_name"])} for r in rows],
-        "limit": bounded,
-    }
+    private = ai_privacy.private_category_ids(conn)
+    hidden = ai_privacy.hidden_merchants(conn) if private else {}
+    # Hidden ones are dropped before the limit, so they do not shorten the result.
+    rows = conn.execute(_MERCHANT_SEARCH_SQL, (_contains_pattern(text), bounded + len(hidden))).fetchall()
+    items = [
+        {"merchant_id": r["id"], "name": _clean(r["canonical_name"])} for r in rows if r["id"] not in hidden
+    ]
+    return ai_privacy.with_note({"items": items[:bounded], "limit": bounded}, private)

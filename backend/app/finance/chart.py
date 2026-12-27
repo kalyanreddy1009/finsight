@@ -116,10 +116,25 @@ def create_category(
     return category_id, ledger_account_id
 
 
-def set_category_discretionary(conn: sqlite3.Connection, category_id: str, is_discretionary: bool) -> None:
-    """Set is_discretionary: False marks essential, True optional. Callers check the category first."""
+def set_category_flags(
+    conn: sqlite3.Connection,
+    category_id: str,
+    *,
+    is_discretionary: bool | None = None,
+    is_sensitive_private: bool | None = None,
+) -> None:
+    """Set the given flags in one transaction; None leaves a flag as it is. Callers check the category first.
+
+    is_discretionary False marks essential, True optional.
+    """
     with transaction(conn):
-        conn.execute(
-            "UPDATE categories SET is_discretionary = ? WHERE id = ?",
-            (int(is_discretionary), category_id),
-        )
+        if is_discretionary is not None:
+            conn.execute(
+                "UPDATE categories SET is_discretionary = ? WHERE id = ?",
+                (int(is_discretionary), category_id),
+            )
+        if is_sensitive_private is not None:
+            conn.execute(
+                "UPDATE categories SET is_sensitive_private = ? WHERE id = ?",
+                (int(is_sensitive_private), category_id),
+            )

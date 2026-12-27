@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
-import { setCategoryEssential } from "../../api/categories";
+import { setCategoryEssential, setCategoryPrivate } from "../../api/categories";
 import type { Category } from "../../api/types";
 import { Button } from "../../components/Button";
-import { Menu } from "../../components/Menu";
+import { Menu, type MenuItem } from "../../components/Menu";
 import { categoryMetaFor } from "./categoryLabels";
 
 interface CategoriesSectionProps {
@@ -53,21 +53,20 @@ export function CategoriesSection({ categories, onAdd, onChanged }: CategoriesSe
   );
 }
 
-// Only the owner's own spending categories can change their essential mark. Built-in and income rows get no menu.
-function canChangeMark(category: Category): boolean {
-  return category.category_type === "EXPENSE" && !category.is_system_category;
+// Built-in categories get no menu. Income and spending categories can be hidden from the assistant; only spending
+// categories can also change their essential mark.
+function hasMenu(category: Category): boolean {
+  return !category.is_system_category;
 }
 
-function CategoryRow({ category, onChanged }: { category: Category; onChanged: (changed: Category) => void }) {
+// Runs one change at a time per row. A ref blocks a second send before the disabled state has rendered.
+function useCategoryChange(onChanged: (changed: Category) => void) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  // A ref blocks a second send before the disabled state has rendered.
   const savingRef = useRef(false);
-  const meta = categoryMetaFor(category);
-  const essential = !category.is_discretionary;
 
-  async function changeMark() {
+  async function save(change: () => Promise<Category>, message: string) {
     if (savingRef.current) {
       return;
     }
@@ -76,8 +75,8 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
     setFailed(false);
     setAnnouncement("");
     try {
-      onChanged(await setCategoryEssential(category.id, !essential));
-      setAnnouncement(`${category.name} marked as ${essential ? "optional" : "essential"}.`);
+      onChanged(await change());
+      setAnnouncement(message);
     } catch {
       setFailed(true);
     } finally {
@@ -85,6 +84,35 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
       setSaving(false);
     }
   }
+
+  return { saving, failed, announcement, save };
+}
+
+function CategoryRow({ category, onChanged }: { category: Category; onChanged: (changed: Category) => void }) {
+  const { saving, failed, announcement, save } = useCategoryChange(onChanged);
+  const meta = categoryMetaFor(category);
+  const essential = !category.is_discretionary;
+  const essentialMessage = `${category.name} marked as ${essential ? "optional" : "essential"}.`;
+  const privateMessage = category.is_sensitive_private
+    ? `${category.name} is now visible to the assistant.`
+    : `${category.name} is now hidden from the assistant.`;
+
+  const items: MenuItem[] = [
+    {
+      id: "essential-mark",
+      label: essential ? "Mark as optional" : "Mark as essential",
+      onSelect: () => void save(() => setCategoryEssential(category.id, !essential), essentialMessage),
+      disabled: saving,
+    },
+    {
+      id: "assistant-visibility",
+      label: category.is_sensitive_private ? "Show to the assistant" : "Hide from the assistant",
+      onSelect: () =>
+        void save(() => setCategoryPrivate(category.id, !category.is_sensitive_private), privateMessage),
+      disabled: saving,
+    },
+  ];
+  const rowItems = category.category_type === "EXPENSE" ? items : items.slice(1);
 
   return (
     <li className="plan-category-row">
@@ -105,23 +133,13 @@ function CategoryRow({ category, onChanged }: { category: Category; onChanged: (
           ))}
         </div>
       ) : null}
-      {canChangeMark(category) ? (
+      {hasMenu(category) ? (
         <span className="visually-hidden" role="status">
           {announcement}
         </span>
       ) : null}
-      {canChangeMark(category) ? (
-        <Menu
-          label={`More actions for ${category.name}`}
-          items={[
-            {
-              id: "essential-mark",
-              label: essential ? "Mark as optional" : "Mark as essential",
-              onSelect: () => void changeMark(),
-              disabled: saving,
-            },
-          ]}
-        />
+      {hasMenu(category) ? (
+        <Menu label={`More actions for ${category.name}`} items={rowItems} />
       ) : null}
     </li>
   );

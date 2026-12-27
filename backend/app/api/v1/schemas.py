@@ -13,6 +13,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    model_validator,
 )
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -98,7 +99,14 @@ class CategoryIn(Body):
 
 
 class CategoryPatchIn(Body):
-    is_discretionary: StrictBool
+    is_discretionary: StrictBool | None = None
+    is_sensitive_private: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "CategoryPatchIn":
+        if not self.model_fields_set or any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Give is_discretionary or is_sensitive_private as true or false.")
+        return self
 
 
 class SplitShareIn(Body):
