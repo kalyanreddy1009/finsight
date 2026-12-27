@@ -156,3 +156,39 @@ def test_other_questions_about_shops_are_unchanged(question: str) -> None:
 )
 def test_a_shop_named_like_an_everyday_word_adds_nothing(question: str) -> None:
     assert "spending_by_merchant" not in with_hints(question, TODAY, {}, ["More", "Total", "Max"])
+
+
+@pytest.mark.parametrize(
+    ("question", "day"),
+    [
+        ("List my transactions on 20 June 2026", "20 June 2026 = 2026-06-20 to 2026-06-20"),
+        ("What did I spend on Jun 20?", "Jun 20 = 2026-06-20 to 2026-06-20"),
+        ("spent on the 5th of March, 2025", "5th of March, 2025 = 2025-03-05 to 2025-03-05"),
+        ("10 sept 2025 ko kitna kharch hua", "10 sept 2025 = 2025-09-10 to 2025-09-10"),
+    ],
+)
+def test_a_single_day_gets_its_exact_date(question: str, day: str) -> None:
+    assert f"(Dates: {day})" in with_hints(question, TODAY, CATEGORIES)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Spending since 20 May 2026",
+        "Spending from 1 May 2026 to 20 May 2026",
+        "Spending 1-20 May 2026",
+        "What was 3 May and 4 May spending?",
+        "Which bills are due on 30 June?",
+        "Transactions on 31 February 2026",
+        "Spent on 20 May last year",
+        "What did I spend on 3 and 4 May?",
+        "What did I spend on 3rd, 4th May?",
+        "20 May onwards spending",
+        "In May 5 biggest expenses",
+        "I paid 20 marks",
+        "Did I spend at Decathlon 20 times?",
+        "Top 5 marketing purchases",
+    ],
+)
+def test_periods_coming_days_and_ordinary_words_are_not_a_single_day(question: str) -> None:
+    assert "(Dates: " not in with_hints(question, TODAY, CATEGORIES)

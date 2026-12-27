@@ -28,6 +28,11 @@ _QUALIFIED_RE = re.compile(
     re.IGNORECASE,
 )
 _MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+# Whole month names and their usual short forms only: "marks" and "Decathlon" are not months.
+_MONTH_NAME = (
+    "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    "|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
 # A month name or a year later in the question, but not an amount such as "above 2020 rupees".
 _YEAR_RE = re.compile(
     rf"\bin (?:{_MONTHS})[a-z]*\b"
@@ -42,6 +47,22 @@ _NEXT_DAYS_RE = re.compile(
 # The model ends every February on the 28th.
 _FEBRUARY_RE = re.compile(
     r"\bfeb(?:ruary)?\s+(?P<year>20\d\d)\b|\b(?P<iso_year>20\d\d)-02\b(?!-)", re.IGNORECASE
+)
+_DAY = r"(?P<{0}>\d{{1,2}})(?:st|nd|rd|th)?"
+# One exact day, as in "20 December 2026" or "Dec 20". The model asks for the whole month instead.
+_ONE_DAY_RE = re.compile(
+    rf"\b(?:{_DAY.format('day')}(?:\s+of)?\s+(?P<month>{_MONTH_NAME})|"
+    rf"(?P<month_first>{_MONTH_NAME})\s+{_DAY.format('day_after')})\b(?:,?\s+(?P<year>20\d\d)\b)?",
+    re.IGNORECASE,
+)
+# "Since 20 December", "1 to 20 December", "3 and 4 May" and "20 June last year" are not that one day.
+_NOT_ONE_DAY_RE = re.compile(
+    r"\b(?:since|from|after|before|until|till|to|between|by|through|onwards?|"
+    r"last|next|previous|se|tak|ke baad)\b"
+    r"|\d(?:st|nd|rd|th)?\s*(?:[-–,&]|\b(?:and|or|aur|ya)\b)\s*\d{1,2}(?:st|nd|rd|th)?\b"
+    # "In June 5 biggest expenses" counts five expenses.
+    rf"|\bin\s+(?:{_MONTH_NAME})\s+\d{{1,2}}\b",
+    re.IGNORECASE,
 )
 _LISTING_RE = re.compile(
     r"\b(?:trans?actions?|purchases?|entries|list|stuff|len[ -]?den)\b|\bwale\s+\d", re.IGNORECASE
@@ -118,6 +139,22 @@ def _next_hint(match: re.Match[str], today: date) -> str:
     return f"{match.group(0)} = {today.isoformat()} to {end.isoformat()}"
 
 
+def _one_day_hint(question: str, today: date) -> str | None:
+    """The bounds of the single day a question names. A day with no year is this year's, once it has come."""
+    found = list(_ONE_DAY_RE.finditer(question))
+    if len(found) != 1 or _NOT_ONE_DAY_RE.search(question) is not None:
+        return None
+    match = found[0]
+    month = _MONTHS.split("|").index((match["month"] or match["month_first"]).lower()[:3]) + 1
+    try:
+        day = date(int(match["year"] or today.year), month, int(match["day"] or match["day_after"]))
+    except ValueError:
+        return None  # 31 February
+    if match["year"] is None and day > today:
+        return None
+    return f"{match.group(0)} = {day.isoformat()} to {day.isoformat()}"
+
+
 def _date_hints(question: str, today: date) -> list[str]:
     hints: list[str] = []
     months = _LAST_MONTHS_RE.search(question)
@@ -137,6 +174,9 @@ def _date_hints(question: str, today: date) -> list[str]:
         leap_year = int(leap.group("year") or leap.group("iso_year"))
         if isleap(leap_year):
             hints.append(f"{leap.group(0)} = {leap_year}-02-01 to {leap_year}-02-29")
+    one_day = _one_day_hint(question, today)
+    if one_day is not None:
+        hints.append(one_day)
     return hints
 
 

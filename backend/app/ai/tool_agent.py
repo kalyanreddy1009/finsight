@@ -30,7 +30,14 @@ from app.ai.figure_guard import (
     without_wrong_total,
 )
 from app.ai.ollama_provider import CUT_OFF, INVALID_RESPONSE, TIMEOUT, OllamaError, OllamaProvider
-from app.ai.question_hints import _EVERYDAY_NAMES, _EVERYDAY_SHOPS, names_in, with_hints
+from app.ai.question_hints import (
+    _EVERYDAY_NAMES,
+    _EVERYDAY_SHOPS,
+    _MONTH_NAME,
+    _MONTHS,
+    names_in,
+    with_hints,
+)
 from app.ai.zero_spend import with_zero_rows
 from app.finance import ai_privacy
 from app.finance.insights import clean_name
@@ -70,14 +77,9 @@ PRIVATE_MERCHANT_ANSWER = (
 )
 PRIVATE_LEFT_OUT = "Transactions in categories you marked private are left out."
 # A search text that only names a date, such as "December 2026" or "20 Dec".
-_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-_MONTH = (
-    "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
-    "|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
-)
 _ISO_TEXT = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})(?:-(?P<day>\d{2}))?")
 _WORD_DATE_TEXT = re.compile(
-    rf"(?:(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\s+)?(?P<month>{_MONTH})"
+    rf"(?:(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\s+)?(?P<month>{_MONTH_NAME})"
     r"(?:\s+(?P<day_after>\d{1,2})(?:st|nd|rd|th)?)?(?:,?\s*(?P<year>\d{4}))?",
     re.IGNORECASE,
 )
@@ -164,7 +166,7 @@ def _repeats_the_dates(arguments: Record) -> bool:
         return False
     found = match.groupdict()
     month = found["month"].casefold()
-    month_number = int(month) if month.isdigit() else _MONTHS.index(month[:3]) + 1
+    month_number = int(month) if month.isdigit() else _MONTHS.split("|").index(month[:3]) + 1
     day, year = found["day"] or found.get("day_after"), found["year"]
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     if (first.year, first.month) != (last.year, last.month) or first.month != month_number:
