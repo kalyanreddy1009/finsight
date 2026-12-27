@@ -48,7 +48,15 @@ export interface TransferBody extends TransactionBodyBase {
   to_account_id: string;
 }
 
-export type NewTransactionBody = ExpenseBody | IncomeBody | TransferBody;
+// A refund of an expense. The server caps amount_minor at the refundable amount and de-duplicates by Idempotency-Key.
+export interface RefundBody extends TransactionBodyBase {
+  kind: "refund";
+  account_id: string;
+  original_transaction_id: string;
+  is_provisional: boolean;
+}
+
+export type NewTransactionBody = ExpenseBody | IncomeBody | TransferBody | RefundBody;
 
 // One person in a PATCH. id present edits that person in place; a person left out of the list is removed.
 export interface SplitEditBody extends SplitShareBody {
@@ -117,6 +125,17 @@ export async function reverseTransaction(id: string, idempotencyKey: string): Pr
   const { data } = await request<Transaction>("POST", `/transactions/${encodeURIComponent(id)}/reverse`, {
     idempotencyKey,
   });
+  return data;
+}
+
+// GET /transactions/{id}/refunds: what has been refunded on an expense and what can still be refunded.
+export interface RefundSummary {
+  refunded_minor: number;
+  refundable_minor: number;
+}
+
+export async function getRefundSummary(id: string): Promise<RefundSummary> {
+  const { data } = await request<RefundSummary>("GET", `/transactions/${encodeURIComponent(id)}/refunds`);
   return data;
 }
 

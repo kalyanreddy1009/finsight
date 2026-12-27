@@ -177,6 +177,15 @@ def _check_split_edits(specs: tuple[SplitShareSpec, ...], existing: dict[str, sq
         raise ValueError("Someone who has already paid you back cannot be removed.")
 
 
+def _is_refundable(original: sqlite3.Row) -> bool:
+    return (
+        original["entry_type"] in _EXPENSE_ENTRY_TYPES
+        and original["transaction_type"] == "EXPENSE"
+        and original["counterparty_class"] == "EXPENSE"
+        and original["review_status"] != "SUPERSEDED"
+    )
+
+
 class LedgerService:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
@@ -444,7 +453,7 @@ class LedgerService:
 
         def build() -> PostingPlan:
             self._require_funding_account(dest_account_id)
-            original = self._refundable_original(original_transaction_id, amount_minor)
+            original = self._refundable_original(original_transaction_id, amount_minor, tx_date)
             expense_account = original["counterparty_account_id"]
             return PostingPlan(
                 entry_type="REFUND",
@@ -532,6 +541,25 @@ class LedgerService:
             lambda: self._build_reversal(journal_entry_id, entry_date, idempotency_key),
             identity,
         )
+
+    def reversal_date(self, transaction_id: str) -> date:
+        """The default date of a reversal: the transaction's own month, so an old mistake leaves the figures
+        of the month it was in and does not lower this month's spending."""
+        row = self.conn.execute(
+            "SELECT transaction_date FROM transactions WHERE id = ?", (transaction_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown transaction.")
+        return self._adjustment_date(transaction_id, row["transaction_date"])
+
+    def refund_summary(self, transaction_id: str) -> dict[str, int] | None:
+        """What was refunded of a transaction and what still can be. None when it does not exist."""
+        original = self._refund_source(transaction_id)
+        if original is None:
+            return None
+        refunded = self._refunded_minor(transaction_id)
+        left = original["user_share_minor"] - refunded if _is_refundable(original) else 0
+        return {"refunded_minor": refunded, "refundable_minor": left}
 
     def recategorize(self, transaction_id: str, new_category_id: str, idempotency_key: str) -> str:
         """Move the user's share of an EXPENSE/INCOME transaction to another category.
@@ -922,31 +950,33 @@ class LedgerService:
             raise ValueError(f"Category must be of type {expected_type}.")
         return row["ledger_account_id"]
 
-    def _refundable_original(self, transaction_id: str, amount_minor: int) -> sqlite3.Row:
-        original = self.conn.execute(
+    def _refund_source(self, transaction_id: str) -> sqlite3.Row | None:
+        return self.conn.execute(
             "SELECT t.id, t.counterparty_account_id, t.category_id, t.user_share_minor, t.review_status, "
-            "t.transaction_type, e.entry_type, a.account_class AS counterparty_class "
+            "t.transaction_type, t.transaction_date, e.entry_type, a.account_class AS counterparty_class "
             "FROM transactions t JOIN journal_entries e ON e.id = t.journal_entry_id "
             "JOIN accounts a ON a.id = t.counterparty_account_id WHERE t.id = ?",
             (transaction_id,),
         ).fetchone()
-        if original is None:
-            raise ValueError("Unknown original transaction.")
-        if (
-            original["entry_type"] not in _EXPENSE_ENTRY_TYPES
-            or original["transaction_type"] != "EXPENSE"
-            or original["counterparty_class"] != "EXPENSE"
-            or original["review_status"] == "SUPERSEDED"
-        ):
-            raise ValueError("Original transaction is not a refundable expense.")
-        refunded = self.conn.execute(
+
+    def _refunded_minor(self, transaction_id: str) -> int:
+        return self.conn.execute(
             "SELECT COALESCE(SUM(t.amount_minor), 0) AS s FROM transactions t "
             "JOIN journal_entries e ON e.id = t.journal_entry_id "
             "WHERE t.linked_transaction_id = ? AND e.entry_type = 'REFUND' "
             "AND t.review_status != 'SUPERSEDED'",
             (transaction_id,),
         ).fetchone()["s"]
-        if amount_minor > original["user_share_minor"] - refunded:
+
+    def _refundable_original(self, transaction_id: str, amount_minor: int, tx_date: date) -> sqlite3.Row:
+        original = self._refund_source(transaction_id)
+        if original is None:
+            raise ValueError("Unknown original transaction.")
+        if not _is_refundable(original):
+            raise ValueError("Original transaction is not a refundable expense.")
+        if tx_date < date.fromisoformat(original["transaction_date"]):
+            raise ValueError("A refund cannot be dated before the purchase.")
+        if amount_minor > original["user_share_minor"] - self._refunded_minor(transaction_id):
             raise ValueError("Refund exceeds the refundable amount of the original transaction.")
         return original
 
@@ -1056,7 +1086,8 @@ class LedgerService:
                 category_id=original["category_id"],
                 review_status="SUPERSEDED",
             ),  # fmt: skip
-            meta=EntryMeta(),
+            # Balances that leave out a provisional entry must leave out its reversal too.
+            meta=EntryMeta(is_provisional=bool(original["is_provisional"])),
             default_description=f"Reversal: {original['description']}",
             reverses_journal_entry_id=journal_entry_id,
             after=lambda _tx_id: self._supersede(original["id"]),
@@ -1080,7 +1111,7 @@ class LedgerService:
 
     def _reversible_entry(self, journal_entry_id: str) -> sqlite3.Row:
         original = self.conn.execute(
-            "SELECT t.*, e.entry_type, e.status FROM journal_entries e "
+            "SELECT t.*, e.entry_type, e.status, e.is_provisional FROM journal_entries e "
             "JOIN transactions t ON t.journal_entry_id = e.id WHERE e.id = ?",
             (journal_entry_id,),
         ).fetchone()

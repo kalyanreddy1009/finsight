@@ -245,11 +245,13 @@ def find_provisional_match(
     tx_date: date,
     external_reference: str | None,
     claimed: set[str],
+    refunds_only: bool = False,
 ) -> str | None:
     rows = conn.execute(
         "SELECT id, transaction_date, external_reference FROM transactions WHERE account_id = ? "
-        "AND review_status = 'PROVISIONAL' AND direction = ? AND amount_minor = ?",
-        (account_id, direction, amount_minor),
+        "AND review_status = 'PROVISIONAL' AND direction = ? AND amount_minor = ? "
+        "AND (? = 0 OR transaction_type = 'REFUND')",
+        (account_id, direction, amount_minor, int(refunds_only)),
     ).fetchall()
     best: tuple[int, str] | None = None
     for row in rows:

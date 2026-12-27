@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import type { Category, Transaction } from "../../api/types";
+import type { Account, Category, Transaction } from "../../api/types";
 import { Money } from "../../components/Money";
 import { displayName } from "../../lib/displayName";
+import { RefundSection } from "./RefundSection";
 import { ReverseSection } from "./ReverseSection";
 import { SourceStatement } from "./SourceStatement";
 import { TransactionEditForm } from "./TransactionEditForm";
@@ -19,34 +20,43 @@ import {
 interface TransactionDetailDialogProps {
   transaction: Transaction | null;
   categories: readonly Category[];
+  accounts: readonly Account[];
   onClose: () => void;
   onSaved: (transaction: Transaction) => void;
   onReversed: () => void;
+  onRefunded: () => void;
 }
 
 // Keyed by id and version, so the body starts fresh from every server copy.
 export function TransactionDetailDialog({
   transaction,
   categories,
+  accounts,
   onClose,
   onSaved,
   onReversed,
+  onRefunded,
 }: TransactionDetailDialogProps) {
-  // Saving and reversing are tracked separately: either one in flight keeps the dialog open.
+  // Saving, refunding and reversing are tracked separately: any one in flight keeps the dialog open.
   const [editing, setEditing] = useState(false);
+  const [refunding, setRefunding] = useState(false);
   const [reversing, setReversing] = useState(false);
+  const busy = editing || refunding || reversing;
   return (
-    <Dialog open={transaction !== null} title="Transaction" onClose={onClose} busy={editing || reversing}>
+    <Dialog open={transaction !== null} title="Transaction" onClose={onClose} busy={busy}>
       {transaction !== null ? (
         <TransactionDetailBody
           key={`${transaction.id}:${transaction.version}`}
           transaction={transaction}
           categories={categories}
-          busy={editing || reversing}
+          accounts={accounts}
+          busy={busy}
           onClose={onClose}
           onSaved={onSaved}
           onReversed={onReversed}
+          onRefunded={onRefunded}
           onEditBusyChange={setEditing}
+          onRefundBusyChange={setRefunding}
           onReverseBusyChange={setReversing}
         />
       ) : null}
@@ -57,22 +67,28 @@ export function TransactionDetailDialog({
 interface TransactionDetailBodyProps {
   transaction: Transaction;
   categories: readonly Category[];
+  accounts: readonly Account[];
   busy: boolean;
   onClose: () => void;
   onSaved: (transaction: Transaction) => void;
   onReversed: () => void;
+  onRefunded: () => void;
   onEditBusyChange: (busy: boolean) => void;
+  onRefundBusyChange: (busy: boolean) => void;
   onReverseBusyChange: (busy: boolean) => void;
 }
 
 function TransactionDetailBody({
   transaction,
   categories,
+  accounts,
   busy,
   onClose,
   onSaved,
   onReversed,
+  onRefunded,
   onEditBusyChange,
+  onRefundBusyChange,
   onReverseBusyChange,
 }: TransactionDetailBodyProps) {
   if (transaction.review_status === "SUPERSEDED") {
@@ -93,6 +109,14 @@ function TransactionDetailBody({
         onSaved={onSaved}
         onBusyChange={onEditBusyChange}
       />
+      {transaction.transaction_type === "EXPENSE" ? (
+        <RefundSection
+          transaction={transaction}
+          accounts={accounts}
+          onRefunded={onRefunded}
+          onBusyChange={onRefundBusyChange}
+        />
+      ) : null}
       <ReverseSection transaction={transaction} onReversed={onReversed} onBusyChange={onReverseBusyChange} />
     </div>
   );

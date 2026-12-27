@@ -169,15 +169,18 @@ def test_month_without_entries_repeats_the_previous_balance(env: ApiEnv, cats: d
     }
 
 
-def test_reversed_transaction_is_removed_from_its_month_and_restored_today(
-    env: ApiEnv, cats: dict[str, str]
+@pytest.mark.parametrize(
+    ("body", "october"), [({}, 1_000_000), ({"transaction_date": "2026-11-12"}, 950_000)]
+)
+def test_reversed_transaction_is_removed_from_its_own_month_unless_a_date_is_given(
+    env: ApiEnv, cats: dict[str, str], body: dict[str, str], october: int
 ) -> None:
     main = bank(env)
     spent = env.expense(main, cats["food"], 50_000, "2026-10-05")
     assert net_by_month(env, 2)["2026-10"] == 950_000
-    reverse(env, spent["id"])
+    env.post(f"/transactions/{spent['id']}/reverse", body, **key())
     nets = net_by_month(env, 2)
-    assert nets["2026-10"] == 950_000
+    assert nets["2026-10"] == october
     assert nets["2026-11"] == 1_000_000
 
 
@@ -233,9 +236,7 @@ def test_last_point_equals_the_dashboard_net_worth(env: ApiEnv, cats: dict[str, 
     assert last["net_worth_minor"] == dashboard_net_worth(env)
 
 
-def test_assets_and_liabilities_add_up_to_net_worth_in_every_point(
-    env: ApiEnv, cats: dict[str, str]
-) -> None:
+def test_assets_and_liabilities_add_up_to_net_worth_in_every_point(env: ApiEnv, cats: dict[str, str]) -> None:
     build_mixed_ledger(env, cats)
     points = history(env, 12)["points"]
     assert len(points) == 12

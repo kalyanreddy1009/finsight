@@ -35,7 +35,8 @@ export function TransactionsPage() {
     },
     [reloadList],
   );
-  const handleReversed = useCallback(() => {
+  // Reversing and refunding both post a new entry: close the dialog and reload the list.
+  const handleReversedOrRefunded = useCallback(() => {
     setSelected(null);
     reloadList();
   }, [reloadList]);
@@ -86,9 +87,11 @@ export function TransactionsPage() {
       <TransactionDetailDialog
         transaction={selected}
         categories={references.categories}
+        accounts={references.accounts}
         onClose={closeDetail}
         onSaved={handleSaved}
-        onReversed={handleReversed}
+        onReversed={handleReversedOrRefunded}
+        onRefunded={handleReversedOrRefunded}
       />
     </div>
   );

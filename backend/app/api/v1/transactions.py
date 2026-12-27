@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
 
-from app.api.deps import ClockDep, Conn, DeviceId, IdempotencyKey
+from app.api.deps import Conn, DeviceId, IdempotencyKey
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found
 from app.api.v1.schemas import (
@@ -62,7 +62,10 @@ def _post(ledger: LedgerService, body: ExpenseIn | IncomeIn | TransferIn | Refun
             from_account_id=body.from_account_id, to_account_id=body.to_account_id, **common
         )
     return ledger.record_refund(
-        dest_account_id=body.account_id, original_transaction_id=body.original_transaction_id, **common
+        dest_account_id=body.account_id,
+        original_transaction_id=body.original_transaction_id,
+        is_provisional=body.is_provisional,
+        **common,
     )
 
 
@@ -110,6 +113,14 @@ async def get_transaction_statement(transaction_id: str, conn: Conn, _: DeviceId
     return ok({"statement": statement})
 
 
+@router.get("/{transaction_id}/refunds")
+async def get_refund_summary(transaction_id: str, conn: Conn, _: DeviceId) -> dict:
+    summary = LedgerService(conn).refund_summary(transaction_id)
+    if summary is None:
+        raise not_found("Transaction")
+    return ok(summary)
+
+
 @router.patch("/{transaction_id}")
 async def patch_transaction(
     transaction_id: str,
@@ -146,7 +157,6 @@ async def patch_transaction(
 async def reverse_transaction(
     transaction_id: str,
     conn: Conn,
-    clock: ClockDep,
     key: IdempotencyKey,
     _: DeviceId,
     body: ReverseIn | None = None,
@@ -154,8 +164,7 @@ async def reverse_transaction(
     entry_id = queries.journal_entry_id_of(conn, transaction_id)
     if entry_id is None:
         raise not_found("Transaction")
-    when = (body.transaction_date if body else None) or clock().date()
-    reversal_id = LedgerService(conn).reverse_entry(
-        journal_entry_id=entry_id, entry_date=when, idempotency_key=key
-    )
+    ledger = LedgerService(conn)
+    when = (body.transaction_date if body else None) or ledger.reversal_date(transaction_id)
+    reversal_id = ledger.reverse_entry(journal_entry_id=entry_id, entry_date=when, idempotency_key=key)
     return ok(queries.get_transaction(conn, reversal_id))

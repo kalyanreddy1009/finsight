@@ -151,6 +151,7 @@ class RefundIn(_TransactionBase):
     kind: Literal["refund"]
     account_id: Id
     original_transaction_id: Id
+    is_provisional: StrictBool = False
 
 
 TransactionIn = Annotated[ExpenseIn | IncomeIn | TransferIn | RefundIn, Field(discriminator="kind")]

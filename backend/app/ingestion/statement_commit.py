@@ -18,6 +18,7 @@ from app.ingestion.pipeline import (
 )
 from app.ingestion.statement_accounts import BANK_BY_PARSER, BANK_SUBTYPES, held_by_another_account
 from app.ingestion.transfer_commit import is_special_row, post_special_row, refresh_matches
+from app.ingestion.transfer_matching import ROLE_REVERSAL, find_reversal_target
 from app.ingestion.transfer_scoring import masked_last4
 
 _APPROVED_ROW_STATUSES = ("AUTO_APPROVED", "USER_APPROVED")
@@ -110,16 +111,27 @@ def _recheck_row(
                 (duplicate_of, row["id"]),
             )
             return _DUPLICATE
-    if is_special_row(row):
-        return None  # transfers, reversals and EMI rows never upgrade a provisional expense
+    # Transfers, reversals and EMI rows never upgrade a provisional entry, with one exception: a bank may
+    # call a refund a reversal. With no payment left for it to cancel (a refunded one does not count), the
+    # row confirms the refund the person already recorded.
+    is_reversal = row["reversal_role"] == ROLE_REVERSAL
+    if is_special_row(row) and not is_reversal:
+        return None
+    tx_date = date.fromisoformat(row["tx_date"])
+    if (
+        is_reversal
+        and find_reversal_target(conn, stmt["account_id"], row["amount_minor"], tx_date) is not None
+    ):
+        return None
     provisional_id = find_provisional_match(
         conn,
         stmt["account_id"],
         direction=row["direction"],
         amount_minor=row["amount_minor"],
-        tx_date=date.fromisoformat(row["tx_date"]),
+        tx_date=tx_date,
         external_reference=row["external_reference"],
         claimed=claimed,
+        refunds_only=is_reversal,
     )
     if provisional_id is not None:
         claimed.add(provisional_id)
@@ -198,11 +210,16 @@ def _require_committable(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
 
 
 def _ledger_balance_before(conn: sqlite3.Connection, account_id: str, start: str) -> int:
-    """Sum of posted, non-provisional journal lines on the account dated before ``start``."""
+    """Sum of posted, non-provisional journal lines on the account dated before ``start``.
+
+    The reversal of a provisional entry is left out with it. Older versions stored it as not provisional.
+    """
     row = conn.execute(
         "SELECT COALESCE(SUM(l.signed_amount_minor), 0) AS bal FROM journal_lines l "
         "JOIN journal_entries e ON e.id = l.journal_entry_id "
-        "WHERE e.status = 'POSTED' AND e.is_provisional = 0 AND l.account_id = ? AND e.entry_date < ?",
+        "WHERE e.status = 'POSTED' AND e.is_provisional = 0 AND l.account_id = ? AND e.entry_date < ? "
+        "AND NOT EXISTS (SELECT 1 FROM journal_entries o "
+        "WHERE o.id = e.reverses_journal_entry_id AND o.is_provisional = 1)",
         (account_id, start),
     ).fetchone()
     return int(row["bal"])

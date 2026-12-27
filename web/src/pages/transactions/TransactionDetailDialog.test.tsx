@@ -8,13 +8,15 @@ import * as splitsApi from "../../api/splits";
 import type { Split } from "../../api/splits";
 import { TransactionDetailDialog } from "./TransactionDetailDialog";
 import { installDialogStub } from "./testDialog";
-import { makeCategory, makeTransaction } from "./testFixtures";
+import { makeAccount, makeCategory, makeTransaction } from "./testFixtures";
 
 vi.mock("../../api/transactions", () => ({
   getTransaction: vi.fn(),
   patchTransaction: vi.fn(),
   reverseTransaction: vi.fn(),
   getTransactionStatement: vi.fn(),
+  getRefundSummary: vi.fn(),
+  createTransaction: vi.fn(),
 }));
 
 vi.mock("../../api/splits", () => ({
@@ -26,7 +28,9 @@ const getTransaction = vi.mocked(transactionsApi.getTransaction);
 const reverseTransaction = vi.mocked(transactionsApi.reverseTransaction);
 const listTransactionSplits = vi.mocked(splitsApi.listTransactionSplits);
 const getTransactionStatement = vi.mocked(transactionsApi.getTransactionStatement);
+const getRefundSummary = vi.mocked(transactionsApi.getRefundSummary);
 const categories = [makeCategory({ id: "cat-food", name: "Food" }), makeCategory({ id: "cat-fuel", name: "Fuel" })];
+const accounts = [makeAccount({ id: "acc-1", name: "HDFC Savings" })];
 const CONFLICT_TEXT = "This transaction changed elsewhere. Reload to see the latest.";
 const PEOPLE_ERROR_TEXT = "Could not load who you split with. Check your connection and try again.";
 const REPAID_NOTE = "People who have paid you back can't be removed.";
@@ -61,8 +65,8 @@ const asha = makeSplit({ id: "s-1", counterparty_name: "Asha", owed_amount_minor
 const ravi = makeSplit({ id: "s-2", counterparty_name: "Ravi", owed_amount_minor: 20000, outstanding_minor: 20000 });
 
 function renderDetail(transaction = makeTransaction()) {
-  const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onReversed: vi.fn() };
-  render(<TransactionDetailDialog transaction={transaction} categories={categories} {...handlers} />, {
+  const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onReversed: vi.fn(), onRefunded: vi.fn() };
+  render(<TransactionDetailDialog transaction={transaction} categories={categories} accounts={accounts} {...handlers} />, {
     wrapper: MemoryRouter,
   });
   return handlers;
@@ -80,6 +84,29 @@ describe("TransactionDetailDialog", () => {
     listTransactionSplits.mockReset();
     getTransactionStatement.mockReset();
     getTransactionStatement.mockResolvedValue(null);
+    getRefundSummary.mockReset();
+    getRefundSummary.mockResolvedValue({ refunded_minor: 0, refundable_minor: 45000 });
+  });
+
+  it("offers a refund section for an expense", async () => {
+    renderDetail();
+
+    expect(await screen.findByRole("button", { name: "Record refund" })).toBeTruthy();
+    expect(getRefundSummary).toHaveBeenCalledWith("tx-1");
+  });
+
+  it("shows no refund section for income", () => {
+    renderDetail(makeTransaction({ transaction_type: "INCOME", direction: "CREDIT" }));
+
+    expect(screen.queryByRole("button", { name: "Record refund" })).toBeNull();
+    expect(getRefundSummary).not.toHaveBeenCalled();
+  });
+
+  it("shows no refund section for a reversed expense", () => {
+    renderDetail(makeTransaction({ review_status: "SUPERSEDED" }));
+
+    expect(screen.queryByRole("button", { name: "Record refund" })).toBeNull();
+    expect(getRefundSummary).not.toHaveBeenCalled();
   });
 
   it("adds a Statement fact that closes the dialog when the transaction came from one", async () => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
 import {
   createTransaction,
+  getRefundSummary,
   getTransactionStatement,
   listTransactions,
   patchTransaction,
@@ -72,5 +73,28 @@ describe("transactions api wrappers", () => {
     await reverseTransaction("tx-1", "key-2");
 
     expect(requestMock).toHaveBeenCalledWith("POST", "/transactions/tx-1/reverse", { idempotencyKey: "key-2" });
+  });
+
+  it("reads what has been refunded and what can still be refunded", async () => {
+    requestMock.mockResolvedValue({ data: { refunded_minor: 10000, refundable_minor: 35000 }, meta: null });
+
+    expect(await getRefundSummary("tx 1")).toEqual({ refunded_minor: 10000, refundable_minor: 35000 });
+    expect(requestMock).toHaveBeenCalledWith("GET", "/transactions/tx%201/refunds");
+  });
+
+  it("posts a refund with the caller-supplied idempotency key", async () => {
+    requestMock.mockResolvedValue({ data: makeTransaction(), meta: null });
+    const body = {
+      kind: "refund" as const,
+      amount_minor: 45000,
+      transaction_date: "2026-11-13",
+      account_id: "acc-1",
+      original_transaction_id: "tx-1",
+      is_provisional: false,
+    };
+
+    await createTransaction(body, "key-3");
+
+    expect(requestMock).toHaveBeenCalledWith("POST", "/transactions", { body, idempotencyKey: "key-3" });
   });
 });

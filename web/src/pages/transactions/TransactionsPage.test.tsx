@@ -17,6 +17,7 @@ vi.mock("../../api/transactions", () => ({
   getTransaction: vi.fn(),
   patchTransaction: vi.fn(),
   reverseTransaction: vi.fn(),
+  getRefundSummary: vi.fn(),
 }));
 vi.mock("../../api/categories", () => ({ listCategories: vi.fn() }));
 vi.mock("../../api/merchants", () => ({
@@ -28,6 +29,7 @@ vi.mock("../../api/merchants", () => ({
 const listTransactions = vi.mocked(transactionsApi.listTransactions);
 const listAccounts = vi.mocked(transactionsApi.listAccountsForPicker);
 const listCategories = vi.mocked(categoriesApi.listCategories);
+const getRefundSummary = vi.mocked(transactionsApi.getRefundSummary);
 
 function LocationProbe() {
   const location = useLocation();
@@ -54,6 +56,8 @@ describe("TransactionsPage", () => {
     listTransactions.mockReset();
     listAccounts.mockReset();
     listCategories.mockReset();
+    getRefundSummary.mockReset();
+    getRefundSummary.mockResolvedValue({ refunded_minor: 0, refundable_minor: 45000 });
     listAccounts.mockResolvedValue([makeAccount({ id: "acc-1", name: "HDFC Savings" })]);
     listCategories.mockResolvedValue([makeCategory({ id: "cat-food", name: "Food" })]);
     listTransactions.mockResolvedValue({ items: [makeTransaction({ clean_description: "Swiggy" })], nextCursor: null });
