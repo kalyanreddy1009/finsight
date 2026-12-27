@@ -215,9 +215,7 @@ Other messages you may see:
 
 If the same entry was already sent with different details, the app says it "may be saved" and asks you to check your transactions before trying again.
 
-Refunds. The app records refunds as a transaction type, and the list shows the label **Refund**. The add
-dialog does not offer a refund choice. No screen records a refund yet: money that comes
-back in a statement is imported as income. A refund can be recorded only through the [API](API.md).
+A refund is recorded from the purchase it belongs to. See [Recording a refund](#recording-a-refund).
 
 ### Splits and settling
 
@@ -276,6 +274,25 @@ Under **Edit** you can change:
 Choose **Save changes** to save. The button shows **Saving…** while it works. If someone else changed the same transaction in the meantime,
 the form says so and offers **Reload**. Splits of an expense can be edited in the same form. Someone who has paid something back cannot be removed.
 
+### Recording a refund
+
+When a shop gives money back, open the original expense and choose **Record refund**. The refund lowers the spending of
+the same category and is linked to the purchase. Fill in:
+
+- **Refund amount (₹)**: starts as everything that can still be refunded. Enter less for a partial refund. For a split
+  expense, only your share can be refunded.
+- **Date received**: the purchase date or later.
+- **Refunded to**: the account the money came back to.
+- **Provisional until my statement arrives**: on by default. When the bank statement shows the same amount in the same
+  account within 3 days, that row confirms the refund instead of adding it twice. Turn it off if the money will not
+  appear in a statement you import. Cash accounts do not have this switch.
+
+Choose **Save refund**. The expense then shows "Refunded so far", and the list shows a new row labelled **Refund**.
+Reverse the refund before you change the category or the people of that expense, or reverse the expense itself.
+
+Money back that is already in your list as income, because you imported the statement first, is not a refund yet. Reverse
+that income row, then record the refund on the purchase with the provisional switch off.
+
 ### Reversing a transaction
 
 Choose **Reverse transaction** at the bottom of the dialog. The panel asks: "Reverse this transaction? This posts an opposite entry and cannot be undone."
@@ -284,6 +301,9 @@ Choose **Reverse transaction** at the bottom of the dialog. The panel asks: "Rev
 - **Keep transaction** closes the question and changes nothing.
 
 Once a transaction is reversed, its status is **Reversed**, and the dialog says it "can no longer be changed".
+
+The reversal has the date of the transaction it cancels, so an old mistake leaves the figures of its own month and this
+month's spending stays the same.
 
 ### Why nothing is deleted
 
@@ -477,8 +497,8 @@ Plan holds your budgets, bills, goals, the tax summary and your categories. The 
 
 The progress bar is labelled **Budget used**, and each category shows "<category> used".
 
-Budgets count entries by date, and a reversal is dated today. If you reverse an expense from an earlier month, that
-month still counts it, and this month's spending goes down instead. Categories are added on this page too.
+Budgets count entries by date. A reversed expense leaves the budget of its own month. A refund counts in the month you
+received it. Categories are added on this page too.
 
 ### Bills
 
@@ -679,7 +699,8 @@ These parts of FinSight are not built yet:
 
 Other limits:
 
-- Refunds cannot be added from the add dialog. The **Entry type** choices are Expense, Income and Transfer only.
+- Refunds are recorded from the purchase, not from the add dialog. Money back in a statement is imported as income
+  unless it matches a refund you recorded first.
 - Bank PDF support covers SBI, HDFC, ICICI and Axis account statements. Other layouts are refused.
 - Scanned PDFs are read on this computer and need a careful check before commit.
 - Amounts, dates and accounts cannot be edited. Reverse the transaction and add a new one. A reversed transaction cannot be changed.

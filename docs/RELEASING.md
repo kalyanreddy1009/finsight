@@ -6,7 +6,7 @@ Current state:
 
 - There is no automated release. No CI workflow exists in this repository, and there is no
   `.github/` folder.
-- Nothing has been released. No version tag exists and no version has been published.
+- 1.0.0 is the first release. It is a tag in this repository, not a published package.
 - Docker images are built on the local PC only. They are not published to any registry.
 - Every step marked **Owner decision** needs the owner's go-ahead first: merging into `main`,
   creating a tag, pushing anything, and publishing images. Do not do these steps on your own.
@@ -19,11 +19,11 @@ The version is written in two files. They must hold the same value before a rele
 
 | File | Current value | Field |
 |---|---|---|
-| `backend/pyproject.toml` | `0.1.0` | `version` under `[project]` |
+| `backend/pyproject.toml` | `1.0.0` | `version` under `[project]` |
 | `web/package.json` | `1.0.0` | `"version"` |
 
-The two files do not agree yet. Choose the release version, for example `1.0.0`, and set both files
-to it. Then check:
+For a new release, choose the next version and set both files to it. `backend/uv.lock` and
+`web/package-lock.json` name the version too. Then check:
 
 ```powershell
 Select-String -Path backend\pyproject.toml -Pattern '^version'

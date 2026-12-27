@@ -61,7 +61,7 @@ Your data stays on your own computer.
 | **Private** | No cloud account, no tracking and no bank login. The optional AI assistant runs on your computer too. |
 | **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
 | **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
-| **Careful** | A statement is imported only after you have approved its rows and they add up to its closing balance. |
+| **Careful** | A statement is imported only after you have approved its rows. They must add up to its closing balance, and a file that states none is marked "Not checked". |
 
 ## Quick start
 
@@ -103,7 +103,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 | Feature | What you get |
 |---|---|
 | Safe to spend | Cash, less card dues, essential bills due in the next 30 days and money set aside for goals, shown as an amount for each day left in the month |
-| Transactions | Expenses, income and transfers. Search, filter by account or category, edit notes and category, and reverse mistakes. The ledger also understands refunds, but no screen records one yet |
+| Transactions | Expenses, income and transfers. Search, filter by account or category, edit notes and category, record refunds, and reverse mistakes |
 | Shared expenses | Split an expense with friends, see your own share, and record repayments |
 | Provisional spending | Note a cash or card expense now. The matching statement row normally updates it instead of adding it twice |
 | Accounts | Savings, cash, wallets, credit cards, loans and investments by balance. Card limits, use and due dates. Edit or close an account |
@@ -498,7 +498,7 @@ finsight/
 **Not built**
 
 - Tax section totals and overall totals that the assistant sees still include categories hidden from it.
-- No screen records a refund. A forgotten password is reset with a
+- A reset screen for a forgotten password. It is reset with a
   [command on the computer that runs FinSight](docs/TROUBLESHOOTING.md#forgotten-password).
 - Reading credit card statements, CAS files and investment holdings. You can keep investments as accounts with a balance.
 - An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.

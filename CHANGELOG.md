@@ -1,10 +1,13 @@
 # Changelog
 
 All notable changes to FinSight are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). FinSight has not been released yet, so
-every change is under Unreleased.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-27
+
+The first release.
 
 ### Added
 
@@ -12,7 +15,8 @@ every change is under Unreleased.
 - Accounts for bank, cash, wallet, investment, fixed deposit, provident fund, physical asset and
   loan or credit card balances, with an optional opening balance.
 - Closing and reopening accounts, with a check that the balance is settled first.
-- Expense, income and transfer entries, with quick add on the Transactions tab. Refunds through the API only.
+- Expense, income and transfer entries, with quick add on the Transactions tab.
+- Refunds, recorded from the purchase they belong to, in full or in part.
 - Splitting an expense between people, and recording when a split is paid back.
 - Reversing a transaction with a correcting entry, so posted entries are never edited in place.
 - Editing a transaction's notes, tax section, category and splits.
@@ -51,6 +55,8 @@ every change is under Unreleased.
 
 ### Fixed
 
+- A reversal counts in the month of the mistake instead of lowering this month's spending.
+- The assistant looks up one day when a question names one day, instead of the whole month.
 - The assistant says what it searched when it finds no transactions, instead of showing an error.
 - Equal reimbursable splits are allowed, because paying the whole bill for someone else is a real case.
 - Refunds are left out of the tax totals.

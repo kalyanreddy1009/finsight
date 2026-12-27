@@ -194,11 +194,12 @@ main ones the route returns; the general codes are listed after the tables.
 | Method | Path | What it does | Success | Headers | Main errors |
 |---|---|---|---|---|---|
 | GET | /api/v1/transactions | Lists transactions, newest first, with filters and a cursor. | 200 | `Authorization` | 422 `VALIDATION_ERROR` |
-| POST | /api/v1/transactions | Records an expense, income, transfer or refund. The body's `kind` picks the type. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
+| POST | /api/v1/transactions | Records an expense, income, transfer or refund. The body's `kind` picks the type. Expenses and refunds accept `is_provisional`. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
 | GET | /api/v1/transactions/{transaction_id} | Returns one transaction. | 200 | `Authorization` | 404 `NOT_FOUND` |
+| GET | /api/v1/transactions/{transaction_id}/refunds | Returns `refunded_minor` and `refundable_minor`: what was refunded of an expense and what still can be. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | GET | /api/v1/transactions/{transaction_id}/statement | Returns the statement row the transaction came from, if any. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | PATCH | /api/v1/transactions/{transaction_id} | Changes notes, tax section, category, or the splits of an expense. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 428, 400 `INVALID_IF_MATCH`, 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` |
-| POST | /api/v1/transactions/{transaction_id}/reverse | Posts a reversal entry for the transaction. Optional `transaction_date` in the body. | 201 | `Authorization`, `Idempotency-Key` | 404 `NOT_FOUND`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
+| POST | /api/v1/transactions/{transaction_id}/reverse | Posts a reversal entry for the transaction, dated like the transaction it cancels. An optional `transaction_date` in the body sets another date. | 201 | `Authorization`, `Idempotency-Key` | 404 `NOT_FOUND`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
 
 ### Splits
 

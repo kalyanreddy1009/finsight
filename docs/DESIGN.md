@@ -225,7 +225,8 @@ Income works the same way in reverse: the bank goes up and an income category go
 ### Corrections
 
 A posted entry is never edited. To correct one, the app posts a `REVERSAL` entry whose lines are the opposite of
-the current lines. A change of category or split posts an adjustment entry linked to the transaction. Editing the
+the current lines. It has the date of the transaction it cancels, or of a later edit to that transaction, so the
+figures of the right month change. A change of category or split posts an adjustment entry linked to the transaction. Editing the
 notes or tax section changes only the transaction row.
 (`reverse_entry` and `_build_reversal` in `backend/app/finance/ledger_service.py`.)
 

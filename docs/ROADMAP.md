@@ -121,11 +121,16 @@ Still open:
 - M8.1 README landing page: what the app does, screenshots with made-up data, setup, every setting, limits.
 - M8.2 `ARCHITECTURE.md`, `DESIGN.md` and `API.md`, checked against the code. The route list matches the running app.
 - M8.3 `USER_GUIDE.md`, `TUTORIAL.md` and `TROUBLESHOOTING.md`. The tutorial's sample statement was imported for real.
-- M8.4 `RELEASING.md` and `CHANGELOG.md`. Nothing has been released.
+- M8.4 `RELEASING.md` and `CHANGELOG.md`.
 
 Found while writing, and fixed: the names and transactions of private categories are now hidden from AI; a forgotten password can be reset with
-a command; a file without balances no longer says that it matches. Still open: no screen records a refund; reversing an
-old expense lowers this month's spending; the backend and web version numbers differ.
+a command; a file without balances no longer says that it matches. Refunds have
+a screen, a reversal counts in the month of the mistake, and both version files say 1.0.0.
+
+## 1.0.0 (2026-12-27)
+
+The first release holds M1 to M3, M6 and M8, and the finished parts of M7. Left for later versions: investments (M4),
+the wider AI features (M5), and the items marked still open under M6 and M7.
 
 ## M2 to M8
 
