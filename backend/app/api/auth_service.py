@@ -45,6 +45,21 @@ def create_owner(
         return create_session(conn, device_name, now)
 
 
+def reset_owner_password(conn: sqlite3.Connection, password_hash: str, now: datetime) -> int:
+    """Replace the owner password and sign every browser out; returns how many were signed out."""
+    with transaction(conn):
+        updated = conn.execute(
+            "UPDATE owner_credentials SET password_hash = ?, updated_at = ? WHERE id = 1",
+            (password_hash, to_iso(now)),
+        )
+        if updated.rowcount != 1:
+            raise LookupError("There is no owner password to reset.")
+        active = conn.execute("SELECT id FROM devices WHERE is_revoked = 0 ORDER BY id").fetchall()
+        for device in active:
+            revoke_device(conn, device["id"], None, now, "PASSWORD_RESET")
+    return len(active)
+
+
 def _audit(
     conn: sqlite3.Connection, event_type: str, actor_id: str | None, device_id: str, metadata: dict[str, str]
 ) -> None:
@@ -80,6 +95,16 @@ def create_session(conn: sqlite3.Connection, device_name: str, now: datetime) ->
         )
         _audit(conn, "DEVICE_LOGIN", device_id, device_id, {"device_name": device_name, "at": stamp})
     return device_id, refresh
+
+
+def create_session_after_password(
+    conn: sqlite3.Connection, checked_hash: str | None, device_name: str, now: datetime
+) -> tuple[str, str]:
+    """Open a session, unless the password was reset since the typed one was checked."""
+    with transaction(conn):
+        if checked_hash is None or get_password_hash(conn) != checked_hash:
+            raise ApiError(401, "INVALID_CREDENTIALS", "Invalid credentials.")
+        return create_session(conn, device_name, now)
 
 
 def find_active_device(conn: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:

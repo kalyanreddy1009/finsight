@@ -61,6 +61,15 @@ describe("SignInScreen", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("tells someone who forgot the password where to reset it, without a link", () => {
+    renderSignIn(vi.fn());
+
+    expect(screen.getByText(/Forgot your password/).textContent).toBe(
+      'Forgot your password? You can reset it on the computer that runs FinSight. See "Forgotten password" in the troubleshooting guide.',
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("does not prefill the password field", () => {
     renderSignIn(vi.fn());
 

@@ -118,12 +118,15 @@ async def login(
 ) -> dict:
     if throttle.is_locked(address):
         raise _locked_out()
-    if not await security.verify_password_async(body.password, auth_service.get_password_hash(conn)):
+    password_hash = auth_service.get_password_hash(conn)
+    if not await security.verify_password_async(body.password, password_hash):
         throttle.record_failure(address)
         raise ApiError(401, "INVALID_CREDENTIALS", "Invalid credentials.")
     throttle.reset(address)
     now = clock()
-    device_id, refresh = auth_service.create_session(conn, body.device_name, now)
+    device_id, refresh = auth_service.create_session_after_password(
+        conn, password_hash, body.device_name, now
+    )
     _set_refresh_cookie(response, refresh)
     return ok(_session_payload(device_id, settings, now))
 

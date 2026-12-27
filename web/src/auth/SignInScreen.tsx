@@ -54,6 +54,10 @@ export function SignInScreen() {
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
+      <p className="caption">
+        Forgot your password? You can reset it on the computer that runs FinSight. See &quot;Forgotten
+        password&quot; in the troubleshooting guide.
+      </p>
     </AuthLayout>
   );
 }
