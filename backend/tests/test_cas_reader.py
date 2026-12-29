@@ -278,3 +278,65 @@ def test_a_fund_name_keeps_hyphenated_wrapped_words() -> None:
     wrapped = replace(scheme(buy(APR, 100_000, 100_000)), name=name, wrap_name=True)
 
     assert read(wrapped).schemes[0].name == name
+
+
+# 100 units at 11.0000 is 1,100.00.
+PRICE = 110_000
+
+
+@pytest.mark.parametrize("amount", [1_100_000, 11_000])
+def test_an_amount_off_by_a_factor_of_ten_refuses_the_file(amount: int) -> None:
+    message = refused_scheme(Row(APR, "Purchase", amount, 100_000, price=PRICE))
+
+    assert message.startswith("CAS_DOES_NOT_ADD_UP: ")
+    assert NAME in message and "01-04-2025" in message
+
+
+def test_swapped_amount_and_price_values_refuse_the_file() -> None:
+    message = refused_scheme(Row(APR, "Purchase", 1_100, 100_000, price=11_000_000))
+
+    assert message.startswith("CAS_DOES_NOT_ADD_UP: ")
+
+
+def test_swapped_columns_as_printed_refuse_the_file() -> None:
+    content = make_text_pdf(
+        "Consolidated Account Statement",
+        "01-Apr-2025 To 31-Mar-2026",
+        "Folio No: 91234567 / 89",
+        "128ZZDG-Sample Fund - ISIN: " + ISIN_A + " Registrar : CAMS",
+        "Opening Unit Balance: 0.000",
+        "01-Apr-2025 Purchase 11.0000 100.000 1,100.00 100.000",
+        "Closing Unit Balance: 100.000 NAV on 31-Mar-2026: INR 11.0000 Total Cost Value: 1,100.00 "
+        "Market Value on 31-Mar-2026: INR 1,100.00",
+    )
+
+    assert refusal(content).startswith("CAS_")
+
+
+@pytest.mark.parametrize("price", [0, -PRICE])
+def test_a_price_of_zero_or_less_refuses_the_file(price: int) -> None:
+    message = refused_scheme(Row(APR, "Purchase", 100, 100_000, price=price))
+
+    assert message.startswith("CAS_DOES_NOT_ADD_UP: ")
+
+
+def test_loads_within_the_limit_pass() -> None:
+    rows = (
+        Row(APR, "Purchase", 112_475, 100_000, price=PRICE),  # 2.25% entry load
+        Row(MAY, "Redemption", -108_900, -100_000, price=PRICE),  # 1% exit load
+    )
+
+    assert [flow[2] for flow in flows(*rows)] == [112_475, 108_900]
+
+
+def test_a_tiny_line_passes() -> None:
+    assert flows(Row(APR, "Purchase", 1, 1, price=PRICE)) == [(APR, "BUY", 1, 1_000)]
+
+
+def test_a_reversal_line_passes_the_price_check() -> None:
+    rows = (
+        Row(APR, "Purchase", 112_475, 100_000, price=PRICE),
+        Row(MAY, "Purchase - Reversal", -112_475, -100_000, price=PRICE),
+    )
+
+    assert flows(*rows) == []
