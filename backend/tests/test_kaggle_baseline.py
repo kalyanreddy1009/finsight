@@ -42,6 +42,15 @@ def row(mode: str, passed: bool, error: str | None = None, latency: float = 1.0)
     return {"mode": mode, "passed": passed, "error": error, "latency_s": latency}
 
 
+def test_second_gpu_falls_back_to_the_first_without_nvidia_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*_args: object, **_kwargs: object) -> None:
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(kernel.subprocess, "run", missing)
+
+    assert kernel._second_gpu() == "0"
+
+
 def test_discovery_finds_all_seven_variants_by_manifest(tmp_path: Path) -> None:
     expected = {variant: write_dataset(tmp_path, f"ds-{variant}", variant) for variant in VARIANTS}
     (tmp_path / "bundle").mkdir()
