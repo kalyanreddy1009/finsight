@@ -129,7 +129,8 @@ class CloudProvider:
         if not _usable_key(key):
             raise CloudError(KEY_REJECTED)
         auth = {"x-goog-api-key": key} if self.provider == GEMINI else {"Authorization": f"Bearer {key}"}
-        return {**auth, "Content-Type": "application/json"}
+        # The size cap counts decoded bytes, so no compression: a small reply must not expand in memory.
+        return {**auth, "Content-Type": "application/json", "Accept-Encoding": "identity"}
 
     async def generate(self, body: bytes) -> str:
         """Send ``body`` unchanged and return the model's answer text, under one total deadline."""
@@ -163,6 +164,8 @@ class CloudProvider:
             timeout=self.timeout_seconds,
             follow_redirects=False,
         ) as response:
+            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise CloudError(INVALID_RESPONSE)
             return response.status_code, await _read_capped(response)
 
     def _status_kind(self, status: int, content: bytes) -> str:

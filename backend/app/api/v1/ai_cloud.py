@@ -242,18 +242,39 @@ async def _send_and_record(
         raise
     latency = local_ai._elapsed_ms(started)
     result = parsed.model_copy(update={"disclaimer": DEFAULT_DISCLAIMER}).model_dump()
-    assistant.record_insight(
-        conn,
-        built.payload_hash,
-        latency,
-        now.date(),
-        result,
-        purpose=review.PURPOSE,
-        insight_type=review.INSIGHT_TYPE,
-        period=(built.period_start, built.period_end),
-        **audit,
-    )
+    _store_result(conn, built, latency, now, result, audit)
     return {"insight": result, "provider_name": spec.name, "model": provider.model, "latency_ms": latency}
+
+
+def _store_result(
+    conn: sqlite3.Connection,
+    built: review.Review,
+    latency_ms: int,
+    now: datetime,
+    result: dict[str, Any],
+    audit: dict[str, str],
+) -> None:
+    """Never fails the request: the send has happened, and losing the answer would invite a second one."""
+    try:
+        assistant.record_insight(
+            conn,
+            built.payload_hash,
+            latency_ms,
+            now.date(),
+            result,
+            purpose=review.PURPOSE,
+            insight_type=review.INSIGHT_TYPE,
+            period=(built.period_start, built.period_end),
+            **audit,
+        )
+    except Exception:  # noqa: BLE001 - logged without details, which could hold private data
+        local_ai.logger.warning("Could not store the cloud review.")
+        try:
+            assistant.record_request(
+                conn, review.PURPOSE, built.payload_hash, "COMPLETED", latency_ms, **audit
+            )
+        except Exception:  # noqa: BLE001 - the owner still gets the answer
+            local_ai.logger.warning("Could not write the AI audit row.")
 
 
 def _api_error(kind: str) -> ApiError:

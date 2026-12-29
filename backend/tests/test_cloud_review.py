@@ -183,3 +183,35 @@ def test_the_raw_jwt_secret_is_not_the_signing_key() -> None:
     encoded, signature = token.split(".")
     raw = hmac.new(SIGNER_SECRET.encode(), encoded.encode(), hashlib.sha256).digest()
     assert signature != base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def income(env: ApiEnv, account: str, category: str, amount: int, day: str) -> None:
+    body = {"kind": "income", "account_id": account, "category_id": category, "amount_minor": amount}
+    env.transaction({**body, "transaction_date": day})
+
+
+def test_private_income_alone_is_no_activity(env: ApiEnv) -> None:
+    income(env, bank(env), private_category(env, "Side work", "INCOME"), 900_000, "2026-11-02")
+    with pytest.raises(review.NothingToReview):
+        months(env)
+
+
+def test_private_income_is_left_out_beside_public_income(env: ApiEnv) -> None:
+    account = bank(env)
+    income(env, account, env.category("Salary", "INCOME"), 5_000_000, "2026-11-02")
+    income(env, account, private_category(env, "Side work", "INCOME"), 900_000, "2026-11-03")
+    [month] = months(env)
+    assert month["approximate_monthly_income_inr"] == 50000
+    assert month["category_expenses_inr"] == {}
+
+
+def test_private_income_adds_nothing_to_a_month_with_public_spending(env: ApiEnv) -> None:
+    account = bank(env)
+    side = private_category(env, "Side work", "INCOME")
+    env.expense(account, env.category("Food"), 100_000, "2026-11-02")
+    income(env, account, side, 900_000, "2026-11-03")
+    income(env, account, side, 900_000, "2026-10-03")
+    [month] = months(env)
+    assert month["period"] == "2026-11"
+    assert month["approximate_monthly_income_inr"] == 0
+    assert month["category_expenses_inr"] == {"Food": 1000}

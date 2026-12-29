@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -217,3 +217,60 @@ def test_blank_settings_mean_none_and_the_key_is_not_shown() -> None:
     assert settings.cloud_ai_key is not None
     assert settings.cloud_ai_key.get_secret_value() == KEY
     assert KEY not in repr(settings)
+
+
+class Unread(httpx.AsyncByteStream):
+    """A reply body that records whether anyone started reading it."""
+
+    def __init__(self) -> None:
+        self.read = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        self.read = True
+        yield json.dumps(openai_reply()).encode()
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def test_asks_for_an_uncompressed_reply(provider: str) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["accept-encoding"])
+        return httpx.Response(200, json=gemini_reply() if provider == "gemini" else openai_reply())
+
+    generate(provider, handler)
+    assert seen == ["identity"]
+
+
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "identity, gzip"])
+def test_a_compressed_reply_is_refused_before_its_body_is_read(status: int, encoding: str) -> None:
+    body = Unread()
+    headers = {"Content-Encoding": encoding}
+    kind = failure("openai", lambda _: httpx.Response(status, headers=headers, stream=body))
+    assert kind == cloud.INVALID_RESPONSE
+    assert body.read is False
+
+
+def test_an_identity_encoded_reply_is_accepted() -> None:
+    reply = openai_reply()
+    headers = {"Content-Encoding": "Identity"}
+    assert generate("openai", lambda _: httpx.Response(200, headers=headers, json=reply)) == "answer"
+
+
+def test_the_default_client_is_locked_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[dict[str, Any]] = []
+    real_client = httpx.AsyncClient
+
+    def recorder(**kwargs: Any) -> httpx.AsyncClient:
+        made.append(kwargs)
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, json=openai_reply()))
+        return real_client(**kwargs, transport=transport)
+
+    monkeypatch.setattr(cloud.httpx, "AsyncClient", recorder)
+    provider = cloud.CloudProvider("openai", "model-1", SecretStr(KEY), 5)
+    assert asyncio.run(provider.generate(BODY)) == "answer"
+    [kwargs] = made
+    assert kwargs["follow_redirects"] is False
+    assert kwargs["trust_env"] is False
+    assert kwargs.get("verify", True) is True

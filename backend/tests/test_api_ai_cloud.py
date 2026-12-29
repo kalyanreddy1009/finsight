@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from app.ai import assistant
 from app.api.v1 import ai as ai_routes
 from app.api.v1 import ai_cloud
 from tests.api_helpers import API, PASSWORD, ApiEnv, build_env, key, make_client
@@ -401,3 +403,47 @@ def test_cloud_posts_count_in_the_ai_rate_limit(tmp_path: Path, fake: Fake) -> N
     env = make_env(tmp_path, fake, rate_limit_ai_per_minute=1)
     assert env.client.post(f"{API}/ai/cloud/preview-payload").status_code == 403
     assert error_code(env.client.post(f"{API}/ai/cloud/preview-payload")) == "RATE_LIMITED"
+
+
+def failing(error: BaseException) -> Callable[..., None]:
+    def fail(*_: Any, **__: Any) -> None:
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize("audit_also_fails", [False, True])
+def test_the_answer_is_still_returned_when_storing_it_fails(
+    env: ApiEnv,
+    fake: Fake,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    audit_also_fails: bool,
+) -> None:
+    broken = failing(sqlite3.OperationalError("private detail"))
+    monkeypatch.setattr(assistant, "record_insight", broken)
+    if audit_also_fails:
+        monkeypatch.setattr(assistant, "record_request", broken)
+    good, headers = approval(preview(env)), key()
+    response = analyze(env, good, headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["insight"]["summary_headline"] == "Food was steady."
+    assert analyze(env, good, headers).json() == response.json()
+    assert len(fake.requests) == 1
+    rows = [(r["purpose"], r["status"], r["requested_provider"]) for r in requests_rows(env)]
+    assert rows == ([] if audit_also_fails else [("CLOUD_REVIEW", "COMPLETED", "CLOUD_GEMINI")])
+    assert "Could not store the cloud review." in caplog.text
+    for secret in ("private detail", "Food was steady.", KEY):
+        assert secret not in caplog.text
+
+
+def test_cancellation_while_storing_still_propagates(env: ApiEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(assistant, "record_insight", failing(asyncio.CancelledError()))
+    good = approval(preview(env))
+    response = None
+    try:
+        response = analyze(env, good)
+    except BaseException:  # noqa: BLE001 - how the test client surfaces a cancelled request varies
+        pass
+    assert response is None or response.status_code != 200
+    assert not ai_routes.AI_LOCK.locked()

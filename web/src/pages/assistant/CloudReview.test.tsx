@@ -137,7 +137,14 @@ describe("Cloud review dialog", () => {
     expect(dialog.textContent).toContain("generativelanguage.googleapis.com");
     expect(dialog.textContent).toContain("nearest ₹500");
     expect(dialog.textContent).toContain("payment dates and descriptions are not included");
-    expect(dialog.textContent).toContain("On Google's free tier");
+    expect(
+      within(dialog).getByText(
+        "On Google's free tier, Google may use this to improve its products, and its reviewers may read it. On the paid tier it does not.",
+      ),
+    ).toBeTruthy();
+    expect(dialog.textContent).toContain(
+      "Private spending is combined into one total without names, and private income is left out.",
+    );
     expect(within(dialog).getByText("Show the exact request")).toBeTruthy();
     const exact = dialog.querySelector("pre") as HTMLPreElement;
     expect(exact.textContent).toBe(REQUEST_BODY);
@@ -290,5 +297,131 @@ describe("Cloud review dialog", () => {
 
     expect(await screen.findByRole("button", { name: SEND })).toBeTruthy();
     expect(analyzeMock).not.toHaveBeenCalled();
+  });
+});
+
+const SENT = "The request may already have been sent.";
+const RESEND = "You can send the same request again.";
+const EARLIER = "An earlier request may already have been sent.";
+const NETWORK = () => new ApiError(0, "NETWORK_ERROR", "FinSight cannot be reached.");
+const BUSY = () => new ApiError(429, "AI_BUSY", "The AI is busy.");
+
+const alertText = () => screen.getByRole("alert").textContent ?? "";
+
+// A preview whose first send lost its reply.
+async function loseReply(user: ReturnType<typeof userEvent.setup>) {
+  analyzeMock.mockRejectedValueOnce(NETWORK());
+  renderCard();
+  await openPreview(user);
+  await user.click(sendButton());
+  await screen.findByRole("alert");
+}
+
+describe("Cloud review replies that may have been lost", () => {
+  it.each(["HTTP_ERROR", "INVALID_RESPONSE"])("treats %s as a lost reply and resends with the same key", async (code) => {
+    const user = userEvent.setup();
+    analyzeMock.mockRejectedValueOnce(new ApiError(502, code, "Something went wrong. Try again."));
+    analyzeMock.mockResolvedValueOnce(REPLY);
+    renderCard();
+    await openPreview(user);
+
+    await user.click(sendButton());
+    await screen.findByRole("alert");
+    expect(alertText()).toContain(SENT);
+    expect(alertText()).toContain(RESEND);
+    expect(sendButton().disabled).toBe(false);
+    await user.click(sendButton());
+
+    await screen.findByRole("heading", { name: REPLY.insight.summary_headline });
+    expect(analyzeMock.mock.calls[1]?.[1]).toBe(analyzeMock.mock.calls[0]?.[1]);
+  });
+
+  it("treats the server's AI_INVALID_RESPONSE as spent", async () => {
+    const user = userEvent.setup();
+    analyzeMock.mockRejectedValueOnce(new ApiError(502, "AI_INVALID_RESPONSE", "That answer could not be used."));
+    renderCard();
+    await openPreview(user);
+
+    await user.click(sendButton());
+    await screen.findByRole("alert");
+
+    expect(alertText()).toBe("That answer could not be used.");
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("keeps saying it may have been sent when the resend finds the server busy", async () => {
+    const user = userEvent.setup();
+    await loseReply(user);
+    analyzeMock.mockRejectedValueOnce(BUSY());
+
+    await user.click(sendButton());
+    await waitFor(() => expect(alertText()).toContain("The AI is busy."));
+
+    expect(alertText()).toContain(SENT);
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("keeps saying it after the preview expires, without offering to resend", async () => {
+    const user = userEvent.setup();
+    previewMock.mockResolvedValue({ ...PREVIEW, expires_at: new Date(Date.now() + 1500).toISOString() });
+    await loseReply(user);
+    expect(alertText()).toContain(RESEND);
+
+    await waitFor(() => expect(sendButton().disabled).toBe(true), { timeout: 3000 });
+
+    expect(alertText()).toContain(SENT);
+    expect(alertText()).toContain("expired");
+    expect(alertText()).not.toContain(RESEND);
+  });
+
+  it("keeps saying it when the resend is stale, and in the next preview until closed", async () => {
+    const user = userEvent.setup();
+    await loseReply(user);
+    analyzeMock.mockRejectedValueOnce(new ApiError(409, "AI_CONSENT_USED", "Review it again."));
+
+    await user.click(sendButton());
+    await waitFor(() => expect(alertText()).toContain("Review it again."));
+    expect(alertText()).toContain(SENT);
+    expect(alertText()).not.toContain(RESEND);
+    await user.click(screen.getByRole("button", { name: "Review again" }));
+
+    expect(await screen.findByText(EARLIER)).toBeTruthy();
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await openPreview(user);
+    expect(screen.queryByText(EARLIER)).toBeNull();
+  });
+
+  it("drops the earlier request line once a send succeeds", async () => {
+    const user = userEvent.setup();
+    await loseReply(user);
+    analyzeMock.mockRejectedValueOnce(new ApiError(409, "AI_CONSENT_USED", "Review it again."));
+    analyzeMock.mockResolvedValueOnce(REPLY);
+    await user.click(sendButton());
+    await user.click(await screen.findByRole("button", { name: "Review again" }));
+    await screen.findByText(EARLIER);
+
+    await user.click(sendButton());
+
+    await screen.findByRole("heading", { name: REPLY.insight.summary_headline });
+    expect(screen.queryByText(EARLIER)).toBeNull();
+  });
+
+  it("does not claim anything was sent after only busy and rate limited answers", async () => {
+    const user = userEvent.setup();
+    analyzeMock.mockRejectedValueOnce(BUSY());
+    analyzeMock.mockRejectedValueOnce(new ApiError(429, "RATE_LIMITED", "Too many requests."));
+    analyzeMock.mockRejectedValueOnce(new ApiError(409, "AI_PREVIEW_CHANGED", "Figures changed."));
+    renderCard();
+    await openPreview(user);
+
+    for (const message of ["The AI is busy.", "Too many requests.", "Figures changed."]) {
+      await user.click(sendButton());
+      await waitFor(() => expect(alertText()).toBe(message));
+    }
+    await user.click(screen.getByRole("button", { name: "Review again" }));
+
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    expect(screen.queryByText(EARLIER)).toBeNull();
   });
 });

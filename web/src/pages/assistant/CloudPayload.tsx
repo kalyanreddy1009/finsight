@@ -20,7 +20,7 @@ export function CloudPayload({ months }: { months: readonly CloudMonth[] }) {
   return (
     <>
       {months.map((month) => {
-        const categories = Object.entries(month.category_expenses_inr);
+        const categories = Object.entries(month.category_expenses_inr).sort(([, a], [, b]) => b - a);
         return (
           <table className="cloud-table" key={month.period}>
             <caption className="row-title">{monthLabel(month.period)}</caption>

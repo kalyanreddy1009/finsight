@@ -109,8 +109,12 @@ def build_months(conn: sqlite3.Connection, today: date) -> list[Record]:
     spend: dict[str, dict[str, int]] = {}
     for row in rows:
         month, total = row["year_month"], int(row["total_minor"])
+        is_income = row["account_class"] == "INCOME"
+        # Private income is left out entirely, so it cannot even show that a month had activity.
+        if is_income and row["is_private"]:
+            continue
         categories = spend.setdefault(month, {})
-        if row["account_class"] == "INCOME":
+        if is_income:
             income[month] = income.get(month, 0) - total
             continue
         # A private category keeps its name only as far as the gateway, which redacts it.

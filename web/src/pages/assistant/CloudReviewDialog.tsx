@@ -7,11 +7,26 @@ import { CloudPayload } from "./CloudPayload";
 import type { CloudReviewFlow, SendState } from "./useCloudReview";
 
 const PROVIDER_NOTES: Record<CloudProvider, string> = {
-  gemini: "On Google's free tier, Google may use this to improve its products. On the paid tier it does not.",
+  gemini: "On Google's free tier, Google may use this to improve its products, and its reviewers may read it. On the paid tier it does not.",
   openai: "OpenAI can keep requests for up to 30 days to check for abuse.",
 };
 const DEFAULT_ROUNDING_INR = 500;
 const EXPIRED_MESSAGE = "This preview has expired. Review again to get a new one.";
+const MAY_HAVE_SENT = "The request may already have been sent.";
+const CAN_RESEND = "You can send the same request again.";
+const SENT_EARLIER = "An earlier request may already have been sent.";
+
+// What went wrong with this preview, and whether it may have left the computer anyway.
+function problemText(send: SendState, expired: boolean, mayHaveSent: boolean): string {
+  const resendable = !expired && (send.kind === "lost" || send.kind === "waiting");
+  const parts = [
+    send.kind === "stale" || resendable ? send.message : "",
+    mayHaveSent ? MAY_HAVE_SENT : "",
+    send.kind === "lost" && !expired ? CAN_RESEND : "",
+    expired && send.kind !== "sending" && send.kind !== "stale" ? EXPIRED_MESSAGE : "",
+  ];
+  return parts.filter((part) => part !== "").join(" ");
+}
 
 export function CloudReviewDialog({ flow }: { flow: CloudReviewFlow }) {
   const { review } = flow;
@@ -19,7 +34,7 @@ export function CloudReviewDialog({ flow }: { flow: CloudReviewFlow }) {
     <Dialog open={review.phase !== "closed"} title="Review before sending" onClose={flow.close} busy={flow.sending}>
       {review.phase === "loading" ? (
         <p className="caption" role="status">
-          Preparing what would be sent. Nothing has been sent.
+          Preparing what would be sent. {flow.sentEarlier ? SENT_EARLIER : "Nothing has been sent."}
         </p>
       ) : null}
       {review.phase === "failed" ? (
@@ -27,6 +42,7 @@ export function CloudReviewDialog({ flow }: { flow: CloudReviewFlow }) {
           <p className="caption ai-error" role="alert">
             {review.message}
           </p>
+          {flow.sentEarlier ? <p className="caption">{SENT_EARLIER}</p> : null}
           <div className="dialog-actions">
             <Button variant="plain" onClick={flow.close}>
               Cancel
@@ -38,19 +54,33 @@ export function CloudReviewDialog({ flow }: { flow: CloudReviewFlow }) {
         </>
       ) : null}
       {review.phase === "ready" ? (
-        <Review key={review.key} preview={review.preview} send={review.send} flow={flow} />
+        <Review
+          key={review.key}
+          preview={review.preview}
+          send={review.send}
+          mayHaveSent={review.mayHaveSent}
+          flow={flow}
+        />
       ) : null}
     </Dialog>
   );
 }
 
-function Review({ preview, send, flow }: { preview: CloudPreview; send: SendState; flow: CloudReviewFlow }) {
+interface ReviewProps {
+  preview: CloudPreview;
+  send: SendState;
+  mayHaveSent: boolean;
+  flow: CloudReviewFlow;
+}
+
+function Review({ preview, send, mayHaveSent, flow }: ReviewProps) {
   const introRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const sending = send.kind === "sending";
   const blocked = !sending && (send.kind === "stale" || flow.expired);
   const empty = preview.months.length === 0;
   const rounding = preview.months[0]?.bucket_resolution_inr ?? DEFAULT_ROUNDING_INR;
+  const problem = problemText(send, flow.expired, mayHaveSent);
 
   // Focus starts on the explanation, never on the send button.
   useEffect(() => {
@@ -75,10 +105,11 @@ function Review({ preview, send, flow }: { preview: CloudPreview; send: SendStat
         </p>
         <p>
           Totals are rounded to the nearest {formatWholeRupees(rounding * 100)}. Account names, merchants, payment dates
-          and descriptions are not included. Private categories are combined. Category names you made up are added
-          together as Other.
+          and descriptions are not included. Private spending is combined into one total without names, and private
+          income is left out. Category names you made up are added together as Other.
         </p>
         <p className="caption">{PROVIDER_NOTES[preview.provider]}</p>
+        {flow.sentEarlier ? <p className="caption">{SENT_EARLIER}</p> : null}
       </div>
       {empty ? <p>There are no monthly totals to send yet.</p> : <CloudPayload months={preview.months} />}
       <details className="cloud-exact">
@@ -89,19 +120,9 @@ function Review({ preview, send, flow }: { preview: CloudPreview; send: SendStat
           {preview.request_body}
         </pre>
       </details>
-      {send.kind === "lost" && !flow.expired ? (
+      {problem !== "" ? (
         <p className="caption ai-error" role="alert">
-          {send.message} The request may already have been sent. You can send the same request again.
-        </p>
-      ) : null}
-      {send.kind === "stale" || (send.kind === "waiting" && !flow.expired) ? (
-        <p className="caption ai-error" role="alert">
-          {send.message}
-        </p>
-      ) : null}
-      {flow.expired && !sending && send.kind !== "stale" ? (
-        <p className="caption ai-error" role="alert">
-          {EXPIRED_MESSAGE}
+          {problem}
         </p>
       ) : null}
       {sending ? (
