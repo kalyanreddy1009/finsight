@@ -8,6 +8,7 @@ import binascii
 import calendar
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -19,8 +20,11 @@ from app.finance.category_learning import record_correction
 from app.finance.due_dates import bill_item, effective_bills
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.finance.safe_to_spend import calculate_safe_to_spend_minor
+from app.ingestion.transfer_scoring import masked_last4
 
 Record = dict[str, Any]
+# Checks changes that need more than the row, inside the write transaction; returns the columns to store.
+Resolver = Callable[[sqlite3.Connection, Record, dict[str, Any]], dict[str, Any]]
 
 HIDDEN_ACCOUNT_SUBTYPES = ("REIMBURSEMENT_CLEARING", "OPENING_EQUITY", "SYSTEM_CATEGORY")
 LIQUID_SUBTYPES = ("BANK_SAVINGS", "BANK_CURRENT", "CASH", "WALLET")
@@ -90,6 +94,12 @@ def list_accounts(conn: sqlite3.Connection) -> list[Record]:
 def get_account(conn: sqlite3.Connection, account_id: str) -> Record | None:
     row = conn.execute(f"SELECT {_ACCOUNT_COLUMNS} FROM accounts WHERE id = ?", (account_id,)).fetchone()  # noqa: S608
     return _record(row, _ACCOUNT_BOOLS) if row else None
+
+
+def last4_by_account(conn: sqlite3.Connection) -> dict[str, str | None]:
+    """The last four digits of every account's number. The number itself is never read out of here."""
+    rows = conn.execute("SELECT id, account_number_masked FROM accounts").fetchall()
+    return {row["id"]: masked_last4(row["account_number_masked"]) for row in rows}
 
 
 @dataclass(frozen=True)
@@ -164,9 +174,16 @@ class AccountNotEmptyError(Exception):
 
 
 def update_account(
-    conn: sqlite3.Connection, account_id: str, expected_version: int, changes: dict[str, Any]
+    conn: sqlite3.Connection,
+    account_id: str,
+    expected_version: int,
+    changes: dict[str, Any],
+    resolve: Resolver,
 ) -> Record | None:
-    """Apply account changes if the version still matches (atomic); None if unknown or hidden."""
+    """Apply account changes if the version still matches (atomic); None if unknown or hidden.
+
+    ``resolve`` runs after the version check, in the same transaction, and may refuse by raising.
+    """
     with transaction(conn):
         current = get_account(conn, account_id)
         if current is None or current["account_subtype"] in HIDDEN_ACCOUNT_SUBTYPES:
@@ -175,10 +192,12 @@ def update_account(
             raise VersionConflictError(current)
         if changes.get("is_active") is False and current["current_balance_minor"] != 0:
             raise AccountNotEmptyError()
-        merged = {**current, **changes}
+        stored = resolve(conn, current, changes)
+        merged = {**current, **changes, **stored}
         conn.execute(
             "UPDATE accounts SET name = ?, institution = ?, credit_limit_minor = ?, billing_day = ?, "
-            "due_day = ?, is_liquid = ?, is_active = ?, version = version + 1, "
+            "due_day = ?, is_liquid = ?, is_active = ?, account_subtype = ?, account_number_masked = ?, "
+            "version = version + 1, "
             # A closed account has no further statements, so its saved PDF password is forgotten.
             "encrypted_pdf_password = CASE WHEN ? THEN encrypted_pdf_password END, "
             "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -190,6 +209,8 @@ def update_account(
                 merged["due_day"],
                 merged["is_liquid"],
                 merged["is_active"],
+                merged["account_subtype"],
+                merged["account_number_masked"],
                 merged["is_active"],
                 account_id,
             ),

@@ -68,6 +68,12 @@ def account_for_statement(conn: sqlite3.Connection, parsed: ParsedStatement) -> 
     return _insert_account(conn, parsed, last4), True
 
 
+def bank_named(institution: str | None) -> str | None:
+    """The supported bank an account's institution names, such as "HDFC" or "HDFC Bank"; None if unsure."""
+    banks = [bank for bank in BANK_BY_PARSER.values() if _relation(institution, bank) is _Relation.SAME]
+    return banks[0] if len(banks) == 1 else None
+
+
 def held_by_another_account(conn: sqlite3.Connection, bank: str, last4: str, account_id: str) -> bool:
     """Whether another open account of this bank already has this number.
 

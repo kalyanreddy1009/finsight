@@ -36,6 +36,9 @@ const SUBTYPE_GROUPS: readonly SubtypeGroup[] = [
 export const ACCOUNT_SUBTYPES: readonly UserAccountSubtype[] = SUBTYPE_GROUPS.flatMap((group) => group.subtypes);
 
 const LIABILITY_SUBTYPES: readonly UserAccountSubtype[] = ["CREDIT_CARD", "LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"];
+const LOAN_SUBTYPES: readonly UserAccountSubtype[] = ["LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"];
+const ASSET_SUBTYPES: readonly UserAccountSubtype[] = ACCOUNT_SUBTYPES.filter((subtype) => !LIABILITY_SUBTYPES.includes(subtype));
+const BANK_SUBTYPES: readonly UserAccountSubtype[] = ["BANK_SAVINGS", "BANK_CURRENT"];
 
 export function isUserAccountSubtype(value: string): value is UserAccountSubtype {
   return (ACCOUNT_SUBTYPES as readonly string[]).includes(value);
@@ -47,6 +50,19 @@ export function isLiabilitySubtype(subtype: UserAccountSubtype): boolean {
 
 export function isCardSubtype(subtype: UserAccountSubtype): boolean {
   return subtype === "CREDIT_CARD";
+}
+
+export function isBankSubtype(subtype: UserAccountSubtype): boolean {
+  return BANK_SUBTYPES.includes(subtype);
+}
+
+// The types an account may be changed to. Assets switch among asset types, loans among loan types,
+// and a credit card has none: its type cannot change.
+export function editableSubtypeOptions(subtype: UserAccountSubtype): readonly UserAccountSubtype[] {
+  if (isCardSubtype(subtype)) {
+    return [];
+  }
+  return LOAN_SUBTYPES.includes(subtype) ? LOAN_SUBTYPES : ASSET_SUBTYPES;
 }
 
 // Liabilities come back with negative balances; the screen shows them as the amount owed.

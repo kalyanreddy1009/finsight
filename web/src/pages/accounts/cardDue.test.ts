@@ -9,6 +9,7 @@ function card(overrides: Partial<Account> = {}): Account {
     account_class: "LIABILITY",
     account_subtype: "CREDIT_CARD",
     institution: null,
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     current_balance_minor: -50000,

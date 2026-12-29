@@ -186,7 +186,8 @@ def _require_in_order(conn: sqlite3.Connection, stmt: sqlite3.Row) -> None:
         "AND statement_start_date > ? AND id != ? "
         "UNION ALL SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
         "WHERE l.account_id = ? AND e.entry_type = 'OPENING_BALANCE' AND e.is_provisional = 0 "
-        "AND e.entry_date > ? LIMIT 1",
+        "AND e.entry_date > ? AND NOT EXISTS (SELECT 1 FROM journal_entries r "
+        "WHERE r.reverses_journal_entry_id = e.id) LIMIT 1",
         (
             stmt["account_id"], stmt["statement_start_date"], stmt["id"],
             stmt["account_id"], stmt["statement_start_date"],
@@ -238,7 +239,8 @@ def _post_opening_balance(conn: sqlite3.Connection, ledger: LedgerService, stmt:
         "SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
         "LEFT JOIN statements s ON s.id = e.source_statement_id "
         "WHERE l.account_id = ? AND e.is_provisional = 0 AND e.status = 'POSTED' "
-        "AND (e.entry_type = 'OPENING_BALANCE' OR (e.entry_date < ? AND s.account_id = ?)) LIMIT 1",
+        "AND ((e.entry_type = 'OPENING_BALANCE' AND NOT EXISTS (SELECT 1 FROM journal_entries r "
+        "WHERE r.reverses_journal_entry_id = e.id)) OR (e.entry_date < ? AND s.account_id = ?)) LIMIT 1",
         (stmt["account_id"], start, stmt["account_id"]),
     ).fetchone()
     if already_opened:

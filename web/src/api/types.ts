@@ -54,6 +54,7 @@ export interface Account {
   account_class: AccountClass;
   account_subtype: UserAccountSubtype;
   institution: string | null;
+  account_last4: string | null;
   currency: string;
   opening_balance_minor: number | null;
   current_balance_minor: number;

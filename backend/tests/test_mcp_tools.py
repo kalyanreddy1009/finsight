@@ -575,7 +575,12 @@ def test_accounts_and_balances_matches_accounts_endpoint(env: ApiEnv, reader) ->
     seed(env)
     result = tools.accounts_and_balances(reader)
     assert result["currency"] == "INR"
-    assert result["items"] == api_get(env, "/accounts")
+    endpoint = api_get(env, "/accounts")
+    # The digits of an account number are for the owner's screen only, never for a model.
+    assert all("account_last4" in account for account in endpoint)
+    assert result["items"] == [
+        {name: value for name, value in account.items() if name != "account_last4"} for account in endpoint
+    ]
     assert all("encrypted_pdf_password" not in account for account in result["items"])
 
 

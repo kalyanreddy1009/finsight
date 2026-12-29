@@ -3,11 +3,14 @@ import { request } from "./client";
 import {
   createAccount,
   forgetPdfPassword,
+  getOpeningBalance,
   getPdfPasswordStatus,
   listAccounts,
+  putOpeningBalance,
   updateAccount,
   type AccountCreateBody,
   type AccountPatch,
+  type OpeningBalanceBody,
 } from "./accounts";
 
 vi.mock("./client", () => ({ request: vi.fn() }));
@@ -62,5 +65,42 @@ describe("accounts API", () => {
       ["GET", "/accounts/a%201/pdf-password"],
       ["DELETE", "/accounts/a%201/pdf-password"],
     ]);
+  });
+
+  it("sends the account type and last four digits in the PATCH body", async () => {
+    const patch: AccountPatch = { account_subtype: "BANK_CURRENT", account_last4: "1234" };
+    requestMock.mockResolvedValue({ data: { id: "a1" }, meta: null });
+
+    await updateAccount("a1", 2, patch);
+
+    expect(requestMock).toHaveBeenCalledWith("PATCH", "/accounts/a1", {
+      body: { account_subtype: "BANK_CURRENT", account_last4: "1234" },
+      headers: { "If-Match": "2" },
+    });
+  });
+
+  it("reads the opening balance with a GET to the opening-balance path", async () => {
+    const reply = { opening_balance_minor: 150000, opening_date: "2026-04-01", editable: true };
+    requestMock.mockResolvedValue({ data: reply, meta: null });
+
+    const result = await getOpeningBalance("a 1");
+
+    expect(requestMock).toHaveBeenCalledWith("GET", "/accounts/a%201/opening-balance");
+    expect(result).toEqual(reply);
+  });
+
+  it("puts the opening balance with If-Match and the idempotency key", async () => {
+    const body: OpeningBalanceBody = { opening_balance_minor: 0, opening_date: null };
+    const account = { id: "a1", version: 5 };
+    requestMock.mockResolvedValue({ data: account, meta: null });
+
+    const updated = await putOpeningBalance("a 1", 4, body, "key-2");
+
+    expect(requestMock).toHaveBeenCalledWith("PUT", "/accounts/a%201/opening-balance", {
+      body,
+      headers: { "If-Match": "4" },
+      idempotencyKey: "key-2",
+    });
+    expect(updated).toBe(account);
   });
 });

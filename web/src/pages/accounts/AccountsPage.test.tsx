@@ -17,6 +17,7 @@ vi.mock("../../api/accounts", () => ({
   listAccounts: vi.fn(),
   createAccount: vi.fn(),
   updateAccount: vi.fn(),
+  getOpeningBalance: vi.fn(() => Promise.resolve({ opening_balance_minor: 0, opening_date: null, editable: true })),
   getPdfPasswordStatus: vi.fn(),
   forgetPdfPassword: vi.fn(),
 }));
@@ -53,6 +54,7 @@ function account(
 ): Account {
   return {
     institution: null,
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     credit_limit_minor: null,
