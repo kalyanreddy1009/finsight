@@ -8,6 +8,7 @@ import { HomePage } from "./pages/HomePage";
 import {
   loadAccountsPage,
   loadAssistantPage,
+  loadInvestmentsPage,
   loadPlanPage,
   loadPrivacyPage,
   loadTransactionsPage,
@@ -16,6 +17,7 @@ import {
 // Home and the auth screens stay in the main bundle. The other pages load when first opened.
 const TransactionsPage = lazy(() => loadTransactionsPage().then((m) => ({ default: m.TransactionsPage })));
 const AccountsPage = lazy(() => loadAccountsPage().then((m) => ({ default: m.AccountsPage })));
+const InvestmentsPage = lazy(() => loadInvestmentsPage().then((m) => ({ default: m.InvestmentsPage })));
 const PlanPage = lazy(() => loadPlanPage().then((m) => ({ default: m.PlanPage })));
 const AssistantPage = lazy(() => loadAssistantPage().then((m) => ({ default: m.AssistantPage })));
 const PrivacyPage = lazy(() => loadPrivacyPage().then((m) => ({ default: m.PrivacyPage })));
@@ -65,6 +67,14 @@ export function App() {
               element={
                 <Lazy>
                   <AccountsPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path="accounts/investments"
+              element={
+                <Lazy>
+                  <InvestmentsPage />
                 </Lazy>
               }
             />

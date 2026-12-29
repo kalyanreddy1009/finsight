@@ -1,0 +1,177 @@
+/* Investments (/accounts/investments). Phone first: figures wrap into as many columns as fit, never a sideways
+   scroll. Colours are tokens; class colours only mark, names and numbers are always text. */
+
+.inv-total {
+  margin: 0;
+  font-size: clamp(2rem, 8vw, 3rem);
+  line-height: 1.15;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.inv-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(7.5rem, 100%), 1fr));
+  gap: var(--s-3);
+  margin: 0;
+}
+
+.inv-figures > div {
+  min-width: 0;
+}
+
+.inv-figures dd {
+  margin: 0;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.inv-words {
+  font-weight: 450;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.inv-gain.is-up {
+  color: var(--positive);
+}
+
+.inv-gain.is-down {
+  color: var(--negative);
+}
+
+.inv-note {
+  align-items: flex-start;
+}
+
+.inv-holdings,
+.inv-flows,
+.alloc-list {
+  margin: 0;
+  list-style: none;
+}
+
+.inv-flows,
+.alloc-list {
+  padding: 0;
+}
+
+.inv-holding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+  padding: var(--s-3) 0;
+}
+
+.inv-holding:first-child {
+  padding-top: 0;
+}
+
+.inv-holding:last-child {
+  padding-bottom: 0;
+}
+
+.inv-holding + .inv-holding,
+.inv-flow + .inv-flow {
+  border-top: 1px solid var(--line);
+}
+
+.inv-holding-head,
+.inv-flow-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.inv-flow-line {
+  flex-wrap: wrap;
+}
+
+.inv-holding-title,
+.inv-flow-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inv-holding-title > * {
+  margin: 0;
+}
+
+.inv-flow {
+  padding: var(--s-2) 0;
+}
+
+.inv-flow-main {
+  flex: 1 1 8rem;
+}
+
+/* The collapsed group of sold or matured holdings. The browser's own disclosure marker shows its state. */
+.inv-closed > summary {
+  min-height: 2.75rem;
+  padding-block: var(--s-3);
+  color: var(--text-2);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.alloc-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.alloc-segment {
+  flex-basis: 0;
+  min-width: 0;
+  background: var(--alloc-color);
+}
+
+.alloc-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--s-2);
+  padding: var(--s-1) 0;
+}
+
+.alloc-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--alloc-color);
+}
+
+/* The amount goes under the name, so a long class name or amount never squeezes the other. */
+.alloc-amount {
+  grid-row: 2;
+  grid-column: 2 / -1;
+}
+
+.alloc-percent {
+  grid-row: 1;
+  grid-column: 3;
+  text-align: end;
+}
+
+.is-EQUITY_MF { --alloc-color: var(--cat-transport); }
+.is-DEBT_MF { --alloc-color: var(--cat-groceries); }
+.is-HYBRID_MF { --alloc-color: var(--cat-shopping); }
+.is-STOCK { --alloc-color: var(--cat-food); }
+.is-ETF { --alloc-color: var(--cat-travel); }
+.is-GOLD_SGB { --alloc-color: var(--cat-utilities); }
+.is-FD { --alloc-color: var(--cat-health); }
+.is-EPF_PPF { --alloc-color: var(--cat-entertainment); }
+
+@media (forced-colors: active) {
+  .alloc-segment,
+  .alloc-dot {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}

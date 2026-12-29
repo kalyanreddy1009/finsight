@@ -612,3 +612,16 @@ describe("edit, close and reopen", () => {
     expect([isDisabled("Dormant Savings"), isDisabled("Spare Savings")]).toEqual([true, false]);
   });
 });
+
+describe("investments link", () => {
+  it("leads from the accounts page to the investments screen", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <AccountsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Investments" }).getAttribute("href")).toBe("/accounts/investments");
+    await screen.findByText("No accounts yet");
+  });
+});
