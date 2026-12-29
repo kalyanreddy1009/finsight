@@ -11,6 +11,7 @@ from datetime import date
 from typing import Any
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
+from app.ingestion.cas.models import CasFlow, CasScheme, CasStatement
 from app.ingestion.csv_parser import MAX_DATA_ROWS
 from app.ingestion.normalizer import RawParsedRow
 
@@ -21,8 +22,13 @@ MAX_MINOR = 10**15
 MAX_DESCRIPTION_CHARS = 20_000
 MAX_FIELD_CHARS = 128
 MAX_ERROR_CHARS = 300
+MAX_SCHEMES = 500
+MAX_NAME_CHARS = 200
+CAS_KINDS = frozenset({"BUY", "SELL", "DIVIDEND_PAYOUT", "DIVIDEND_REINVEST"})
+MAX_UNITS_MICRO = 10**17
+MAX_NAV_MICRO = 10**15
 
-_ERROR = re.compile(r"(PDF_[A-Z_]+|NO_PARSER): [^\r\n]*")
+_ERROR = re.compile(r"(PDF_[A-Z_]+|CAS_[A-Z_]+|NO_PARSER): [^\r\n]*")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -173,8 +179,8 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def decode_reply(data: bytes) -> ReadResult:
-    """The result, or StatementParseError: the worker's refusal, or BadReplyError."""
+def _result_of(data: bytes) -> Any:
+    """The result object, or StatementParseError: the worker's refusal, or BadReplyError."""
     try:
         message = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError):
@@ -185,4 +191,52 @@ def decode_reply(data: bytes) -> ReadResult:
         _require(_ERROR.fullmatch(detail) is not None)
         raise StatementParseError(detail)
     _require("result" in message)
-    return ReadResult(**_object(message["result"], _RESULT_CHECKS))
+    return message["result"]
+
+
+def decode_reply(data: bytes) -> ReadResult:
+    return ReadResult(**_object(_result_of(data), _RESULT_CHECKS))
+
+
+def _list(value: Any, limit: int, checks: dict[str, Callable[[Any], Any]], build: Callable) -> tuple:
+    _require(isinstance(value, list) and len(value) <= limit)
+    return tuple(build(**_object(item, checks)) for item in value)
+
+
+def _cas_kind(value: Any) -> str:
+    _require(isinstance(value, str) and value in CAS_KINDS)
+    return value
+
+
+_FLOW_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "flow_date": _date,
+    "kind": _cas_kind,
+    "amount_minor": lambda v: _integer(v, 1),
+    "units_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "balance_micro": lambda v: _integer(v, -MAX_UNITS_MICRO, MAX_UNITS_MICRO),
+}
+_SCHEME_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "name": lambda v: _text(v, MAX_NAME_CHARS),
+    "isin": _optional_text,
+    "folio": lambda v: _text(v, 64),
+    "opening_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "closing_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "nav_micro": lambda v: _integer(v, 0, MAX_NAV_MICRO),
+    "nav_date": _date,
+    "cost_minor": lambda v: _integer(v, 0),
+    "flows": lambda v: _list(v, MAX_ROWS, _FLOW_CHECKS, CasFlow),
+    "reversed_flows": lambda v: _list(v, MAX_ROWS, _FLOW_CHECKS, CasFlow),
+}
+_CAS_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "period_start": _date,
+    "period_end": _date,
+    "schemes": lambda v: _list(v, MAX_SCHEMES, _SCHEME_CHECKS, CasScheme),
+}
+
+
+def encode_cas_result(statement: CasStatement) -> bytes:
+    return json.dumps({"result": asdict(statement)}, default=date.isoformat).encode("ascii")
+
+
+def decode_cas_reply(data: bytes) -> CasStatement:
+    return CasStatement(**_object(_result_of(data), _CAS_CHECKS))
