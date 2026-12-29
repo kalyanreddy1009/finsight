@@ -9,9 +9,10 @@ they differ, and [README.md](../README.md) covers setup and settings.
 - FinSight is a private, single-owner personal finance app. It runs on one computer.
 - The backend is a FastAPI app with raw `sqlite3`. The web client is React, Vite and TypeScript.
 - The only outbound call is to a local Ollama server, and only when the assistant is used.
-- Built: the ledger, auth and sessions, accounts, categories, transactions, splits, CSV and bank PDF import,
+- Built: the ledger, auth and sessions, accounts and their edits, categories, transactions, splits, CSV and bank PDF
+  import, investment holdings with a detailed CAMS or KFintech CAS import, the XIRR engine and investments screen,
   budgets, recurring bills, goals, tax summary, the local assistant, encrypted nightly backups, and Docker.
-- Not built: card and CAS PDF parsers (`NO_PARSER`), investments and XIRR screens, offline sync, cloud AI,
+- Not built: credit card PDF parsers (`NO_PARSER`), NSDL or CDSL statements, live prices, offline sync, cloud AI,
   SQLCipher in use by default, and HTTPS outside localhost. See [Limits and open work](#limits-and-open-work).
 
 ## Technology decisions
@@ -298,10 +299,11 @@ Built by migrations in `backend/app/database/migrations/`:
 - Accounts and categories: `accounts` (0001, `emi_card_id` from 0008), `account_balance_snapshots`, `categories`, `merchants`, `merchant_aliases` (0005), `account_requests` (0007), `dismissed_recurring_merchants` (0013).
 - Statements: `statements` (0001, with `balance_source` from 0006, `read_from_scan` from 0016, `account_number_masked` from 0017), `statement_rows` (0003, transfer and review columns from 0006, `original_category_id` from 0012), `import_errors` (0001), `category_corrections` (0012).
 - Ledger: `journal_entries` (0001, `adjusts_transaction_id` from 0009, `split_request_hash` from 0010), `journal_lines` (0001), `transactions` (0001), `reimbursable_splits` (0001), `used_bill_payments` (0014).
-- Plan: `budgets`, `budget_categories`, `recurring_rules`, `financial_goals`, `investment_holdings` (0001).
+- Plan: `budgets`, `budget_categories`, `recurring_rules`, `financial_goals`, `investment_holdings` (0001, with `current_nav_micro` and `version` from 0020).
+- Investments: `holding_cashflows` and `wealth_requests` (0020). The `account_requests` table (0007) also serves account opening-balance edits.
 - Rollups: `monthly_category_rollups` (0001, maintained by trigger in 0015).
 - AI: `ai_requests`, `ai_insights` (0001).
-- Schema only, not written by the app: `server_changelog` (0001), `investment_holdings` (0001). The sync and investment features they were meant for are not built.
+- Schema only, not written by the app: `server_changelog` (0001). The sync feature it was meant for is not built.
 
 Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` transaction (`backend/app/database/migrate.py`).
 
@@ -322,7 +324,8 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 
 ## Limits and open work
 
-- Not built: card and CAS PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), investments and XIRR screens (`backend/app/finance/xirr_engine.py` has no caller), offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
+- Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
+- A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from the documented layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
   internet. Without Docker, nothing blocks its network access.
 - Categories marked private (`is_sensitive_private`) are left out of what a model can read, or merged into one "Private" amount. Overall and tax section totals still include them. The rules are in `app/finance/ai_privacy.py`, and the assistant, the monthly insight and the MCP tools share them.

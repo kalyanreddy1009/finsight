@@ -4,8 +4,8 @@ This guide describes how a release is cut by hand. Read the whole guide first.
 
 Current state:
 
-- There is no automated release. No CI workflow exists in this repository, and there is no
-  `.github/` folder.
+- There is no automated release. This branch has no `.github/` folder. A test workflow exists on the
+  `ci/github-tests` branch, and it is not merged into `main` yet.
 - 1.0.0 is the first release. It is a tag in this repository, not a published package.
 - Docker images are built on the local PC only. They are not published to any registry.
 - Every step marked **Owner decision** needs the owner's go-ahead first: merging into `main`,
@@ -203,10 +203,18 @@ statement folder, which are not part of the repository.
 
 ## What an automated workflow would still need
 
-There is no workflow today. Before one is added, these things would have to exist:
+The workflow file `.github/workflows/tests.yml` is on the `ci/github-tests` branch only. Its jobs are:
 
-- A CI workflow that runs the backend tests and lint, the web typecheck, lint, tests and build,
-  and the Docker build, on every change. The roadmap lists CI as still open in
+- **Server**: `uv sync --locked`, then `uv run ruff check .` and `uv run pytest` over the test files, split into three
+  parallel parts, on Ubuntu.
+- **Web**: `npm ci`, `npm run lint`, `npm test` and `npm run build`, on Node 26.
+- **Versions and secrets**: checks that `backend/pyproject.toml` and `web/package.json` hold the same version, and
+  scans tracked files for private key and token patterns.
+- **Docker images build**: `docker build backend` and `docker build web`.
+
+Before it runs on `main`, these things would have to exist:
+
+- Merging the `ci/github-tests` branch, which is an owner decision. The roadmap lists CI as still open in
   [ROADMAP.md](ROADMAP.md).
 - A rule that the two version numbers match, checked in CI.
 - A secret scan step in CI, in place of the manual step 8.

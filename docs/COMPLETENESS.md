@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 120 | 33 | 15 | 14 |
+| SPEC (architecture spec §1-§13) | 125 | 34 | 9 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
 | UIV2 (ui-v2-spec) | history, not audited | | | |
 | RULES (web-design-rules) | rewritten from the code | | | |
@@ -27,7 +27,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-1.3.2 | Cloud payloads are bucketed to 500 INR, sensitive categories redacted, per-request consent | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_amounts_round_half_up_to_nearest_500_inr | Bucketing and redaction are implemented and tested. `ZeroTrustPrivacyGateway` is imported only by tests. No consent flow exists. |
 | SPEC-1.4.1 | Every posted journal entry's signed lines sum to zero | Done | backend/app/database/migrations/0001_initial.sql:340; backend/app/finance/ledger_service.py:549; backend/tests/test_schema.py::test_unbalanced_entry_refuses_to_post | Check runs on DRAFT to POSTED (CLAUDE.md:27). |
 | SPEC-1.4.2 | Money is stored and computed as integer minor units; no floats in money paths | Done | backend/app/core/money.py:9; backend/tests/test_money.py::test_to_minor_rejects_float; backend/app/finance/xirr_engine.py:139; backend/tests/test_xirr_engine.py::test_engine_source_has_no_floats | Ledger money is integer. XIRR keeps amounts in paise, solves the rate with Decimal and returns basis points. |
-| SPEC-1.4.2b | Fractional mutual fund units stored as integer micro-units | Not done | `grep -rn "investment_holdings" backend/app` found nothing; the table exists only at backend/app/database/migrations/0001_initial.sql:249 | No code reads or writes holdings. |
+| SPEC-1.4.2b | Fractional mutual fund units stored as integer micro-units | Done | backend/app/database/migrations/0020_investments.sql:6; backend/app/finance/holdings.py:27; backend/tests/test_holdings.py | Units and NAV are integer micro-units (1 unit = 1,000,000). Money stays in paise. |
 | SPEC-1.4.3 | Re-uploading the same statement returns 409 and writes nothing | Done | backend/app/ingestion/pipeline.py:470; backend/app/api/v1/statements.py:115; backend/tests/test_pipeline.py::test_duplicate_file_raises_with_existing_id | |
 | SPEC-1.4.3b | Replaying an idempotent request does not double-post | Done | backend/app/finance/ledger_service.py:27; backend/app/api/deps.py:77; backend/tests/test_api_ledger.py::test_idempotent_replay_returns_same_transaction_without_double_posting | |
 | SPEC-1.4.4 | AI has no write path to ledger tables | Done | backend/app/ai/assistant.py:1; backend/app/mcp/server.py:1; backend/tests/test_api_ai.py::test_prompt_injection_text_cannot_change_the_ledger | Model gets no tools (assistant.py:1-5). MCP reader opens the DB read-only. |
@@ -42,8 +42,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Done | backend/app/finance/tax_rules.py; backend/tests/test_tax_rules.py | New expenses only. Clear phrases only; general medical and school charges are not tagged. Refunds recorded as refunds reduce the totals; one that arrives through a statement import is booked as income and does not. |
 | SPEC-2.1.5 | One-tap financial-year tax summary export | Done | backend/app/api/v1/tax.py:83 (`tax_summary_export`); backend/app/finance/tax_export.py; web/src/pages/plan/TaxSection.tsx:91 (`TaxDownload`); web/src/api/tax.ts:36; web/src/api/client.ts:226 (`requestFile`); web/src/lib/download.ts:5; web/src/pages/plan/TaxSection.test.tsx (`TaxSection CSV download`) | The Plan tab's Download CSV button fetches the selected year with the in-memory bearer token and saves the file. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
-| SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Not done | `grep -rn -i "CAMS\|NSDL\|ISIN\|CASParser" backend/app` found nothing | README.md, Limits lists it as not built. |
-| SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Partial | backend/app/finance/xirr_engine.py:54; backend/app/finance/xirr_engine.py:139; backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Module and tests exist. No endpoint or screen calls it (README.md, Limits). |
+| SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Partial | backend/app/ingestion/cas/reader.py (`read_cas`); backend/app/ingestion/cas/__init__.py (assumed layout); backend/app/finance/cas_import.py:271 (`apply`); backend/tests/test_cas_reader.py; backend/tests/test_cas_import.py | Detailed CAMS or KFintech CAS with selectable text: scheme, ISIN, folio, cost and cash flows are read. Tried only on made-up files in the documented layout, never a real one. Summary CAS, NSDL and CDSL statements and scans are refused. A line that cannot be placed with certainty refuses the whole file. Sale and dividend amounts are assumed printed before STT and TDS. |
+| SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Done | backend/app/finance/xirr_engine.py:54 (`_newton_raphson`); backend/app/finance/xirr_engine.py:139 (`compute_portfolio_xirr`); backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Newton-Raphson with a bisection fallback. Returns basis points, or None when no rate is found. Served per holding and for the portfolio by `GET /wealth/portfolio` (backend/app/finance/portfolio.py:193). |
 | SPEC-2.1.9 | Refunds net against the original purchase | Done | backend/app/finance/ledger_service.py:369; backend/tests/test_ledger_service.py::test_merchant_refund_offsets_expense; backend/tests/test_api_dashboard.py::test_refund_reduces_month_expense_and_reversal_restores_it | |
 | SPEC-2.1.10 | Transfers and card bill payments paired across a ±3-day window | Done | backend/app/ingestion/transfer_scoring.py:13; backend/app/ingestion/transfer_scoring.py:182; backend/tests/test_transfer_matching.py::test_card_credit_four_days_after_the_bank_debit_is_review_only | Gaps of 4 to 7 days are review-only. |
 | SPEC-2.1.11 | Real-time notification capture of provisional spends (Android/iOS) | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … the Android notification listener and iOS payment shortcut". |
@@ -100,7 +100,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.3.1 | Statement files stored encrypted with AES-256-GCM | Partial | backend/app/ingestion/document_store.py:56; backend/tests/test_document_store.py::test_saved_file_on_disk_does_not_contain_plaintext | One master key for all files, not a unique key per file (see SPEC-7.1.4). |
 | SPEC-5.3.2 | Parser provenance stored on each statement | Done | backend/app/ingestion/pipeline.py:368; backend/app/database/migrations/0001_initial.sql:96 | Parser name, version and fingerprint are stored. |
 | SPEC-5.4.1 | Layout fingerprint halts import on drift | Done | backend/app/ingestion/drift_guard.py:43; backend/app/ingestion/parsers/statement.py:111; backend/tests/test_pipeline.py::test_layout_drift_halts_and_writes_nothing; backend/tests/test_parsers_regression.py::test_swapped_amount_columns_are_read_by_their_headers | CSV headers, and page 1 headers with column positions for PDFs. |
-| SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Partial | backend/app/ingestion/parsers/__init__.py:10; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly | SBI, HDFC, ICICI and Axis are built from the made-up layouts in docs/STATEMENT_LAYOUTS.md and have not met a real statement. No CAS parser (M4). |
+| SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Partial | backend/app/ingestion/parsers/__init__.py:10; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly; backend/app/ingestion/cas/reader.py | SBI, HDFC, ICICI and Axis are built from the made-up layouts in docs/STATEMENT_LAYOUTS.md and have not met a real statement. A detailed CAMS or KFintech CAS reader exists (SPEC-2.1.7), also untested on a real file. No NSDL or CDSL parser. |
 | SPEC-5.5.1 | Regex extraction of UPI VPA, UTR, IMPS and NEFT references | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_upi_pattern_one_extracts_utr_vpa_and_clean_merchant; backend/tests/test_normalizer.py::test_imps_narration_is_classified_with_utr_and_no_vpa | |
 | SPEC-5.6.1 | Exact VPA and regex-alias categorization | Done | backend/app/ingestion/rule_categorizer.py:148; backend/tests/test_merchant_matching.py::test_user_alias_beats_user_regex_rule_and_library | |
 | SPEC-5.6.2 | ONNX embedding categorizer | Not done | see SPEC-3.1.7 | |
@@ -140,7 +140,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-6.2.12 | Reimbursable splits table | Done | backend/app/database/migrations/0001_initial.sql:200; backend/app/finance/ledger_service.py (`_insert_splits`, `_write_splits`) | |
 | SPEC-6.2.13 | Budgets and budget categories | Done | backend/app/database/migrations/0001_initial.sql:215; backend/app/finance/plan_queries.py:204 | |
 | SPEC-6.2.14 | Recurring rules | Done | backend/app/database/migrations/0001_initial.sql:232; backend/app/finance/plan_queries.py:314 | |
-| SPEC-6.2.15 | Investment holdings table | Not done | backend/app/database/migrations/0001_initial.sql:249; `grep -rn "investment_holdings" backend/app` finds nothing | Table exists, unused. |
+| SPEC-6.2.15 | Investment holdings table | Done | backend/app/database/migrations/0001_initial.sql:249; backend/app/database/migrations/0020_investments.sql:14; backend/app/finance/holdings.py:198 (`create_holding`); backend/tests/test_holdings.py | Holdings are unique per account, ISIN and folio, and carry a version. Cash flows are in `holding_cashflows` (0020). Holdings change the ledger only through the explicit balance match (backend/app/finance/portfolio.py:321). |
 | SPEC-6.2.16 | Financial goals | Done | backend/app/database/migrations/0001_initial.sql:266; backend/app/finance/plan_queries.py:256; backend/app/api/v1/goals.py:36 | |
 | SPEC-6.2.17 | Monthly category rollups | Done | backend/app/database/migrations/0015_category_rollups.sql:44 (trigger), :19 (backfill); backend/app/finance/category_rollups.py:66 (mismatches), :71 (monthly_totals); backend/app/api/v1/insights.py:24; backend/app/finance/ledger_service.py:638; backend/tests/test_category_rollups.py::test_backfill_from_migration_0014_matches_a_fresh_calculation | reimbursement_credit_minor is always 0 by design: money owed by others is booked to a separate account. |
 | SPEC-6.2.18 | AI request and insight audit rows | Done | backend/app/ai/assistant.py:217; backend/app/ai/assistant.py:239; backend/tests/test_api_ai.py::test_chat_writes_one_audit_row_without_question_or_answer | |
@@ -175,7 +175,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-8.1.1 | Reject a split whose reimbursable sum is at or above the total | Partial | backend/app/finance/ledger_service.py (`_check_splits`) | The check uses `>`, so an equal split is accepted (test_ledger_service.py::test_split_equal_to_total_has_no_expense_line). Spec §8.1 says `>=`. Owner decision: equal splits stay allowed, so nothing is left to do. |
 | SPEC-8.2.1 | Safe-to-spend formula: cash minus card, obligations and goal locks, floored at zero | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/safe_to_spend.py:50 | |
 | SPEC-8.2.2 | Daily safe burn over the remaining days of the month | Done | backend/app/finance/safe_to_spend.py:56; backend/tests/test_safe_to_spend.py::test_days_remaining_below_one_is_clamped_to_one | |
-| SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Partial | backend/app/finance/xirr_engine.py:139 | Engine exists, not served (see SPEC-2.1.8). Returns None on invalid input, not 0.0 as the spec's sketch does. |
+| SPEC-8.2.3 | Portfolio XIRR from dated cashflows | Done | backend/app/finance/portfolio.py:193 (`_portfolio_return`); backend/app/finance/xirr_engine.py:139; backend/tests/test_portfolio.py | Computed over the holdings whose history explains them. Returns None with a reason, not 0.0 as the spec's sketch does. |
 
 ## §9 AI architecture
 
@@ -203,7 +203,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
 | SPEC-10.1.9 | Billing-cycle grace-period countdown | Done | web/src/pages/accounts/cardDue.ts; web/src/pages/accounts/AccountRow.tsx; web/src/pages/accounts/cardDue.test.ts | "Payment due 2 Jan · in 7 days", from the billing and due days, on open cards with a balance owed. It does not know whether the last bill was already paid. |
 | SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Done | backend/app/finance/bill_calendar.py; backend/app/api/v1/recurring.py (`bill_calendar`); web/src/pages/plan/BillCalendar.tsx; web/src/pages/plan/PriceCreepBadge.tsx; backend/tests/test_api_bill_calendar.py; web/src/pages/plan/BillCalendar.test.tsx | Current month to 12 months ahead. Past months are not shown: the calendar lists dues, not payment history. |
-| SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Not done | no portfolio screen (see SPEC-2.1.7) | |
+| SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Done | web/src/pages/investments/Allocation.tsx; web/src/pages/investments/PortfolioSummary.tsx; web/src/pages/investments/InvestmentsPage.test.tsx | Allocation by asset class, with total value, gain and yearly return on Accounts > Investments. |
 | SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
 | SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
 | SPEC-10.1.14 | Live JSON preview before any cloud transmission | Not done | `grep -rn "preview-payload" backend/app web/src` finds nothing | |
@@ -218,13 +218,13 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.2 | `POST /auth/device-revoke` | Done | backend/app/api/v1/auth.py:178 | |
 | SPEC-11.3 | `GET /dashboard/summary` | Done | backend/app/api/v1/dashboard.py:10; backend/tests/test_api_dashboard.py::test_dashboard_numbers_for_a_known_ledger | |
 | SPEC-11.4 | `GET/POST /accounts` with Idempotency-Key | Done | backend/app/api/v1/accounts.py:36; backend/tests/test_api_accounts.py::test_replay_with_same_key_returns_the_same_account_once | |
-| SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Done | backend/app/api/v1/statements.py (`upload_statement`); backend/tests/test_api_statement_pdfs.py | CSV and bank PDFs. Card and CAS PDFs have no parser yet (SPEC-2.1.7). |
+| SPEC-11.5 | `POST /statements/upload` with SHA-256 dedup | Done | backend/app/api/v1/statements.py (`upload_statement`); backend/tests/test_api_statement_pdfs.py | CSV and bank PDFs. Credit card PDFs have no parser yet (`NO_PARSER`). A CAS goes to `/wealth/cas/import` instead (SPEC-2.1.7). |
 | SPEC-11.6 | `GET /statements/{id}/review` | Done | backend/app/api/v1/statements.py:160 | |
 | SPEC-11.7 | `POST /statements/{id}/commit` with Idempotency-Key | Done | backend/app/api/v1/statements.py:187; backend/tests/test_api_statements.py | |
 | SPEC-11.8 | `GET /transactions` cursor-paginated with filters | Done | backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_pagination_walks_every_row_exactly_once_in_order | |
 | SPEC-11.9 | `PATCH /transactions/{id}` with If-Match version | Done | backend/app/api/v1/transactions.py (`patch_transaction`); backend/app/finance/ledger_service.py (`replace_splits`); backend/tests/test_api_ledger.py::test_patch_category_and_splits_together | Notes, tax section, category and splits. Corrections are dated with the transaction. Splits that add up to the full amount are allowed (owner decision). The web Edit form adds, corrects and removes people (web/src/pages/transactions/TransactionEditForm.tsx). Splits are edited in place by id: an amount cannot go below what was already repaid, and a person who has repaid cannot be removed. Known limitation: if a category edit was posted in a later month before migration 0009, reversing that expense on its own date leaves category figures off in both months; month totals stay right. |
 | SPEC-11.10 | `POST /splits/{id}/settle` with Idempotency-Key | Done | backend/app/api/v1/splits.py:20; backend/tests/test_api_ledger.py::test_settle_split_flow | |
-| SPEC-11.11 | `GET /wealth/portfolio` | Not done | `grep -rn "wealth" backend/app` finds nothing | |
+| SPEC-11.11 | `GET /wealth/portfolio` | Partial | backend/app/api/v1/wealth.py:52 (`get_portfolio`); backend/tests/test_api_wealth.py | Returns holdings, asset allocation and XIRR. Net-worth history is served by `GET /net-worth`, not by this route, so the spec's list is not met in one response. |
 | SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
 | SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
 | SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device. After that they cannot be read, and they leave memory at the next AI request or restart. The cloud route is tracked in SPEC-1.3.1 and SPEC-1.3.2. |
@@ -260,7 +260,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.3.4 | Card payments and transfers do not change monthly totals | Done | backend/tests/test_api_dashboard.py::test_card_payment_and_transfer_do_not_move_month_totals | |
 | SPEC-13.3.5 | Group split routing and repayment settle without changing income | Done | backend/tests/test_ledger_service.py::test_friend_repayment_settles_receivable | |
 | SPEC-13.3.6 | Safe-to-spend shown after card liabilities, obligations and goal locks | Done | backend/app/finance/queries.py:321; backend/tests/test_api_plan.py::test_due_mandatory_bill_and_goal_lock_change_dashboard_figures | |
-| SPEC-13.3.7 | CAS import updates valuations and XIRR | Not done | see SPEC-2.1.7 | |
+| SPEC-13.3.7 | CAS import updates valuations and XIRR | Partial | backend/app/finance/cas_import.py:271 (`apply`); backend/app/finance/portfolio.py:264 (`portfolio_summary`); backend/tests/test_cas_import.py | Implemented: an import updates units, NAV, cost and cash flows, and the XIRR follows. Verified only on made-up statements. Not run on a real CAMS or KFintech file, and NSDL is not read. |
 | SPEC-13.3.8 | Provisional spends merge into statement rows without duplicates | Done | backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
 | SPEC-13.3.9 | Host RAM below 2.5 GB and Ollama unload within 2 minutes | Partial | backend/app/ai/ollama_provider.py:14 | Keep-alive is set. RAM cap is not configured and was not measured in this audit. |
 | SPEC-13.3.10 | No outbound packets to cloud AI without signed consent | Done | backend/app/ai/ollama_provider.py:41 | The only outbound call is to loopback Ollama. No cloud path exists. |
@@ -309,8 +309,10 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 ## Gaps to finish
 
 Backend
-- SPEC-2.1.7 / SPEC-6.2.15 / SPEC-11.11: CAMS/NSDL CAS parser, holdings table and wealth endpoint.
-- SPEC-5.4.2: CAS parser; check the four bank parsers against real statements.
+- SPEC-2.1.7 / SPEC-5.4.2 / SPEC-13.3.7: check the CAMS or KFintech CAS reader against a real statement; add the NSDL
+  and CDSL statements (not read).
+- SPEC-11.11: net-worth history is not in the `/wealth/portfolio` response.
+- SPEC-5.4.2: check the four bank parsers against real statements.
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 
 AI
@@ -321,7 +323,6 @@ AI
 Web
 - SPEC-10.1.5: a cropped picture of the PDF row that does not balance.
 - SPEC-10.1.7: receipts.
-- SPEC-10.1.11: portfolio screen.
 
 Security
 - SPEC-12.1.3 / SPEC-4.1.3: block the PDF worker's network and file access (container).

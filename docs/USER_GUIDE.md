@@ -11,6 +11,7 @@ Amounts are in Indian rupees (₹). Where a label appears on screen, it is shown
 - [Transactions](#transactions)
 - [Accounts](#accounts)
 - [Importing statements](#importing-statements)
+- [Investments](#investments)
 - [Plan](#plan)
 - [Assistant](#assistant)
 - [Privacy and devices](#privacy-and-devices)
@@ -359,8 +360,8 @@ Each account row has a **More actions for <account name>** button with these cho
   **Save changes** saves them.
   - The type changes only within its family: asset types among themselves, loans among themselves. A credit card's
     type cannot be changed.
-  - An account whose statements set its type, or that a card uses, cannot change type away from a bank account.
-    An account with holdings must stay an investment account.
+  - A bank account that has imported statements cannot change to another type. An account that a card's EMI is
+    linked to cannot change type at all. An account with holdings must stay an investment account.
   - **Last four digits** cannot change once an imported statement has set the account's number, and another open
     account of the same bank cannot have the same number.
   - The opening balance is locked once an imported statement sets it, and while the account is closed. The dialog says
@@ -488,6 +489,91 @@ FinSight checks each row against transactions you already have. A matching row i
 ### Limits of imports
 
 Only CSV files and text or scanned bank PDFs of SBI, HDFC, ICICI and Axis account statements are supported. See [Limits](#limits).
+
+## Investments
+
+Open **Accounts**, then **Investments**. The header reads **Investments**. Its actions are **Add holding** and, when you
+have a mutual fund or demat account, **Import a statement**.
+
+Holdings belong to an investment account: a demat account, a mutual fund account, a fixed deposit, or a PF, EPF or PPF
+account. Add one on the Accounts tab first.
+
+### Holdings
+
+Each holding has a row with these figures:
+
+- **Units** and **Price per unit**, for funds and shares. A fixed deposit or provident fund shows its value only.
+- **Value**, and **Gain**, the difference from the cost you entered. Without a cost, the page says **Cost not added**.
+- **Result** for a sold or matured holding: **Profit made**, or **Loss made** when it is negative.
+- **Yearly return**, worked out from your purchases, sales and payouts.
+
+The row menu has **Edit**, **Purchases and payouts** and **Delete**. Edit is unavailable on a closed account.
+
+Holding fields in **Add holding** and **Edit holding**:
+
+- **Name**, **Class** (Equity fund, Debt fund, Hybrid fund, Share, ETF, Gold bond, Fixed deposit, EPF or PPF), and
+  **Account**.
+- **ISIN (optional)**. An ISIN is 12 letters and digits, such as `INF200K01UT4`. It can be changed but not removed.
+- **Folio number (optional)**.
+- **Units** and **Price per unit (₹)**, or **Current value (₹)** for a fixed deposit or provident fund.
+- **Cost (₹)**: what you paid in total. Leave it blank if you do not know it.
+- **Value date**.
+
+### Purchases and payouts
+
+**Purchases and payouts** lists the entries of one holding. **Add entry** takes a **Kind**, **Date**, **Amount (₹)**
+and, except for a payout, **Units**. The kinds are **Bought**, **Sold**, **Payout received** and **Dividend reinvested**.
+Each entry can be deleted.
+
+### Yearly return and why it may be missing
+
+The yearly return (XIRR) counts when you put money in and took it out. FinSight shows it only when your entries explain
+the holding. Where it is not shown, the page says why:
+
+- "Add your purchases to see the yearly return." Nothing has been entered yet.
+- "Your entries do not match this holding's units or value date." Units or dates do not add up. For a fixed deposit or
+  provident fund the text names the cost or value date instead.
+- "Shown after 90 days of history." The first entry is less than 90 days old.
+- "Cannot be worked out from these entries."
+
+The total shows **Yearly return** once the holdings can be worked out, with a note of how much of the value it covers.
+
+### Total and allocation
+
+The total value is the sum of the holdings. **Gain** is shown only where a cost is added, and the page names how much of
+the value that covers. **Allocation** shows each asset class with its share of the total.
+
+### Sold or matured
+
+Holdings that have been sold or matured are listed under **Sold or matured (N)**, folded away by default.
+
+### Holdings and net worth
+
+Holdings do not change net worth by themselves. Net worth uses the account's ledger balance. When an account's holdings
+add up to a different figure, a note on the account says so, with a **Use the holdings value** button.
+
+Choosing it opens **Use the holdings value**. It says that FinSight records a value update dated today, so net worth uses
+that figure, and that it does not count as income or spending. Confirming posts the update. If the holdings changed
+meanwhile, the dialog asks you to check the figures again.
+
+Prices are typed in or come from a statement you import. FinSight does not download live prices.
+
+### Import a statement
+
+Import a detailed CAS (consolidated account statement) of CAMS or KFintech from the **Investments** page.
+
+1. Choose **Import a statement** and pick the **Account**. Only mutual fund and demat accounts are listed.
+2. Choose the PDF file. It must end in `.pdf`. Add the **Password (optional)** if the file has one; the hint is often
+   your PAN in capital letters.
+3. Choose **Check statement**. FinSight reads the file and shows each scheme with its units, value, value date, new
+   entries and status: **New**, **Will be updated**, **No change**, or **Older than what you have**. Nothing is saved yet.
+4. Choose **Import N holdings** to save it.
+
+The file and the password are not kept. Importing the same statement again adds nothing twice, and an entry you typed by
+hand with the same date, kind, amount and units is not added again.
+
+A line that FinSight cannot place with certainty refuses the whole file, and nothing is saved. The page shows a reason.
+Summary CAS files, NSDL and CDSL statements, scans and figures that do not add up are refused too. See [Limits](#limits).
 
 ## Plan
 
@@ -704,10 +790,21 @@ The app has a dark theme only. There is no light theme and no setting to change 
 
 These parts of FinSight are not built yet:
 
-- **Investments**: holdings, XIRR and investment screens are not built. Investment accounts can be recorded, but not analysed.
-- Credit card PDFs and CAS PDFs are not supported. Uploads of these are rejected.
-- Offline use is not built. You need a connection to the server.
+- Credit card PDFs are not supported. Uploads of these are rejected.
+- Offline use and offline sync are not built. You need a connection to the server.
+- Cloud AI, the embedding categoriser, and private network access from a phone are not built.
 - Phone access over HTTPS is not set up. The app runs over plain HTTP on the computer that hosts it.
+
+Investments:
+
+- Prices are typed in or come from an imported statement. FinSight does not download live prices.
+- A CAS is read only when it is a detailed statement of CAMS or KFintech with selectable text. Summary CAS files, NSDL
+  and CDSL statements, scans, and statements whose figures do not add up are refused, and so is any statement with a
+  line that FinSight cannot place with certainty. The whole file is refused in that case.
+- The CAS reader was written from the documented layout and has only been tried with made-up statements. It has not
+  met a real CAS.
+- The reader assumes that the amount of a sale or a dividend payout is printed before the STT or TDS deducted from it.
+  This is not confirmed against a real file.
 
 Other limits:
 

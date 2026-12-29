@@ -177,9 +177,31 @@ main ones the route returns; the general codes are listed after the tables.
 |---|---|---|---|---|---|
 | GET | /api/v1/accounts | Lists accounts. | 200 | `Authorization` | 401 |
 | POST | /api/v1/accounts | Creates an account. An optional opening balance and date are posted to the ledger. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
-| PATCH | /api/v1/accounts/{account_id} | Changes name, institution, credit limit, billing and due days, liquidity, or closes or reopens the account. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 409 `ACCOUNT_NOT_EMPTY`, 428, 400 `INVALID_IF_MATCH`, 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` |
+| PATCH | /api/v1/accounts/{account_id} | Changes name, institution, account type (within its family), last four digits for a bank account, credit limit, billing and due days, liquidity, or closes or reopens the account. A type or number change that the rules refuse changes nothing. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 409 `ACCOUNT_NOT_EMPTY`, 409 `ACCOUNT_HAS_HOLDINGS`, 409 `ACCOUNT_TYPE_IN_USE`, 409 `ACCOUNT_NUMBER_IN_USE`, 428, 400 `INVALID_IF_MATCH`, 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` |
+| GET | /api/v1/accounts/{account_id}/opening-balance | Returns the opening balance and date as the ledger holds them, the lock reason if any, and whether it can be edited. | 200 | `Authorization` | 404 `NOT_FOUND` |
+| PUT | /api/v1/accounts/{account_id}/opening-balance | Replaces the opening balance. The old live opening entry is reversed and a new one is posted. Refused when an imported statement set the balance or the account is closed. | 200 | `Authorization`, `Idempotency-Key`, `If-Match` | 409 `OPENING_BALANCE_LOCKED`, 409 `ACCOUNT_CLOSED`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_ERROR` |
 | GET | /api/v1/accounts/{account_id}/pdf-password | Says whether a PDF password is saved for the account. The password is never returned. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | DELETE | /api/v1/accounts/{account_id}/pdf-password | Removes the saved PDF password for the account. | 200 | `Authorization` | 404 `NOT_FOUND` |
+
+### Investments
+
+All routes are under `/api/v1/wealth`. Holdings belong to an investment account. Money is in paise, units and NAV are
+micro-units (x 1,000,000). Return values are in basis points.
+
+| Method | Path | What it does | Success | Headers | Main errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/wealth/portfolio | Returns the holdings, the totals, gain where a cost is added, the portfolio yearly return (XIRR) with its reason when it is not shown, the allocation by asset class, and the per-account totals. Net-worth history is at `/net-worth`. | 200 | `Authorization` | 401 |
+| POST | /api/v1/wealth/holdings | Adds a holding to an open investment account. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR` or `INVALID_ISIN`, 404 `NOT_FOUND`, 409 `DUPLICATE_HOLDING`, 409 `ACCOUNT_CLOSED` |
+| PATCH | /api/v1/wealth/holdings/{holding_id} | Changes a holding. Figures given are dated today unless a date is sent. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 422 `VALIDATION_ERROR` |
+| DELETE | /api/v1/wealth/holdings/{holding_id} | Deletes a holding and its cash flows. Allowed on a closed account. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 404 `NOT_FOUND` |
+| GET | /api/v1/wealth/holdings/{holding_id}/cashflows | Lists the purchases, sales and payouts of a holding. | 200 | `Authorization` | 404 `NOT_FOUND` |
+| POST | /api/v1/wealth/holdings/{holding_id}/cashflows | Adds a purchase, sale, payout or reinvested dividend. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 409 `DUPLICATE_CASHFLOW` |
+| DELETE | /api/v1/wealth/holdings/{holding_id}/cashflows/{cashflow_id} | Deletes one cash flow. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 404 `NOT_FOUND` |
+| POST | /api/v1/wealth/accounts/{account_id}/match-balance | Posts one value update, dated today, that makes the account's ledger balance equal its holdings value. Sent with the total the owner confirmed. | 200 | `Authorization`, `Idempotency-Key` | 409 `HOLDINGS_CHANGED`, 409 `NO_HOLDINGS`, 422 `NOT_AN_INVESTMENT_ACCOUNT` |
+| POST | /api/v1/wealth/cas/preview | Reads a CAS PDF and returns what an import would do. Writes nothing. The file is sent as multipart form data with the `account_id` and an optional `password`. | 200 | `Authorization` | 413 `FILE_TOO_LARGE`, 422 `UNSUPPORTED_FILE_TYPE`, 422 (a refusal code from the reader), 503 `PDF_READER_BUSY`, 422 `CAS_ACCOUNT_NOT_SUPPORTED` |
+| POST | /api/v1/wealth/cas/import | Saves what the preview showed. The form also sends `file_hash` from the preview, so a different file is refused. | 200 | `Authorization`, `Idempotency-Key` | 409 `CAS_FILE_CHANGED`, plus the errors of `cas/preview` |
+
+The uploaded file and the password are read by the PDF worker and are not stored.
 
 ### Categories
 
