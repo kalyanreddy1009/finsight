@@ -7,6 +7,8 @@ holding. The ledger stays the only source of net worth: match_balance is the one
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
+from itertools import accumulate
 from typing import Any
 
 from app.database import seed
@@ -21,6 +23,7 @@ Record = dict[str, Any]
 
 MIN_RETURN_DAYS = 90
 MATCH_MEMO = "Investment value update"
+_SOLVE_CACHE_SIZE = 1024
 _BASIS_POINTS = 10_000
 _UNIT_SIGNS = {"BUY": 1, "DIVIDEND_REINVEST": 1, "SELL": -1, "DIVIDEND_PAYOUT": 0}
 # Reinvested dividends never leave the investment, so they are not in the XIRR flows.
@@ -31,6 +34,15 @@ _HOLDINGS_SQL = (
     "a.current_balance_minor AS ledger_balance_minor "
     "FROM investment_holdings h JOIN accounts a ON a.id = h.account_id "
     "ORDER BY a.name, a.id, h.instrument_name, h.id"
+)
+# Accounts whose holdings were all deleted after their value reached the ledger, so it can be cleared.
+_EMPTIED_SQL = (
+    "SELECT a.id AS account_id, a.name, a.current_balance_minor FROM accounts a "
+    "WHERE a.account_subtype IN ('INVESTMENT_DEMAT', 'INVESTMENT_MF', 'FIXED_DEPOSIT', 'PF_EPF_PPF') "
+    "AND a.is_active = 1 AND a.current_balance_minor != 0 "
+    "AND NOT EXISTS (SELECT 1 FROM investment_holdings h WHERE h.account_id = a.id) "
+    "AND EXISTS (SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+    "WHERE l.account_id = a.id AND l.memo = ? AND e.status = 'POSTED') ORDER BY a.name, a.id"
 )
 _FLOWS_SQL = "SELECT holding_id, flow_date, kind, amount_minor, units_micro FROM holding_cashflows"
 
@@ -57,15 +69,30 @@ def _is_closed(row: sqlite3.Row) -> bool:
     return row["units_micro"] == 0 and row["current_value_minor"] == 0
 
 
+def _total(flows: list[_Flow], kind: str) -> int:
+    return sum(flow.amount_minor for flow in flows if flow.kind == kind)
+
+
+def _units_add_up(flows: list[_Flow], held_micro: int) -> bool:
+    """The units never go below zero from one day to the next and end at what is held."""
+    by_day: dict[date, int] = {}
+    for flow in flows:
+        by_day[flow.day] = by_day.get(flow.day, 0) + _UNIT_SIGNS[flow.kind] * flow.units_micro
+    running = list(accumulate(by_day[day] for day in sorted(by_day)))
+    return min(running) >= 0 and running[-1] == held_micro
+
+
 def _is_covered(row: sqlite3.Row, flows: list[_Flow]) -> bool:
     """True when the flows account for what is held now."""
     if row["asset_class"] in holdings.UNITLESS_CLASSES:
         kinds = {flow.kind for flow in flows}
-        # An emptied deposit also needs the money that came back.
-        returned = row["current_value_minor"] > 0 or kinds & {"SELL", "DIVIDEND_PAYOUT"}
-        return "BUY" in kinds and bool(returned)
-    units = sum(_UNIT_SIGNS[flow.kind] * flow.units_micro for flow in flows)
-    return any(flow.units_micro for flow in flows) and units == row["units_micro"]
+        if "BUY" not in kinds:
+            return False
+        # An emptied deposit needs the money that came back; an open one, the money still in it.
+        if _is_closed(row):
+            return "SELL" in kinds
+        return _total(flows, "BUY") - _total(flows, "SELL") == row["cost_basis_minor"]
+    return any(flow.units_micro for flow in flows) and _units_add_up(flows, row["units_micro"])
 
 
 def _end_date(row: sqlite3.Row, flows: list[_Flow]) -> date:
@@ -92,10 +119,16 @@ def _cash(row: sqlite3.Row, flows: list[_Flow]) -> list[tuple[date, int]]:
     return [*cash, (_end_date(row, flows), row["current_value_minor"])]
 
 
+@lru_cache(maxsize=_SOLVE_CACHE_SIZE)
+def _solve_cash(cash: tuple[tuple[date, int], ...]) -> int | None:
+    """The engine's rate, remembered so an unchanged portfolio is not solved on every request."""
+    return compute_portfolio_xirr(list(cash))
+
+
 def _solve(cash: list[tuple[date, int]], first: date, end: date) -> tuple[int | None, str | None]:
     if end - first < timedelta(days=MIN_RETURN_DAYS):
         return None, "TOO_RECENT"
-    rate = compute_portfolio_xirr(cash)
+    rate = _solve_cash(tuple(cash))
     return rate, None if rate is not None else "NOT_COMPUTABLE"
 
 
@@ -110,9 +143,21 @@ def _gain_bps(gain: int, cost: int) -> int | None:
     return round_half_up(gain * _BASIS_POINTS, cost) if cost else None
 
 
+def _gain(row: sqlite3.Row, flows: list[_Flow]) -> tuple[int | None, int | None]:
+    """(gain_minor, gain_bps): against cost while held; realised from the flows once sold."""
+    if not _is_closed(row):
+        gain = row["current_value_minor"] - row["cost_basis_minor"]
+        return gain, _gain_bps(gain, row["cost_basis_minor"])
+    if _history_gap(row, flows) is not None:
+        return None, None
+    bought = _total(flows, "BUY")
+    gain = _total(flows, "SELL") + _total(flows, "DIVIDEND_PAYOUT") - bought
+    return gain, _gain_bps(gain, bought)
+
+
 def _view(row: sqlite3.Row, flows: list[_Flow]) -> Record:
     internal = row["isin"].startswith(holdings.INTERNAL_ISIN_PREFIX)
-    gain = row["current_value_minor"] - row["cost_basis_minor"]
+    gain, gain_bps = _gain(row, flows)
     rate, reason = _holding_return(row, flows)
     return {
         "id": row["id"],
@@ -126,7 +171,8 @@ def _view(row: sqlite3.Row, flows: list[_Flow]) -> Record:
         "cost_basis_minor": row["cost_basis_minor"],
         "value_minor": row["current_value_minor"],
         "gain_minor": gain,
-        "gain_bps": _gain_bps(gain, row["cost_basis_minor"]),
+        "gain_bps": gain_bps,
+        "is_closed": _is_closed(row),
         "xirr_bps": rate,
         "xirr_reason": reason,
         "valuation_date": row["valuation_date"],
@@ -186,32 +232,57 @@ def _account_totals(rows: list[sqlite3.Row]) -> list[Record]:
     return list(totals.values())
 
 
+def _emptied_accounts(rows: list[sqlite3.Row]) -> list[Record]:
+    return [
+        {
+            "account_id": row["account_id"],
+            "name": clean_name(row["name"]),
+            "holdings_value_minor": 0,
+            "ledger_balance_minor": row["current_balance_minor"],
+        }
+        for row in rows
+    ]
+
+
 def portfolio_summary(conn: sqlite3.Connection) -> Record:
-    """Totals over every holding, in two queries. Money still marked in a closed account is left out."""
-    with transaction(conn):  # both reads see the same data
+    """Totals over every holding, in three queries. Money still marked in a closed account is left out."""
+    with transaction(conn):  # every read sees the same data
         all_rows = conn.execute(_HOLDINGS_SQL).fetchall()
         flows = _flows_by_holding(conn.execute(_FLOWS_SQL).fetchall())
+        emptied = conn.execute(_EMPTIED_SQL, (MATCH_MEMO,)).fetchall()
     rows = [row for row in all_rows if row["account_is_active"] or _is_closed(row)]
-    value = sum(row["current_value_minor"] for row in rows)
-    cost = sum(row["cost_basis_minor"] for row in rows)
+    held = [row for row in rows if not _is_closed(row)]
+    value = sum(row["current_value_minor"] for row in held)
+    cost = sum(row["cost_basis_minor"] for row in held)
     return {
         "total_value_minor": value,
         "total_cost_minor": cost,
         "gain_minor": value - cost,
         "gain_bps": _gain_bps(value - cost, cost),
         **_portfolio_return(rows, flows),
-        "as_of": min((row["valuation_date"] for row in rows if not _is_closed(row)), default=None),
+        "as_of": min((row["valuation_date"] for row in held), default=None),
         "allocation": _allocation(rows),
-        "accounts": _account_totals(rows),
+        "accounts": [*_account_totals(rows), *_emptied_accounts(emptied)],
         "holdings": [_view(row, flows.get(row["id"], [])) for row in rows],
     }
+
+
+def _was_matched(conn: sqlite3.Connection, account_id: str) -> bool:
+    """True when match_balance has posted to this account before; only it writes this memo."""
+    found = conn.execute(
+        "SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
+        "WHERE l.account_id = ? AND l.memo = ? AND e.status = 'POSTED' LIMIT 1",
+        (account_id, MATCH_MEMO),
+    ).fetchone()
+    return found is not None
 
 
 def _holdings_total(conn: sqlite3.Connection, account_id: str, expected_value_minor: int) -> int:
     rows = conn.execute(
         "SELECT current_value_minor FROM investment_holdings WHERE account_id = ?", (account_id,)
     ).fetchall()
-    if not rows:
+    # With every holding deleted, a value posted earlier can still be cleared.
+    if not rows and not (expected_value_minor == 0 and _was_matched(conn, account_id)):
         raise WealthError(409, "NO_HOLDINGS", "This account has no holdings to match.")
     total = sum(row["current_value_minor"] for row in rows)
     if total != expected_value_minor:

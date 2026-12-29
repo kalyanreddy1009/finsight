@@ -196,7 +196,17 @@ def test_bad_cashflow_body_is_a_422(env: ApiEnv, mf: str, changes: dict) -> None
 def test_folio_stays_out_of_logs_and_assistant_reads(env: ApiEnv, mf: str, caplog) -> None:
     caplog.set_level(logging.DEBUG)
     make(env, mf)
-    env.client.post(f"{API}/wealth/holdings", json=body(mf), headers=key())
+    other = make(env, mf, folio_number="2", units_micro=0)
+    refused = [
+        env.client.post(f"{API}/wealth/holdings", json=body(mf), headers=key()),
+        env.client.patch(
+            f"{API}/wealth/holdings/{other['id']}",
+            json={"folio_number": "SECRET-FOLIO-9"},
+            headers={"If-Match": "1"},
+        ),
+    ]
+    assert [error(response) for response in refused] == [(409, "DUPLICATE_HOLDING")] * 2
+    assert not any("SECRET-FOLIO-9" in response.text for response in refused)
     assert match(env, mf, 110_000).status_code == 200
     with env.db() as conn:
         seen = json.dumps(
@@ -330,3 +340,55 @@ def test_match_on_a_closed_account_is_refused(env: ApiEnv, mf: str) -> None:
     assert error(match(env, mf, 110_000)) == (409, "ACCOUNT_CLOSED")
     refused = env.client.post(f"{API}/wealth/holdings", json=body(mf, folio_number="2"), headers=key())
     assert error(refused) == (409, "ACCOUNT_CLOSED")
+
+
+def delete_holding(env: ApiEnv, holding_id: str) -> None:
+    url = f"{API}/wealth/holdings/{holding_id}"
+    assert env.client.delete(url, headers={"If-Match": "1"}).status_code == 200
+
+
+def test_match_clears_the_balance_after_every_holding_is_deleted(env: ApiEnv, mf: str) -> None:
+    holding_id = make(env, mf)["id"]
+    assert match(env, mf, 110_000).status_code == 200
+    delete_holding(env, holding_id)
+    assert error(match(env, mf, 110_000)) == (409, "NO_HOLDINGS")
+
+    data = match(env, mf, 0).json()["data"]
+
+    assert (data["posted_minor"], data["holdings_value_minor"], data["ledger_balance_minor"]) == (
+        -110_000,
+        0,
+        0,
+    )
+    assert balance(env, mf) == 0
+    again = match(env, mf, 0).json()["data"]
+    assert (again["posted_minor"], again["journal_entry_id"]) == (0, None)
+    env.assert_ledger_clean()
+
+
+def test_a_never_matched_account_without_holdings_keeps_its_balance(env: ApiEnv) -> None:
+    funds = env.account("Funds", "INVESTMENT_MF", opening_balance_minor=100_000, opening_date="2026-09-01")
+    delete_holding(env, make(env, funds)["id"])
+    assert error(match(env, funds, 0)) == (409, "NO_HOLDINGS")
+    assert balance(env, funds) == 100_000
+
+
+def test_an_emptied_account_stays_listed_until_its_old_value_is_cleared(env: ApiEnv, mf: str) -> None:
+    def listed() -> list[dict]:
+        return env.client.get(f"{API}/wealth/portfolio").json()["data"]["accounts"]
+
+    never_matched = env.account(
+        "Other funds", "INVESTMENT_MF", opening_balance_minor=100_000, opening_date="2026-09-01"
+    )
+    delete_holding(env, make(env, never_matched, folio_number="2")["id"])
+    holding_id = make(env, mf)["id"]
+    assert match(env, mf, 110_000).status_code == 200
+    delete_holding(env, holding_id)
+
+    before = listed()
+    assert match(env, mf, 0).status_code == 200
+
+    assert [(a["account_id"], a["holdings_value_minor"], a["ledger_balance_minor"]) for a in before] == [
+        (mf, 0, 110_000)
+    ]
+    assert listed() == []
