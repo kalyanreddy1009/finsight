@@ -299,3 +299,23 @@ def test_migration_gives_an_older_holding_a_micro_nav_and_version(tmp_path: Path
     stored = row(conn, "h")
     assert (stored["current_nav_micro"], stored["version"]) == (12_340_000, 1)
     conn.close()
+
+
+def test_asset_class_can_change_between_classes_with_units(conn):
+    holding_id = create(conn, draft(account(conn, "INVESTMENT_MF")))
+    holdings.update_holding(conn, holding_id, 1, {"asset_class": "DEBT_MF"}, TODAY)
+
+    row = holdings.get_holding_row(conn, holding_id)
+    assert (row["asset_class"], row["valuation_source"]) == ("DEBT_MF", "MANUAL")
+
+
+@pytest.mark.parametrize(("start", "target"), [("EQUITY_MF", "FD"), ("FD", "EQUITY_MF"), ("FD", "EPF_PPF")])
+def test_asset_class_cannot_change_to_or_from_a_deposit(conn, start, target):
+    account_id = account(conn, "INVESTMENT_MF")
+    item = draft(account_id) if start == "EQUITY_MF" else deposit(account_id, asset_class=start)
+    holding_id = create(conn, item)
+    changes = {"asset_class": target, "units_micro": 1, "nav_micro": 1, "isin": None}
+    with pytest.raises(WealthError):
+        holdings.update_holding(conn, holding_id, 1, changes, TODAY)
+    with pytest.raises(WealthError):
+        holdings.update_holding(conn, holding_id, 1, {"asset_class": target}, TODAY)

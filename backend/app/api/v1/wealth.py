@@ -1,4 +1,4 @@
-"""Investment endpoints: the portfolio, holdings, their cash flows and the balance match."""
+"""Investment endpoints: the portfolio, holdings, cash flows, the balance match and the CAS import."""
 
 import hashlib
 import json
@@ -6,19 +6,32 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Header
-from pydantic import BaseModel
+from fastapi import APIRouter, Form, Header, UploadFile
+from pydantic import BaseModel, SecretStr
 
-from app.api.deps import ClockDep, Conn, DeviceId, IdempotencyKey
+from app.api import auth_service
+from app.api.deps import ClockDep, Conn, DeviceId, IdempotencyKey, PdfReaderDep
 from app.api.envelope import ok
-from app.api.errors import ApiError
+from app.api.errors import ApiError, unauthorized
 from app.api.v1.wealth_schemas import CashflowIn, HoldingIn, HoldingPatchIn, MatchBalanceIn
 from app.api.versions import parse_if_match_version
-from app.finance import holdings, portfolio
+from app.finance import cas_import, holdings, portfolio
+from app.ingestion import pipeline
+from app.ingestion.base_parser import StatementParseError
+from app.ingestion.cas.models import CasStatement
+from app.ingestion.pdf_protocol import ReadRequest
+from app.ingestion.pdf_reader import PdfReader, PdfReaderBusyError
 
 router = APIRouter(prefix="/wealth", tags=["wealth"])
 
 IfMatch = Annotated[str | None, Header()]
+
+MAX_UPLOAD_BYTES = pipeline.MAX_FILE_BYTES
+MAX_PDF_PASSWORD_CHARS = 128
+# The name the client gave the file is not passed on: it can hold a PAN.
+_CAS_NAME = "cas.pdf"
+AccountField = Annotated[str, Form(max_length=64)]
+PasswordField = Annotated[SecretStr | None, Form(max_length=MAX_PDF_PASSWORD_CHARS)]
 
 
 @contextmanager
@@ -143,3 +156,76 @@ async def match_balance(
 
     with _refusals():
         return ok(holdings.run_once(conn, key, _request_hash(body, account_id), match))
+
+
+async def _cas_content(file: UploadFile) -> bytes:
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE", "Statement files are limited to 25 MB.")
+    if not content.startswith(b"%PDF-"):
+        raise ApiError(422, "UNSUPPORTED_FILE_TYPE", "Upload the statement as a PDF file.")
+    return content
+
+
+async def _read_cas(reader: PdfReader, content: bytes, password: SecretStr | None) -> CasStatement:
+    """The PDF is opened only by the worker process. Nothing of it or of the password is kept."""
+    typed = None if password is None else password.get_secret_value() or None
+    try:
+        return await reader.read_cas(ReadRequest(content, _CAS_NAME, typed, False))
+    except PdfReaderBusyError:
+        message = "Other statements are still being read. Try again in a minute."
+        raise ApiError(503, "PDF_READER_BUSY", message) from None
+    except StatementParseError as refused:
+        code, _, message = str(refused).partition(": ")
+        raise ApiError(422, code, f"{message[:1].upper()}{message[1:]}.") from None
+
+
+def _require_active(conn: Conn, device_id: str) -> None:
+    # The read can take a while, long enough for the device to have been revoked meanwhile.
+    if auth_service.find_active_device(conn, device_id) is None:
+        raise unauthorized("Session has been revoked.")
+
+
+@router.post("/cas/preview")
+async def preview_cas(
+    file: UploadFile,
+    account_id: AccountField,
+    conn: Conn,
+    reader: PdfReaderDep,
+    device_id: DeviceId,
+    password: PasswordField = None,
+) -> dict:
+    content = await _cas_content(file)
+    with _refusals():
+        cas_import.check_account(conn, account_id)  # before the slow read
+    statement = await _read_cas(reader, content, password)
+    _require_active(conn, device_id)
+    with _refusals():
+        shown = cas_import.preview(conn, account_id, statement)
+    return ok({"file_hash": hashlib.sha256(content).hexdigest(), **shown})
+
+
+@router.post("/cas/import")
+async def import_cas(
+    file: UploadFile,
+    account_id: AccountField,
+    file_hash: Annotated[str, Form(max_length=64)],
+    conn: Conn,
+    reader: PdfReaderDep,
+    key: IdempotencyKey,
+    clock: ClockDep,
+    device_id: DeviceId,
+    password: PasswordField = None,
+) -> dict:
+    content = await _cas_content(file)
+    if hashlib.sha256(content).hexdigest() != file_hash.lower():
+        raise ApiError(409, "CAS_FILE_CHANGED", "This is not the file that was previewed.")
+    statement = await _read_cas(reader, content, password)
+    _require_active(conn, device_id)
+    request_hash = hashlib.sha256(json.dumps([account_id, file_hash.lower()]).encode()).hexdigest()
+
+    def apply() -> holdings.Record:
+        return cas_import.apply(conn, account_id, statement, clock().date())
+
+    with _refusals():
+        return ok(holdings.run_once(conn, key, request_hash, apply))

@@ -1,23 +1,21 @@
-"""Reads one bank PDF in its own limited process, then exits.
+"""Reads one bank or CAS PDF in its own limited process, then exits.
 
 Run as a script: ``pdf_worker.py <memory_bytes> <cpu_seconds> <mode>``, the request on stdin, the reply
-on stdout. Mode ``text`` reads a PDF with selectable text; mode ``scan`` recognises a scanned one.
+on stdout. Mode ``text`` reads a PDF with selectable text; mode ``scan`` recognises a scanned one,
+mode ``cas`` reads a consolidated account statement of mutual funds.
 Any unexpected failure ends with a non-zero exit and no output.
 """
 
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
-
-if TYPE_CHECKING:  # the app package is imported only after the project folder is on the path
-    from app.ingestion.base_parser import ParsedStatement
+from typing import BinaryIO
 
 _TOO_COMPLEX = "PDF_TOO_COMPLEX: the file needs too much memory to read safely"
 # When memory runs out MuPDF can return a page with text missing and say nothing, so a read that came
 # close to the limit, or had an allocation refused, is not trusted.
 _SAFE_SHARE_PERCENT = 75
-_MODES = ("text", "scan")
+_MODES = ("text", "scan", "cas")
 
 
 def _private_stdout() -> BinaryIO:
@@ -28,7 +26,7 @@ def _private_stdout() -> BinaryIO:
     return reply
 
 
-def _parse(mode: str, readable: bytes, filename: str) -> "ParsedStatement":
+def _parse(mode: str, readable: bytes, filename: str) -> object:
     from app.ingestion.base_parser import StatementParseError
     from app.ingestion.parsers import BANK_PDF_PARSERS
 
@@ -44,15 +42,20 @@ def _parse(mode: str, readable: bytes, filename: str) -> "ParsedStatement":
     return parser.parse(readable, filename)
 
 
+def _result(mode: str, readable: bytes, filename: str, was_locked: bool) -> bytes:
+    from app.ingestion.pdf_protocol import ReadResult, encode_cas_result, encode_result
+
+    if mode == "cas":
+        from app.ingestion.cas.reader import read_cas
+
+        return encode_cas_result(read_cas(readable))
+    return encode_result(ReadResult(_parse(mode, readable, filename), was_locked))
+
+
 def _reply(memory_bytes: int, mode: str) -> bytes:
     from app.ingestion.base_parser import StatementParseError
     from app.ingestion.pdf_limits import memory_limit_was_hit, peak_memory_bytes
-    from app.ingestion.pdf_protocol import (
-        ReadResult,
-        decode_request,
-        encode_error,
-        encode_result,
-    )
+    from app.ingestion.pdf_protocol import decode_request, encode_error
     from app.ingestion.pdf_text import ran_out_of_memory, take_warnings
     from app.ingestion.pdf_unlock import StatementUnlocker, needs_password
 
@@ -62,7 +65,7 @@ def _reply(memory_bytes: int, mode: str) -> bytes:
             was_locked = needs_password(request.content)
             unlock = StatementUnlocker(request.password, request.password_is_saved)
             readable = unlock(request.content)
-            reply = encode_result(ReadResult(_parse(mode, readable, request.filename), was_locked))
+            reply = _result(mode, readable, request.filename, was_locked)
         except StatementParseError as refused:
             detail = str(refused)
             if detail.startswith(("PDF_PASSWORD_", "PDF_SAVED_PASSWORD_")):

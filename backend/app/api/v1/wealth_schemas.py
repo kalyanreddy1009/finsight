@@ -37,6 +37,7 @@ class HoldingPatchIn(Body):
     """Only fields present in the body change. The router rejects nulls except folio_number."""
 
     instrument_name: InstrumentName | None = None
+    asset_class: AssetClass | None = None
     cost_basis_minor: Value | None = None
     valuation_date: IsoDate | None = None
     isin: Isin | None = None

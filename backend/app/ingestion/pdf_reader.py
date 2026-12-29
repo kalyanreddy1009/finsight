@@ -1,4 +1,4 @@
-"""Has bank PDFs read by a separate, short-lived, limited process. The server never opens one itself.
+"""Has bank and CAS PDFs read by a separate, short-lived, limited process. The server never opens one itself.
 
 Nothing here may import the PDF library, directly or indirectly.
 """
@@ -8,17 +8,21 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import anyio
 
 from app.ingestion.base_parser import StatementParseError
+from app.ingestion.cas.models import CasStatement
 from app.ingestion.pdf_protocol import (
     BadReplyError,
     ReadRequest,
     ReadResult,
+    decode_cas_reply,
     decode_reply,
     encode_request,
 )
@@ -92,21 +96,27 @@ class PdfReader:
 
     async def read(self, request: ReadRequest) -> ReadResult:
         try:
-            return await self._read(self._text, request)
+            return await self._read(self._text, self._text.mode, request, decode_reply)
         except StatementParseError as refused:
             if not str(refused).startswith("PDF_SCANNED:"):
                 raise
         # The text slot is free again, so ordinary PDFs are read while this scan runs.
-        return await self._read(self._scan, request)
+        return await self._read(self._scan, self._scan.mode, request, decode_reply)
 
-    async def _read(self, lane: _Lane, request: ReadRequest) -> ReadResult:
+    async def read_cas(self, request: ReadRequest) -> CasStatement:
+        """A CAS is read under the limits of a text PDF, and counts towards the same queue."""
+        return await self._read(self._text, "cas", request, decode_cas_reply)
+
+    async def _read(
+        self, lane: _Lane, mode: str, request: ReadRequest, decode: Callable[[bytes], Any]
+    ) -> Any:
         # A native task.cancel() returns early; the thread and child run on until done or the wall limit.
         if lane.pending >= lane.limits.concurrent + lane.limits.waiting:
             raise PdfReaderBusyError()
         lane.pending += 1
         try:
             # A thread, not an asyncio subprocess: the --reload event loop on Windows cannot start one.
-            run = partial(self._run, lane.limits, lane.mode, encode_request(request))
+            run = partial(self._run, lane.limits, mode, encode_request(request), decode)
             return await anyio.to_thread.run_sync(run, limiter=lane.slots)
         finally:
             lane.pending -= 1
@@ -115,7 +125,7 @@ class PdfReader:
         sizes = [str(limits.memory_bytes), str(limits.cpu_seconds)]
         return [sys.executable, "-I", "-W", "ignore", str(self._worker_path), *sizes, mode]
 
-    def _run(self, limits: ReaderLimits, mode: str, data: bytes) -> ReadResult:
+    def _run(self, limits: ReaderLimits, mode: str, data: bytes, decode: Callable[[bytes], Any]) -> Any:
         try:
             process = subprocess.Popen(  # noqa: S603 - fixed command, no shell
                 self._command(limits, mode),
@@ -136,7 +146,7 @@ class PdfReader:
         if not reply:
             raise _failed("empty_reply", code)
         try:
-            return decode_reply(reply)
+            return decode(reply)
         except BadReplyError:
             raise _failed("bad_reply", code) from None
 

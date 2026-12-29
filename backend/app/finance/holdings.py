@@ -243,6 +243,11 @@ def _draft_of(row: sqlite3.Row) -> HoldingDraft:
 _VALUATION_FIELDS = frozenset({"units_micro", "nav_micro", "current_value_minor"})
 
 
+def _check_class_change(old: str, new: str) -> None:
+    if new != old and (old in UNITLESS_CLASSES or new in UNITLESS_CLASSES):
+        raise invalid("A deposit or provident fund cannot be changed into another kind, or the reverse.")
+
+
 def update_holding(
     conn: sqlite3.Connection, holding_id: str, expected_version: int, changes: Record, today: date
 ) -> None:
@@ -253,6 +258,7 @@ def update_holding(
         require_open_account(conn, row["account_id"])
         if _VALUATION_FIELDS & changes.keys():
             changes = {"valuation_date": today, "valuation_source": "MANUAL", **changes}
+        _check_class_change(row["asset_class"], changes.get("asset_class", row["asset_class"]))
         internal = row["isin"] if row["isin"].startswith(INTERNAL_ISIN_PREFIX) else None
         values = _columns(replace(_draft_of(row), **changes), today, internal)
         _check_unique(conn, values, holding_id)
