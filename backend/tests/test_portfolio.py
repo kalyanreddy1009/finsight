@@ -95,7 +95,7 @@ def test_a_return_needs_ninety_days(conn, mf, first, reason):
 def test_a_rate_that_cannot_be_solved(conn, mf):
     holding_id = fixed(conn, mf, 0)
     add(conn, holding_id, ONE_YEAR_AGO, "BUY", 100_000)
-    add(conn, holding_id, date(2026, 6, 1), "DIVIDEND_PAYOUT", 1)
+    add(conn, holding_id, date(2026, 6, 1), "SELL", 1)
     # 1 paisa back on 100000 is a rate below the engine's floor of -99.99%.
     assert returns(conn, holding_id) == (None, "NOT_COMPUTABLE")
 
@@ -242,3 +242,101 @@ def test_queries_do_not_grow_with_the_number_of_holdings(conn, mf):
     for folio in ("B", "C", "D"):
         add(conn, unit(conn, mf, folio), ONE_YEAR_AGO, "BUY", 100_000, HUNDRED_UNITS)
     assert queries_run() == few
+
+
+@pytest.mark.parametrize(
+    ("flows", "reason"),
+    [
+        ([("BUY", 30_000_000)], "HISTORY_INCOMPLETE"),  # 15,000,000 of the cost is unexplained
+        ([("BUY", 45_000_001)], "HISTORY_INCOMPLETE"),
+        ([("BUY", 45_000_000)], None),
+        ([("BUY", 50_000_000), ("SELL", 5_000_000)], None),
+        ([("BUY", 45_000_000), ("DIVIDEND_PAYOUT", 1_000)], None),
+    ],
+)
+def test_an_open_deposit_is_covered_only_when_its_flows_make_up_the_cost(conn, mf, flows, reason):
+    holding_id = fixed(conn, mf, 50_000_000, "EPF_PPF", cost=45_000_000)
+    for kind, amount in flows:
+        add(conn, holding_id, TWO_YEARS_AGO, kind, amount)
+    assert returns(conn, holding_id)[1] == reason
+
+
+def test_a_payout_alone_does_not_explain_an_emptied_deposit(conn, mf):
+    holding_id = fixed(conn, mf, 0, cost=0)
+    add(conn, holding_id, TWO_YEARS_AGO, "BUY", 10_000_000)
+    add(conn, holding_id, TODAY, "DIVIDEND_PAYOUT", 175_000)
+    assert returns(conn, holding_id) == (None, "HISTORY_INCOMPLETE")
+    assert portfolio.portfolio_summary(conn)["xirr_bps"] is None
+
+
+def sold_fund(conn, mf, folio="S") -> str:
+    """Bought for 50000, paid 1000 in dividends, reinvested 2000 and sold everything for 55000."""
+    holding_id = unit(conn, mf, folio, units=0, cost=50_000)
+    add(conn, holding_id, TWO_YEARS_AGO, "BUY", 50_000, HUNDRED_UNITS)
+    add(conn, holding_id, ONE_YEAR_AGO, "DIVIDEND_REINVEST", 2_000, 1_000_000)
+    add(conn, holding_id, ONE_YEAR_AGO, "DIVIDEND_PAYOUT", 1_000)
+    add(conn, holding_id, ONE_YEAR_AGO, "SELL", 55_000, HUNDRED_UNITS + 1_000_000)
+    return holding_id
+
+
+def test_a_sold_holding_shows_its_realised_gain(conn, mf):
+    item = view(conn, sold_fund(conn, mf))
+    assert (item["is_closed"], item["gain_minor"], item["gain_bps"]) == (True, 6_000, 1200)
+
+
+def test_a_sold_holding_without_full_history_shows_no_gain(conn, mf):
+    holding_id = unit(conn, mf, "S", units=0, cost=50_000)
+    item = view(conn, holding_id)
+    assert (item["is_closed"], item["gain_minor"], item["gain_bps"]) == (True, None, None)
+    add(conn, holding_id, ONE_YEAR_AGO, "SELL", 55_000, HUNDRED_UNITS)
+    item = view(conn, holding_id)
+    assert (item["gain_minor"], item["gain_bps"]) == (None, None)
+
+
+def test_portfolio_cost_and_gain_cover_only_what_is_held(conn, mf):
+    unit(conn, mf, "A")  # worth 110000, cost 100000
+    sold_fund(conn, mf)
+    unit(conn, mf, "T", units=0, cost=70_000)
+    summary = portfolio.portfolio_summary(conn)
+    assert (summary["total_cost_minor"], summary["gain_minor"], summary["gain_bps"]) == (
+        100_000,
+        10_000,
+        1000,
+    )
+    assert {item["folio_number"]: item["is_closed"] for item in summary["holdings"]} == {
+        "A": False,
+        "S": True,
+        "T": True,
+    }
+
+
+def test_selling_before_buying_is_incomplete(conn, mf):
+    holding_id = unit(conn, mf, "A")
+    add(conn, holding_id, TWO_YEARS_AGO, "SELL", 50_000, HUNDRED_UNITS)
+    add(conn, holding_id, ONE_YEAR_AGO, "BUY", 100_000, 2 * HUNDRED_UNITS)
+    assert returns(conn, holding_id) == (None, "HISTORY_INCOMPLETE")
+
+
+def test_same_day_sell_and_buy_are_netted(conn, mf):
+    holding_id = unit(conn, mf, "A")
+    add(conn, holding_id, ONE_YEAR_AGO, "SELL", 50_000, HUNDRED_UNITS)
+    add(conn, holding_id, ONE_YEAR_AGO, "BUY", 150_000, 2 * HUNDRED_UNITS)
+    assert returns(conn, holding_id) == (1000, None)
+
+
+def test_an_unchanged_portfolio_is_not_solved_again(conn, mf, monkeypatch):
+    calls = []
+    engine = portfolio.compute_portfolio_xirr
+
+    def counting(cash):
+        calls.append(cash)
+        return engine(cash)
+
+    monkeypatch.setattr(portfolio, "compute_portfolio_xirr", counting)
+    portfolio._solve_cash.cache_clear()
+    add(conn, unit(conn, mf, "A"), ONE_YEAR_AGO, "BUY", 100_000, HUNDRED_UNITS)
+    first = portfolio.portfolio_summary(conn)
+    solved = len(calls)
+    assert solved > 0
+    assert portfolio.portfolio_summary(conn) == first
+    assert len(calls) == solved
