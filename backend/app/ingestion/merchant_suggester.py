@@ -1,6 +1,6 @@
-"""Suggests a merchant for rows that no rule matched, by name similarity from the local model.
+"""Finds the known merchant with the most similar name for rows that no rule matched (local model).
 
-A suggestion is only ever shown for review; it never auto-approves a row.
+Only its category is suggested, for review; it never sets the merchant or approves a row.
 """
 
 import logging

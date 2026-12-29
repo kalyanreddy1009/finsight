@@ -160,6 +160,9 @@ describe("PrintedRow", () => {
     ["PDF_READER_BUSY", BUSY],
     ["PDF_ROW_NOT_FOUND", NOT_FOUND],
     ["PICTURE_UNAVAILABLE", NOT_FOUND],
+    ["PDF_UNREADABLE", NOT_FOUND],
+    ["PDF_READ_TIMEOUT", NOT_FOUND],
+    ["NO_PARSER", NOT_FOUND],
     ["NOT_FOUND", GENERIC],
   ])("shows the message for %s", async (code, message) => {
     const user = userEvent.setup();

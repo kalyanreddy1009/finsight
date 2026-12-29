@@ -135,7 +135,8 @@ function failureMessage(problem: unknown): string {
     case "DOCUMENT_UNAVAILABLE":
       return problem.message;
     default:
-      return FAILED_MESSAGE;
+      // The file itself cannot be read again, so another try would not help.
+      return /^PDF_|^NO_PARSER$/.test(problem.code) ? NOT_FOUND_MESSAGE : FAILED_MESSAGE;
   }
 }
 

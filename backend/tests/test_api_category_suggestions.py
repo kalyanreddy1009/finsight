@@ -7,11 +7,12 @@ import numpy as np
 import pytest
 
 from app.ingestion.embedding_model import EmbeddingModel
-from tests.api_helpers import ApiEnv, build_env
-from tests.test_api_statements import MASTER_KEY, review_rows, statement_csv, upload
+from tests.api_helpers import API, ApiEnv, build_env
+from tests.test_api_statements import MASTER_KEY, approve_all, commit, review_rows, statement_csv, upload
 from tests.test_statement_document import upload_pdf
 
 VODAFONE_ROWS = ["02/11/2026,VODAFONE,500.00,,9500.00", "03/11/2026,NETFLIX,199.00,,9301.00"]
+EMI_CSV = b"date,description,debit,credit,balance\n03/11/2026,INTEREST ON EMI,1000.00,,\n"
 
 
 class SameName:
@@ -46,7 +47,7 @@ def test_an_unmatched_csv_row_gets_a_suggestion_to_review(env: ApiEnv) -> None:
     assert response.status_code == 201, response.text
     unknown, known = review_rows(env, response.json()["data"]["statement_id"])
     assert unknown["confidence_score"] == 0.75
-    assert unknown["merchant_id"] is not None
+    assert unknown["merchant_id"] is None  # a guess is never stored as the merchant
     assert unknown["row_status"] == "PENDING_REVIEW"
     assert known["confidence_score"] > 0.95
     # The rows come first, then the known names: only the unmatched row is among the rows.
@@ -85,3 +86,43 @@ def test_a_device_revoked_while_names_are_compared_stores_nothing(env: ApiEnv) -
 
     assert response.status_code == 401, response.text
     assert env.sql("SELECT COUNT(*) FROM statements")[0][0] == 0
+
+
+def test_correcting_a_suggested_category_teaches_no_merchant(env: ApiEnv) -> None:
+    env.app.state.embedding_model = SameName()
+    before = env.sql("SELECT id, default_category_id FROM merchants ORDER BY id")
+    response = upload(env, env.account("HDFC"), statement_csv(VODAFONE_ROWS))
+    statement_id = response.json()["data"]["statement_id"]
+    guessed = review_rows(env, statement_id)[0]
+
+    changed = env.client.patch(
+        f"{API}/statements/rows/{guessed['id']}", json={"suggested_category_id": env.category("Phone")}
+    )
+    approve_all(env, statement_id)
+    committed = commit(env, statement_id)
+
+    assert (changed.status_code, committed.status_code) == (200, 201), committed.text
+    after = env.sql("SELECT id, default_category_id FROM merchants ORDER BY id")
+    assert [tuple(row) for row in after] == [tuple(row) for row in before]
+
+
+def test_a_card_emi_approved_by_rule_carries_no_guess(env: ApiEnv) -> None:
+    env.app.state.embedding_model = model = SameName()
+    card = env.account("Card", "CREDIT_CARD")
+
+    response = env.client.post(
+        f"{API}/statements/upload",
+        data={
+            "account_id": card,
+            "statement_kind": "CSV",
+            "opening_outstanding_minor": "0",
+            "closing_outstanding_minor": "100000",
+        },
+        files={"file": ("card.csv", EMI_CSV, "text/csv")},
+    )
+
+    assert response.status_code == 201, response.text
+    row = review_rows(env, response.json()["data"]["statement_id"])[0]
+    assert model.asked
+    assert row["row_status"] == "AUTO_APPROVED"
+    assert (row["confidence_score"], row["merchant_id"]) == (0.0, None)

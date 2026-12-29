@@ -27,7 +27,7 @@ from tests.statement_pdfs import (
     sample_rows,
 )
 from tests.test_api_statements import MASTER_KEY, statement_csv, upload_ok
-from tests.test_pdf_parsers import build_pdf, closing_block, cont, parse, standard_rows
+from tests.test_pdf_parsers import COLUMNS, build_pdf, closing_block, cont, parse, standard_rows
 
 START, END = date(2026, 1, 1), date(2026, 1, 31)
 PASSWORD = "Statement-Pass 2026"
@@ -407,3 +407,39 @@ def test_description_wrapped_over_a_page_break_keeps_the_band_on_its_page() -> N
     assert target.page_number == 1
     assert target.band[0] <= first.y0 and first.y1 <= target.band[1]
     assert target.band[1] < page_height
+
+
+def test_wrapped_reference_line_is_inside_the_band() -> None:
+    rows = [*standard_rows("hdfc"), ["", "", "WRAPREF", *[""] * (len(COLUMNS["hdfc"]) - 3)]]
+    head, tail = closing_block("hdfc", rows)
+    content = build_pdf("hdfc", [*head, *rows, *tail])
+    target = next(r for r in parse(content).rows if r.row_index == ERROR_INDEX)
+    doc = fitz.open(stream=content, filetype="pdf")
+    try:
+        reference = doc[0].search_for("WRAPREF")[0]
+    finally:
+        doc.close()
+
+    assert reference.y1 <= target.band[1]
+
+
+def test_device_revoked_while_the_row_is_drawn_gets_no_picture(env: ApiEnv) -> None:
+    content, _, _ = _tampered()
+    statement_id = _statement_with_error(env, content)
+    error_id = _error_id(env, statement_id)
+    reader = env.app.state.pdf_reader
+
+    class RevokingReader:
+        async def draw_row(self, request: Any) -> bytes:
+            picture = await reader.draw_row(request)
+            with env.db() as conn:
+                conn.execute("UPDATE devices SET is_revoked = 1 WHERE id = ?", (env.device_id,))
+                conn.commit()
+            return picture
+
+    env.app.state.pdf_reader = RevokingReader()
+
+    response = _picture(env, statement_id, error_id)
+
+    assert response.status_code == 401, response.text
+    assert response.headers["content-type"] == "application/json"

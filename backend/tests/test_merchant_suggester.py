@@ -125,7 +125,7 @@ def test_rules_win_over_a_suggestion(conn, food):
 
 
 def test_suggestion_on_an_income_row_falls_to_uncategorized_income(conn, food):
-    merchant = add_merchant(conn, "Ravi Stores", food)
+    add_merchant(conn, "Ravi Stores", food)
     model = FakeModel({"RAVI KUMAR": KEY, "RAVI STORES": at_similarity(0.9)})
     parsed = make_statement([(D, "RAVI KUMAR", 0, 50_000)])
     suggestions = run_suggest(conn, parsed, model)
@@ -134,7 +134,7 @@ def test_suggestion_on_an_income_row_falls_to_uncategorized_income(conn, food):
         suggestions=suggestions,
     )  # fmt: skip
     assert (cat.merchant_id, cat.category_id, cat.stage) == (
-        merchant, seed.UNCATEGORIZED_INCOME_CATEGORY_ID, "SIMILAR",
+        None, seed.UNCATEGORIZED_INCOME_CATEGORY_ID, "NONE",
     )  # fmt: skip
 
 
@@ -185,7 +185,7 @@ def test_unavailable_model_gives_nothing_and_one_warning_without_row_text(conn, 
 
 def test_similar_suggestion_is_pending_review_through_the_pipeline(conn, food):
     account = make_account(conn)
-    merchant = add_merchant(conn, "Ravi Kumar Stores", food)
+    add_merchant(conn, "Ravi Kumar Stores", food)
     model = FakeModel({"RAVI KUMAR": KEY, "RAVI KUMAR STORES": at_similarity(0.9)})
     parsed = make_statement([(D, "RAVI KUMAR", 25_000, 0)], opening=100_000)
     suggestions = run_suggest(conn, parsed, model)
@@ -199,7 +199,7 @@ def test_similar_suggestion_is_pending_review_through_the_pipeline(conn, food):
     )  # fmt: skip
     row = get_review(conn, result.statement_id).rows[0]
     assert (row["row_status"], row["merchant_id"], row["suggested_category_id"]) == (
-        "PENDING_REVIEW", merchant, food,
+        "PENDING_REVIEW", None, food,
     )  # fmt: skip
     assert row["confidence_score"] == 0.75
 

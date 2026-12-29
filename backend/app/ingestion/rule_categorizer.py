@@ -1,9 +1,9 @@
 """Rule-based merchant and category matcher.
 
 Stages, in order: exact VPA, user descriptor alias, existing merchant regex/substring alias,
-library descriptor alias, fuzzy descriptor match, then a similar-name suggestion from the local model.
+library descriptor alias, fuzzy descriptor match, then the category of a similar name (local model).
 The user's own rules always outrank the bundled library. Only the first four can reach the auto-approve
-threshold; a suggestion is only ever shown for review.
+threshold; a similar name only suggests a category for review and never sets the merchant.
 """
 
 import json
@@ -183,6 +183,12 @@ def categorize(
         return _result(conn, index.by_id[fuzzy.merchant_id], direction, FUZZY_CONFIDENCE, "FUZZY")
     suggested_id = suggestions.get(key) if suggestions and key else None
     suggested = index.by_id.get(suggested_id) if suggested_id else None
-    if suggested is not None:
-        return _result(conn, suggested, direction, SIMILAR_CONFIDENCE, "SIMILAR")
+    category_id = _usable_category(conn, suggested["default_category_id"], direction) if suggested else None
+    if category_id is not None:
+        # The guessed merchant is not named: nobody can check it, and a later correction would teach it.
+        return CategoryMatch(None, category_id, SIMILAR_CONFIDENCE, "SIMILAR")
+    return uncategorized(direction)
+
+
+def uncategorized(direction: str) -> CategoryMatch:
     return CategoryMatch(None, _uncategorized_id(direction), 0.0, "NONE")

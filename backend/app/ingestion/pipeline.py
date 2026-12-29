@@ -17,7 +17,7 @@ from app.ingestion.normalizer import (
     NormalizationResult,
     NormalizedTransactionCandidate,
 )
-from app.ingestion.rule_categorizer import categorize, load_merchants
+from app.ingestion.rule_categorizer import categorize, load_merchants, uncategorized
 from app.ingestion.statement_accounts import account_for_statement, held_by_another_account
 from app.ingestion.transfer_matching import (
     RowMatch,
@@ -358,6 +358,8 @@ def _stage_rows(
         )
         if parsed.from_scan and status == "AUTO_APPROVED":
             status = "PENDING_REVIEW"
+        if status == "AUTO_APPROVED" and cat.stage == "SIMILAR":
+            cat = uncategorized(c.direction)  # approved as a transfer or EMI, so nobody would see the guess
         staged.append(
             _StagedRow(
                 c,

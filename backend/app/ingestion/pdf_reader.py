@@ -61,6 +61,10 @@ SCAN_LIMITS = ReaderLimits(
 )
 
 
+# Pictures of rows have their own queue, so asking for several never keeps a statement from being read.
+PICTURE_LIMITS = ReaderLimits(concurrent=1, waiting=2)
+
+
 def _child_environment() -> dict[str, str]:
     """An allowlist, so that no secret of the server reaches the process that reads the file."""
     names = ("SYSTEMROOT",) if sys.platform == "win32" else ()
@@ -94,6 +98,7 @@ class PdfReader:
         self._worker_path = worker_path
         self._text = _Lane(limits or ReaderLimits(), "text")
         self._scan = _Lane(scan_limits or SCAN_LIMITS, "scan")
+        self._picture = _Lane(PICTURE_LIMITS, "picture")
 
     async def read(self, request: ReadRequest) -> ReadResult:
         try:
@@ -109,8 +114,8 @@ class PdfReader:
         return await self._read(self._text, "cas", request, decode_cas_reply)
 
     async def draw_row(self, request: ReadRequest) -> bytes:
-        """The PNG of the printed row named by request.row, drawn by the worker under the text limits."""
-        return await self._read(self._text, "picture", request, decode_picture_reply)
+        """The PNG of the printed row named by request.row, drawn by the worker in a queue of its own."""
+        return await self._read(self._picture, self._picture.mode, request, decode_picture_reply)
 
     async def _read(
         self, lane: _Lane, mode: str, request: ReadRequest, decode: Callable[[bytes], Any]
