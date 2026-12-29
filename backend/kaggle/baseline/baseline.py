@@ -67,7 +67,10 @@ class Server(NamedTuple):
 
 def _second_gpu() -> str:
     """GPU for the thinking-on server: GPU1 on a T4 x2 box, else share GPU0 (a 2B model fits twice)."""
-    result = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, check=False)
+    except FileNotFoundError:  # no NVIDIA driver, so there is no second GPU
+        return "0"
     return "1" if result.returncode == 0 and len(result.stdout.strip().splitlines()) > 1 else "0"
 
 
