@@ -55,8 +55,29 @@ def is_furniture(line: str) -> bool:
 
 
 def folio_of(line: str) -> str | None:
+    """The folio of a folio line. A folio number further along a line is not guessed at."""
     found = _FOLIO_RE.match(line)
-    return None if found is None else "".join(found[1].split())
+    if found is None:
+        if _FOLIO_RE.search(line):
+            raise unreadable("a folio number is not where it is expected")
+        return None
+    return "".join(found[1].split())
+
+
+def _heading_start(lines: list[str]) -> tuple[int, re.Match]:
+    """Where the scheme line begins, among the lines up to the registrar.
+
+    A registrar's code has a letter and a digit, which "14-B" has not. The last such line is taken, unless
+    a later line with another code stands apart from it: an address above the investor's name can look
+    like a code, while a wrapped name continues on the very next line.
+    """
+    codes = [(i, m) for i, line in enumerate(lines) if (m := _CODE_RE.match(line))]
+    if not codes:
+        raise unreadable("a scheme heading is missing")
+    full = [(i, m) for i, m in codes if re.search(r"[A-Z]", m[1]) and re.search(r"\d", m[1])]
+    if full and codes[-1][0] - full[-1][0] <= 1:
+        return full[-1]
+    return codes[-1]
 
 
 def scheme_of(lines: list[str]) -> tuple[str, str | None]:
@@ -68,10 +89,7 @@ def scheme_of(lines: list[str]) -> tuple[str, str | None]:
     end = next((i for i in range(len(lines) - 1, -1, -1) if "Registrar" in lines[i]), None)
     if end is None:
         raise unreadable("a scheme heading is missing")
-    codes = [(i, m) for i in range(end + 1) if (m := _CODE_RE.match(lines[i]))]
-    if not codes:
-        raise unreadable("a scheme heading is missing")
-    start, code = next(((i, m) for i, m in codes if any(c.isdigit() for c in m[1])), codes[-1])
+    start, code = _heading_start(lines[: end + 1])
     heading = " ".join(lines[start : end + 1])[code.end() :]
     name = _NAME_END_RE.split(heading, maxsplit=1)[0].strip(" -")[:_MAX_NAME]
     if not name:

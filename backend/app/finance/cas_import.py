@@ -34,7 +34,7 @@ _CLASS_WORDS = (
     (
         "DEBT_MF",
         r"debt|liquid|gilt|bond|overnight|money market|duration|credit risk|banking (&|and) psu|"
-        r"short term|floater|floating rate|treasury|g-sec",
+        r"short term|floater|floating rate|treasury|g-sec|savings fund",
     ),
 )
 # An ETF fund of funds is an ordinary mutual fund.
@@ -69,11 +69,15 @@ def check_account(conn: sqlite3.Connection, account_id: str) -> None:
 
 
 def _fingerprints(scheme: CasScheme, flows: tuple[CasFlow, ...], seen: Counter) -> list[str]:
-    """Identical lines are told apart by the order in which they appear."""
+    """Identical lines are told apart by the order in which they appear.
+
+    Only the folio before "/" is used: a statement may print it with or without its check digits.
+    """
+    folio = scheme.folio.partition("/")[0]
     found = []
     for flow in flows:
         parts = [
-            scheme.isin, scheme.folio, flow.flow_date.isoformat(), flow.kind,
+            scheme.isin, folio, flow.flow_date.isoformat(), flow.kind,
             flow.amount_minor, flow.units_micro, flow.balance_micro,
         ]  # fmt: skip
         key = json.dumps(parts)

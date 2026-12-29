@@ -146,6 +146,8 @@ def test_preview_shows_each_scheme_and_writes_nothing(env: ApiEnv, mf: str) -> N
         ("Sample Arbitrage Fund", "HYBRID_MF"),
         ("Sample Nifty 50 ETF", "ETF"),
         ("Sample Long Term Equity Fund", "EQUITY_MF"),
+        ("Sample Savings Fund", "DEBT_MF"),
+        ("Sample Equity Savings Fund", "HYBRID_MF"),
     ],
 )
 def test_asset_class_is_inferred_from_the_name(env: ApiEnv, mf: str, name: str, asset_class: str) -> None:

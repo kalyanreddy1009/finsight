@@ -98,3 +98,13 @@ def test_a_short_folio_is_completed_so_other_check_digits_no_longer_match(env: A
 
     assert env.sql("SELECT folio_number FROM investment_holdings")[0][0] == "91234567/89"
     assert data(importing(env, mf, pdf(scheme(folio="91234567 / 12"))))["holdings_added"] == 1
+
+
+@pytest.mark.parametrize(("first", "second"), [("91234567 / 89", "91234567"), ("91234567", "91234567 / 89")])
+def test_the_same_data_with_or_without_check_digits_adds_no_flow_again(
+    env: ApiEnv, mf: str, first: str, second: str
+) -> None:
+    data(importing(env, mf, pdf(scheme(folio=first))))
+
+    assert data(importing(env, mf, pdf(scheme(folio=second))))["cashflows_added"] == 0
+    assert stored(env) == (1, 1)
