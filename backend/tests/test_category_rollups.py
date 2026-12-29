@@ -270,6 +270,7 @@ def test_backfill_from_migration_0014_matches_a_fresh_calculation(tmp_path: Path
         "0017_statement_account_numbers",
         "0018_statement_discard_event",
         "0019_unverified_statement_balances",
+        "0020_investments",
     ]
     assert category_rollups.mismatches(conn) == ()
     assert rollup(conn, "2026-11", w.dining) == (50_000, 25_000, 0, 25_000, 7)
