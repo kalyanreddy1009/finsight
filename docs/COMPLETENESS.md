@@ -2,7 +2,7 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26. The §3, §4, §6, §10, §12 and §13 rows for backups and Docker were updated with milestone M7 on 2026-12-26.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26. The §3, §4, §6, §10, §12 and §13 rows for backups and Docker were updated with milestone M7 on 2026-12-26. The rows for the optional cloud review and the phone guide (SPEC-1.3.1, 1.3.2, 3.1.11, 3.1.12, 4.2.1, 5.12.3, 9.1.3, 9.2.2 to 9.2.4, 10.1.13, 10.1.14, 11.13, 11.14, 12.1.4 and 13.3.10) were updated on 2026-12-29.
 
 Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. It is also used where a later design decision replaced a ui-v3-spec value. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 125 | 34 | 9 | 14 |
+| SPEC (architecture spec §1-§13) | 131 | 34 | 3 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
 | UIV2 (ui-v2-spec) | history, not audited | | | |
 | RULES (web-design-rules) | rewritten from the code | | | |
@@ -23,8 +23,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
-| SPEC-1.3.1 | Strict zero-egress mode: a setting that disables all cloud AI calls | Partial | backend/app/core/config.py:16 | `cloud_ai_enabled` is read but nothing uses it (README.md, Settings). No cloud path exists, so no egress occurs today, but the switch is not wired. |
-| SPEC-1.3.2 | Cloud payloads are bucketed to 500 INR, sensitive categories redacted, per-request consent | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_amounts_round_half_up_to_nearest_500_inr | Bucketing and redaction are implemented and tested. `ZeroTrustPrivacyGateway` is imported only by tests. No consent flow exists. |
+| SPEC-1.3.1 | Strict zero-egress mode: a setting that disables all cloud AI calls | Done | backend/app/core/config.py (`cloud_ai_enabled`); backend/app/api/v1/ai_cloud.py (`_require_key`); backend/tests/test_api_ai_cloud.py::test_off_by_default_sends_nothing_on_every_route | With the setting false, every cloud route returns 403 before any work. In Docker there is a second layer: the API container has no route to the internet unless `docker-compose.cloud.yml` is named in `COMPOSE_FILE`. |
+| SPEC-1.3.2 | Cloud payloads are bucketed to 500 INR, sensitive categories redacted, per-request consent | Partial | backend/app/ai/cloud_review.py (`build_months`); backend/app/ai/privacy_filter.py:50; backend/tests/test_cloud_review.py::test_only_built_in_names_leave_and_the_rest_is_summed_before_rounding; backend/tests/test_cloud_review.py::test_private_income_is_left_out_beside_public_income | Bucketing, redaction and per-request consent are built and tested. Private income is left out. Partial: only monthly totals are sent, not the full payload set in the spec. |
 | SPEC-1.4.1 | Every posted journal entry's signed lines sum to zero | Done | backend/app/database/migrations/0001_initial.sql:340; backend/app/finance/ledger_service.py:549; backend/tests/test_schema.py::test_unbalanced_entry_refuses_to_post | Check runs on DRAFT to POSTED (CLAUDE.md:27). |
 | SPEC-1.4.2 | Money is stored and computed as integer minor units; no floats in money paths | Done | backend/app/core/money.py:9; backend/tests/test_money.py::test_to_minor_rejects_float; backend/app/finance/xirr_engine.py:139; backend/tests/test_xirr_engine.py::test_engine_source_has_no_floats | Ledger money is integer. XIRR keeps amounts in paise, solves the rate with Decimal and returns basis points. |
 | SPEC-1.4.2b | Fractional mutual fund units stored as integer micro-units | Done | backend/app/database/migrations/0020_investments.sql:6; backend/app/finance/holdings.py:27; backend/tests/test_holdings.py | Units and NAV are integer micro-units (1 unit = 1,000,000). Money stays in paise. |
@@ -42,7 +42,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.4 | Tax sections tagged automatically (80C/80D/HRA) | Done | backend/app/finance/tax_rules.py; backend/tests/test_tax_rules.py | New expenses only. Clear phrases only; general medical and school charges are not tagged. Refunds recorded as refunds reduce the totals; one that arrives through a statement import is booked as income and does not. |
 | SPEC-2.1.5 | One-tap financial-year tax summary export | Done | backend/app/api/v1/tax.py:83 (`tax_summary_export`); backend/app/finance/tax_export.py; web/src/pages/plan/TaxSection.tsx:91 (`TaxDownload`); web/src/api/tax.ts:36; web/src/api/client.ts:226 (`requestFile`); web/src/lib/download.ts:5; web/src/pages/plan/TaxSection.test.tsx (`TaxSection CSV download`) | The Plan tab's Download CSV button fetches the selected year with the in-memory bearer token and saves the file. |
 | SPEC-2.1.6 | Safe-to-spend liquidity after card dues, 30-day obligations and goal locks | Done | backend/app/finance/safe_to_spend.py:28; backend/app/finance/queries.py:321; backend/tests/test_safe_to_spend.py::test_surplus_case_returns_disposable_cash_and_daily_burn | |
-| SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Partial | backend/app/ingestion/cas/reader.py (`read_cas`); backend/app/ingestion/cas/__init__.py (assumed layout); backend/app/finance/cas_import.py:271 (`apply`); backend/tests/test_cas_reader.py; backend/tests/test_cas_import.py | Detailed CAMS or KFintech CAS with selectable text: scheme, ISIN, folio, cost and cash flows are read. Tried only on made-up files in the documented layout, never a real one. Summary CAS, NSDL and CDSL statements and scans are refused. A line that cannot be placed with certainty refuses the whole file. Sale and dividend amounts are assumed printed before STT and TDS. |
+| SPEC-2.1.7 | CAMS/NSDL CAS parsing, ISIN holdings and cost basis | Partial | backend/app/ingestion/cas/reader.py (`read_cas`); backend/app/ingestion/cas/__init__.py (assumed layout); backend/app/finance/cas_import.py:271 (`apply`); backend/tests/test_cas_reader.py; backend/tests/test_cas_import.py | Detailed CAMS or KFintech CAS with selectable text: scheme, ISIN, folio, cost and cash flows are read. Tried only on made-up files in an assumed layout, never a real one. Summary CAS, NSDL and CDSL statements and scans are refused. A line that cannot be placed with certainty refuses the whole file. Sale and dividend amounts are assumed printed before STT and TDS. |
 | SPEC-2.1.8 | Newton-Raphson XIRR over dated cashflows | Done | backend/app/finance/xirr_engine.py:54 (`_newton_raphson`); backend/app/finance/xirr_engine.py:139 (`compute_portfolio_xirr`); backend/tests/test_xirr_engine.py::test_single_year_gain_returns_about_ten_percent | Newton-Raphson with a bisection fallback. Returns basis points, or None when no rate is found. Served per holding and for the portfolio by `GET /wealth/portfolio` (backend/app/finance/portfolio.py:193). |
 | SPEC-2.1.9 | Refunds net against the original purchase | Done | backend/app/finance/ledger_service.py:369; backend/tests/test_ledger_service.py::test_merchant_refund_offsets_expense; backend/tests/test_api_dashboard.py::test_refund_reduces_month_expense_and_reversal_restores_it | |
 | SPEC-2.1.10 | Transfers and card bill payments paired across a ±3-day window | Done | backend/app/ingestion/transfer_scoring.py:13; backend/app/ingestion/transfer_scoring.py:182; backend/tests/test_transfer_matching.py::test_card_credit_four_days_after_the_bank_debit_is_review_only | Gaps of 4 to 7 days are review-only. |
@@ -69,8 +69,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py (`chat`, `insight`) | |
 | SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md, Settings). Spec names a different model. |
 | SPEC-3.1.10 | Ollama unloads after a 2-minute keep-alive | Done | backend/app/ai/ollama_provider.py:14; backend/app/ai/ollama_provider.py:101 | `KEEP_ALIVE = "2m"` is sent with each request. |
-| SPEC-3.1.11 | Optional Gemini or OpenAI cloud providers | Not done | `grep -rn -i "gemini\|openai" backend/app` finds only a CHECK constant in backend/app/database/migrations/0001_initial.sql:295 | |
-| SPEC-3.1.12 | Tailscale mesh and Caddy HTTPS | Partial | web/Caddyfile; docker-compose.yml | Caddy serves the web build inside Docker over plain HTTP (`auto_https off`) on 127.0.0.1 by default. No HTTPS and no Tailscale mesh. Not set up or tested. |
+| SPEC-3.1.11 | Optional Gemini or OpenAI cloud providers | Partial | backend/app/ai/cloud_providers.py (`PROVIDERS`, `CloudProvider`); backend/tests/test_cloud_providers.py::test_sends_the_exact_bytes_to_the_fixed_host | Both providers are built, each to a fixed host. Never tried with a real key or a real provider: the tests use pretend replies. Chat does not use them. |
+| SPEC-3.1.12 | Tailscale mesh and Caddy HTTPS | Partial | web/Caddyfile; docker-compose.yml | Caddy serves the web build inside Docker over plain HTTP (`auto_https off`) on 127.0.0.1 by default. No HTTPS and no Tailscale mesh in the code. The Tailscale steps in docs/DOCKER.md have not been tried. |
 | SPEC-3.1.13 | Docker Compose, `age` and `rclone` backup stack | Partial | docker-compose.yml; backend/Dockerfile; backend/app/backup/encryption.py; backend/app/backup/service.py (`_second_copy`) | Docker Compose and age (through pyrage) are built. `rclone` is not used: a second local folder (`FINSIGHT_BACKUP_COPY_DIR`) takes its place, so nothing is sent off the PC. |
 | SPEC-3.1.14 | Native mobile stack (React Native, Expo, Victory Native, FlashList) | Out of scope | CLAUDE.md:6-9 | "There is no native iOS/Android app." |
 | SPEC-3.2.1 | Container CPU and RAM caps (`.wslconfig`, cgroups) | Partial | docker-compose.yml (`mem_limit`, `cpus` per service) | Per-container caps are set through cgroups (API 2 GB and 2 CPUs, web 128 MB, bridge 64 MB). No `.wslconfig` file, so Docker Desktop's VM is not capped by the project. |
@@ -114,7 +114,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.11.1 | Fiscal-year tax report by section | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`, `tax_summary_export`); backend/app/finance/tax_export.py | Itemised by section, as JSON and CSV. |
 | SPEC-5.12.1 | AI gateway intent routing | Partial | backend/app/api/v1/ai.py (`chat`, `insight`) | Two fixed routes, `/ai/chat` and `/ai/insight`. No intent router. |
 | SPEC-5.12.2 | Pydantic validation of model output | Done | backend/app/api/v1/ai.py (`insight`); backend/tests/test_api_ai.py::test_insight_invalid_reply_is_rejected_and_not_stored | |
-| SPEC-5.12.3 | Consent verification before cloud calls | Not done | `grep -rn -i "consent" backend/app --include=*.py` finds nothing | No cloud path. |
+| SPEC-5.12.3 | Consent verification before cloud calls | Done | backend/app/api/v1/ai_cloud.py (`_verify`, `_grant`, `analyze`); backend/app/ai/cloud_review.py (`verify_consent`, `grant_consent`); backend/tests/test_api_ai_cloud.py::test_a_tampered_token_or_hash_is_refused_and_audited; backend/tests/test_api_ai_cloud.py::test_a_token_works_once | The token is signed and bound to the hash, provider, model and device, and lasts 10 minutes. The approval is recorded in `audit_events` before anything is sent. |
 | SPEC-5.13.1 | CQRS sync engine | Out of scope | CLAUDE.md:16-19 | Sync endpoints deferred. |
 
 ## §6 Database and ledger
@@ -183,11 +183,11 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 |---|---|---|---|---|
 | SPEC-9.1.1 | Known merchants and balances use deterministic code, not AI | Done | backend/app/ingestion/rule_categorizer.py:148; backend/app/finance/safe_to_spend.py:28 | |
 | SPEC-9.1.2 | Offline natural-language Q&A translates questions into read-only SQL templates | Done | backend/app/ai/tool_agent.py (`tool_dialogue`); backend/app/api/v1/ai.py (`chat`); backend/tests/test_tool_agent.py | The local model picks from read-only tools with fixed queries; it never writes SQL. Scores and limits: `docs/EVALUATION.md`. |
-| SPEC-9.1.3 | Cloud multi-month coaching | Not done | see SPEC-3.1.11 | |
+| SPEC-9.1.3 | Cloud multi-month coaching | Partial | backend/app/ai/cloud_review.py (`build_months`); backend/tests/test_cloud_review.py::test_current_and_two_earlier_months_with_activity_oldest_first | One review over the current month and up to two earlier ones. No coaching conversation, and no chat over the cloud. |
 | SPEC-9.2.1 | Insight schema limits: 160-char headline, 5 observations, 4 actions | Done | backend/app/ai/privacy_filter.py:23; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_more_than_five_observations; backend/tests/test_privacy_gateway.py::test_response_schema_rejects_headline_longer_than_160_chars | |
-| SPEC-9.2.2 | Cloud payload strips names and raw narrations | Partial | backend/app/ai/privacy_filter.py:50; backend/tests/test_privacy_gateway.py::test_payload_has_exactly_the_five_spec_top_level_keys | Payload builder exists but no cloud call uses it. |
-| SPEC-9.2.3 | Cloud payload hash stored with each request | Partial | backend/tests/test_privacy_gateway.py::test_hash_is_sha256_of_compact_sorted_json | Local chat stores a facts hash. No cloud request exists. |
-| SPEC-9.2.4 | Cloud provider abstraction | Not done | no cloud_providers module (`ls backend/app/ai` shows none) | |
+| SPEC-9.2.2 | Cloud payload strips names and raw narrations | Partial | backend/app/ai/privacy_filter.py:50; backend/app/ai/cloud_review.py (`build_months`); backend/tests/test_cloud_review.py::test_a_renamed_category_is_summed_into_other | Account names, merchants, dates, descriptions, balances, goals and bills are never sent. Only built-in category names, `Other` and one private total leave. Private income is left out. Partial: the review sends monthly totals only. |
+| SPEC-9.2.3 | Cloud payload hash stored with each request | Done | backend/app/ai/assistant.py (`record_request`, `record_insight`); backend/tests/test_api_ai_cloud.py::test_analyze_sends_the_previewed_bytes_after_recording_consent | Each send adds an `ai_requests` row with the SHA-256 hash of the exact request body and the consent signature. A finished review is saved in `ai_insights`. |
+| SPEC-9.2.4 | Cloud provider abstraction | Done | backend/app/ai/cloud_providers.py (`PROVIDERS`, `request_document`, `CloudProvider`); backend/tests/test_cloud_providers.py::test_request_document_asks_for_json_and_no_storage | Gemini and OpenAI sit behind one client. The request bytes are built once and sent unchanged. |
 
 ## §10 Client application
 
@@ -205,8 +205,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.10 | Plan renewal calendar with price-creep badges | Done | backend/app/finance/bill_calendar.py; backend/app/api/v1/recurring.py (`bill_calendar`); web/src/pages/plan/BillCalendar.tsx; web/src/pages/plan/PriceCreepBadge.tsx; backend/tests/test_api_bill_calendar.py; web/src/pages/plan/BillCalendar.test.tsx | Current month to 12 months ahead. Past months are not shown: the calendar lists dues, not payment history. |
 | SPEC-10.1.11 | Portfolio allocation and XIRR scorecard | Done | web/src/pages/investments/Allocation.tsx; web/src/pages/investments/PortfolioSummary.tsx; web/src/pages/investments/InvestmentsPage.test.tsx | Allocation by asset class, with total value, gain and yearly return on Accounts > Investments. |
 | SPEC-10.1.12 | Goal locks | Done | web/src/pages/plan/GoalRow.tsx:47; backend/app/api/v1/goals.py:36 | |
-| SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/StatusCard.tsx:5 | Local only. No toggle. |
-| SPEC-10.1.14 | Live JSON preview before any cloud transmission | Not done | `grep -rn "preview-payload" backend/app web/src` finds nothing | |
+| SPEC-10.1.13 | Assistant toggles between local and cloud AI | Partial | web/src/pages/assistant/CloudReviewCard.tsx; web/src/pages/AssistantPage.tsx | The cloud card sits beside the local assistant. There is no switch between local and cloud. Chat stays local. |
+| SPEC-10.1.14 | Live JSON preview before any cloud transmission | Done | web/src/pages/assistant/CloudReviewDialog.tsx; web/src/pages/assistant/CloudPayload.tsx; web/src/pages/assistant/CloudReview.test.tsx (`shows every figure, the exclusions, the provider note and the exact request`) | The dialog shows the exact request and the figures. Nothing is sent until the owner presses send. |
 | SPEC-10.1.15 | Device list and backup status on the privacy screen | Done | web/src/pages/privacy/PrivacyPage.tsx; web/src/pages/privacy/DevicesSection.tsx; web/src/pages/privacy/BackupsSection.tsx; web/src/pages/privacy/backupText.ts; web/src/pages/privacy/PrivacyPage.test.tsx; web/src/pages/privacy/BackupsSection.test.tsx | Devices can be listed and signed out. The backup section shows the newest backup, late or failed runs, the second copy and warnings, and runs a backup on request. |
 | SPEC-10.2.1 | Encrypted on-device SQLCipher replica and keystore | Out of scope | CLAUDE.md:12-13 | "Dropped from the spec: … hardware keystore / biometric key storage". |
 
@@ -226,8 +226,8 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-11.10 | `POST /splits/{id}/settle` with Idempotency-Key | Done | backend/app/api/v1/splits.py:20; backend/tests/test_api_ledger.py::test_settle_split_flow | |
 | SPEC-11.11 | `GET /wealth/portfolio` | Partial | backend/app/api/v1/wealth.py:52 (`get_portfolio`); backend/tests/test_api_wealth.py | Returns holdings, asset allocation and XIRR. Net-worth history is served by `GET /net-worth`, not by this route, so the spec's list is not met in one response. |
 | SPEC-11.12 | `GET /tax/summary/{fy}` | Done | backend/app/api/v1/tax.py (`tax_summary_itemised`) | `/tax/summary?fy=` still returns totals only. |
-| SPEC-11.13 | `POST /ai/preview-payload` | Not done | `grep -rn "preview" backend/app` finds nothing | |
-| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device. After that they cannot be read, and they leave memory at the next AI request or restart. The cloud route is tracked in SPEC-1.3.1 and SPEC-1.3.2. |
+| SPEC-11.13 | `POST /ai/preview-payload` | Done | backend/app/api/v1/ai_cloud.py (`preview_payload`); backend/tests/test_api_ai_cloud.py::test_preview_sends_nothing_and_shows_only_safe_figures | The route is `POST /api/v1/ai/cloud/preview-payload`. It sends nothing. |
+| SPEC-11.14 | `POST /ai/analyze` with Idempotency-Key | Done | backend/app/api/v1/ai.py (`chat`, `insight`); backend/app/core/replay_cache.py; backend/tests/test_api_ai.py::test_same_chat_key_and_question_replays_the_stored_answer | Split into `/ai/chat` and `/ai/insight`; both require the key. Finished answers are replayed from memory for 10 minutes per device. After that they cannot be read, and they leave memory at the next AI request or restart. The cloud route, `POST /api/v1/ai/cloud/analyze`, also needs the key and a consent token (SPEC-5.12.3). |
 | SPEC-11.15 | `POST /sync/push` and `GET /sync/pull` | Out of scope | CLAUDE.md:16-19 | Sync deferred. |
 
 ## §12 Security
@@ -237,7 +237,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-12.1.1 | Lost phone: biometric gate and hardware-bound key | Out of scope | CLAUDE.md:12-13 | Native client dropped. |
 | SPEC-12.1.2 | Lost device revoked remotely | Done | backend/app/api/v1/auth.py:178 | Same as SPEC-5.1.5. |
 | SPEC-12.1.3 | PDFs parsed in an air-gapped, read-only container | Partial | backend/app/ingestion/pdf_worker.py; docker-compose.yml | Separate limited process, see SPEC-4.1.3. The API container has no route to the internet (`internal` network), but the worker still runs inside that container, not in a container of its own. |
-| SPEC-12.1.4 | Cloud payloads never carry raw merchant strings; AI reads only rollup views | Partial | backend/app/mcp/server.py:1 | MCP reader is read-only. Cloud payloads are not built and there are no rollup views. |
+| SPEC-12.1.4 | Cloud payloads never carry raw merchant strings; AI reads only rollup views | Partial | backend/app/ai/cloud_review.py (`build_months`); backend/app/mcp/server.py:1 | The cloud review sends monthly totals built in code, never merchant strings. Rollup-only read views for the assistant are not built. The assistant reads through its lookup tools. |
 | SPEC-12.1.5 | Nightly `VACUUM INTO`, canary check, `age` encryption and offsite sync | Partial | backend/app/backup/service.py (`snapshot_database`); backend/app/backup/canary.py; backend/app/backup/encryption.py; backend/app/backup/schedule.py | Nightly `VACUUM INTO`, canary check and age encryption are built. Offsite sync is not: the optional second copy is another local folder, which is not offsite unless it is on another disk. |
 | SPEC-12.1.6 | Replica pull within 15 seconds after a keystore reset | Out of scope | CLAUDE.md:12-13 | Mobile replica dropped. |
 | SPEC-12.2.1 | Hardened `docker-compose.yml` and `.wslconfig` | Partial | docker-compose.yml | `docker-compose.yml` is hardened: read-only file systems, all capabilities dropped, `no-new-privileges`, internal network. No `.wslconfig`. |
@@ -263,7 +263,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-13.3.7 | CAS import updates valuations and XIRR | Partial | backend/app/finance/cas_import.py:271 (`apply`); backend/app/finance/portfolio.py:264 (`portfolio_summary`); backend/tests/test_cas_import.py | Implemented: an import updates units, NAV, cost and cash flows, and the XIRR follows. Verified only on made-up statements. Not run on a real CAMS or KFintech file, and NSDL is not read. |
 | SPEC-13.3.8 | Provisional spends merge into statement rows without duplicates | Done | backend/tests/test_statement_commit.py::test_provisional_upgrade_keeps_notes_and_splits | |
 | SPEC-13.3.9 | Host RAM below 2.5 GB and Ollama unload within 2 minutes | Partial | backend/app/ai/ollama_provider.py:14 | Keep-alive is set. RAM cap is not configured and was not measured in this audit. |
-| SPEC-13.3.10 | No outbound packets to cloud AI without signed consent | Done | backend/app/ai/ollama_provider.py:41 | The only outbound call is to loopback Ollama. No cloud path exists. |
+| SPEC-13.3.10 | No outbound packets to cloud AI without signed consent | Done | backend/app/api/v1/ai_cloud.py (`analyze`); backend/tests/test_api_ai_cloud.py::test_off_by_default_sends_nothing_on_every_route; backend/tests/test_api_ai_cloud.py::test_analyze_sends_the_previewed_bytes_after_recording_consent | Every cloud send needs a consent token that is verified and recorded first. Outside the cloud review, the only outbound call is to loopback Ollama. |
 | SPEC-13.3.11 | Nightly encrypted backups with canary restore | Done | backend/app/backup/schedule.py; backend/app/backup/restore.py; backend/app/backup/canary.py; backend/tests/test_backup_schedule.py; backend/tests/test_backup_restore.py | The canary runs on each backup, verify and restore. Offsite copy is SPEC-12.1.5. |
 
 ## UI v3 (docs/ui-v3-spec.md)
@@ -316,7 +316,8 @@ Backend
 - SPEC-7.1.17: publish the sync changelog at commit (category rollups are done, SPEC-6.2.17).
 
 AI
-- SPEC-1.3.1 / SPEC-1.3.2 / SPEC-9.2.x / SPEC-10.1.13 / SPEC-10.1.14: cloud provider, consent, preview payload, and the enable switch.
+- SPEC-1.3.2 / SPEC-9.2.2 / SPEC-10.1.13: the review leaves private income out and sends monthly totals only; chat has no cloud path and there is no local or cloud switch.
+- SPEC-3.1.11 / SPEC-9.1.3: the cloud providers have not been tried with a real key or provider; no multi-month coaching.
 - SPEC-3.1.7 / SPEC-7.1.13 / SPEC-5.6.2: ONNX categorizer.
 - SPEC-3.1.9: the default model differs from the spec.
 
@@ -326,10 +327,10 @@ Web
 
 Security
 - SPEC-12.1.3 / SPEC-4.1.3: block the PDF worker's network and file access (container).
-- SPEC-12.1.4: rollup-only AI read views (cloud not built).
+- SPEC-12.1.4: rollup-only AI read views are not built.
 
 Ops
-- SPEC-3.1.12 / SPEC-4.2.1: Tailscale and HTTPS for Caddy, and the private address for other devices.
+- SPEC-3.1.12 / SPEC-4.2.1: Tailscale and HTTPS for Caddy, and the private address for other devices. The phone steps in docs/DOCKER.md have not been tried.
 - SPEC-3.2.1 / SPEC-12.2.1: a `.wslconfig` file for the Docker Desktop VM.
 - SPEC-12.1.5: an offsite copy of the backups. The second copy is a local folder only.
 - SPEC-13.3.9: RAM cap and measured unload time.

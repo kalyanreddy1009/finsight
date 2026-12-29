@@ -153,8 +153,8 @@ Keep `FINSIGHT_BIND=127.0.0.1`. Do not set it to any other address: the password
 without encryption, and sign-in would not survive a page reload. Browsers keep the sign-in cookie only on HTTPS,
 or on `http://localhost`.
 
-[Tailscale](https://tailscale.com) gives this PC a private HTTPS address that only your own signed-in devices can
-open. FinSight stays on `127.0.0.1`, and Tailscale passes requests on to it. These steps follow Tailscale's
+[Tailscale](https://tailscale.com) gives this PC a private HTTPS address. Devices that your tailnet's access rules
+allow can open it, so keep other people off your tailnet and do not share this PC with them. FinSight stays on `127.0.0.1`, and Tailscale passes requests on to it. These steps follow Tailscale's
 documentation. They have not been tried with FinSight yet.
 
 1. Install Tailscale on this PC and on your phone. Sign in to the same Tailscale account on both.
@@ -193,9 +193,15 @@ FINSIGHT_CLOUD_AI_PROVIDER=gemini
 FINSIGHT_CLOUD_AI_KEY=your own key
 ```
 
-`FINSIGHT_CLOUD_AI_PROVIDER` is `gemini` or `openai`. The second file also joins the API container to the normal
-network, so it is no longer cut off from the internet. FinSight itself still sends nothing until you approve a
-request on the Assistant page. To turn it off, remove the lines and run `docker compose up -d` again.
+`FINSIGHT_CLOUD_AI_PROVIDER` is `gemini` or `openai`. `FINSIGHT_CLOUD_AI_MODEL` is optional: leave it unset to use the
+default for the provider, or name a model the provider offers. Set `FINSIGHT_CLOUD_AI_KEY` to your own key. Compose
+refuses to start while it is empty. The key is kept in the API container's environment, so anyone who can run
+`docker inspect` on this PC can read it.
+
+The second file does more than the review needs. It gives the whole API container internet access, including the
+part that reads statement PDFs. It also lets that container reach other services on this PC directly. FinSight
+itself still sends nothing until you approve a request on the Assistant page. To turn it off, remove the lines and run
+`docker compose up -d` again.
 
 ## Refresh requirements.lock
 

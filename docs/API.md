@@ -57,7 +57,7 @@ Other headers the API reads:
 | Header | Where it is needed |
 |---|---|
 | `Authorization: Bearer <token>` | Every route except health, `auth/status`, `auth/setup`, `auth/login` and `auth/refresh` |
-| `Idempotency-Key` | The seven create or action routes listed below |
+| `Idempotency-Key` | The eight create or action routes listed below |
 | `If-Match` | `PATCH /accounts/{account_id}` and `PATCH /transactions/{transaction_id}` |
 | `X-Requested-With: finsight` | `POST /auth/refresh` |
 | `Content-Type: multipart/form-data` | `POST /statements/upload` (file upload) |
@@ -77,6 +77,7 @@ not record the action twice:
 - `POST /statements/{statement_id}/commit`
 - `POST /ai/chat`
 - `POST /ai/insight`
+- `POST /ai/cloud/analyze`
 
 Rules, from `backend/app/api/deps.py`:
 
@@ -318,6 +319,19 @@ AI rate limit.
 | GET | /api/v1/ai/status | Says whether Ollama is reachable, whether the model is installed, and lists installed models. | 200 | `Authorization` | 401 `UNAUTHORIZED` |
 | POST | /api/v1/ai/chat | Answers a question by calling read-only lookup tools. Returns the answer and the tools used. | 200 | `Authorization`, `Idempotency-Key` | 503 `AI_UNAVAILABLE`, 503 `AI_MODEL_MISSING`, 503 `AI_NOT_LOCAL`, 504 `AI_TIMEOUT`, 502 `AI_PROVIDER_ERROR`, 502 `AI_INVALID_RESPONSE`, 429 `AI_BUSY`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_ERROR` |
 | POST | /api/v1/ai/insight | Writes the monthly summary from a snapshot of computed figures. No tools are used. | 200 | `Authorization`, `Idempotency-Key` | the same AI codes as `ai/chat`, plus 409 `IDEMPOTENCY_KEY_REUSED` |
+
+### AI cloud review
+
+The optional cloud review. It is off unless `FINSIGHT_CLOUD_AI_ENABLED` is `true`; `preview-payload` and `analyze` return 403
+`AI_CLOUD_OFF` otherwise, and 503 `AI_CLOUD_NOT_CONFIGURED` when no key is set. The two POST routes are counted against the AI rate
+limit. `preview-payload` sends nothing. `analyze` sends one request, and only with a consent token from
+`preview-payload` for the same figures, provider, model and device. Source: `backend/app/api/v1/ai_cloud.py`.
+
+| Method | Path | What it does | Success | Headers | Main errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/ai/cloud/status | Says whether the cloud review is on and has a key, and the provider, host and model. Never returns the key. | 200 | `Authorization` | 401 `UNAUTHORIZED` |
+| POST | /api/v1/ai/cloud/preview-payload | Returns the exact request body, the rounded figures, a payload hash and a consent token valid for 10 minutes. Sends nothing. | 200 | `Authorization` | 409 `AI_NOTHING_TO_REVIEW`, 403 `AI_CLOUD_OFF`, 503 `AI_CLOUD_NOT_CONFIGURED` |
+| POST | /api/v1/ai/cloud/analyze | Checks the consent token and that the figures still match the hash, records the approval, then sends the approved bytes once. Returns the insight. | 200 | `Authorization`, `Idempotency-Key`, JSON body `payload_hash` and `consent_token` | 403 `AI_CONSENT_INVALID`, 409 `AI_PREVIEW_CHANGED`, 409 `AI_CONSENT_USED`, 502 `AI_CLOUD_KEY_REJECTED`, 503 `AI_CLOUD_LIMIT`, 503 `AI_CLOUD_MODEL_MISSING`, 504 `AI_CLOUD_TIMEOUT`, 503 `AI_CLOUD_UNREACHABLE`, 502 `AI_CLOUD_DECLINED`, 502 `AI_CLOUD_ERROR`, 502 `AI_INVALID_RESPONSE`, 429 `AI_BUSY`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
 
 ### Backups
 

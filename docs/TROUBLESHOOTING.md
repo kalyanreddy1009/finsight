@@ -276,6 +276,23 @@ The status line and card show what is wrong. The **Check again** button tests it
 With Docker, the assistant is off until you set `COMPOSE_PROFILES=assistant` in `.env`. See
 [The AI assistant](DOCKER.md#the-ai-assistant).
 
+## The cloud review is refused
+
+The cloud review is optional and off by default. Its messages are shown on the review dialog. Setup is in
+[Cloud review](DOCKER.md#cloud-review) with Docker, or [Cloud review (optional)](../README.md#cloud-review-optional)
+otherwise.
+
+| Message | Meaning | What to do |
+|---|---|---|
+| Cloud AI is turned off. (`AI_CLOUD_OFF`) | `FINSIGHT_CLOUD_AI_ENABLED` is not `true`. | Set it to `true`, then restart the server. |
+| Cloud AI has no key. Set FINSIGHT_CLOUD_AI_KEY, then restart. (`AI_CLOUD_NOT_CONFIGURED`) | No key is set on the server. | Set your own key in `FINSIGHT_CLOUD_AI_KEY`, then restart. |
+| The cloud AI did not accept the key. Check FINSIGHT_CLOUD_AI_KEY, then review again. (`AI_CLOUD_KEY_REJECTED`) | The provider refused the key. | Check the key for typos, or create a new one in the provider's console. |
+| The cloud AI account has reached its limit. Try again later. (`AI_CLOUD_LIMIT`) | The provider's quota or rate limit is used up. | Wait, or check the account's limits with the provider. |
+| The cloud AI does not offer this model. Check FINSIGHT_CLOUD_AI_MODEL, then review again. (`AI_CLOUD_MODEL_MISSING`) | The model name is not one the provider offers. | Leave `FINSIGHT_CLOUD_AI_MODEL` unset for the default, or name a model the provider lists. |
+| Your figures changed since the preview. Review it again. (`AI_PREVIEW_CHANGED`) | The totals changed after the preview, so the approved request is no longer the one to send. Nothing was sent. | Choose **Review again** to see the new request. |
+| This approval was already used, or is not valid. (`AI_CONSENT_USED`, `AI_CONSENT_INVALID`) | Each approval works once, for ten minutes, for that request and device. | Review again. |
+| There is nothing to review yet. (`AI_NOTHING_TO_REVIEW`) | No income or spending in the months a review covers. | Add some transactions first. |
+
 ## Backups are off, late or failed
 
 **Backups are off.** appears on the **Privacy** page when no backup folder or public key is set. Follow

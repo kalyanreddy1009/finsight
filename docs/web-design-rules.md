@@ -234,6 +234,16 @@ The Assistant tab (`pages/AssistantPage.tsx`, `pages/assistant/`) has a status c
   button and "Clear conversation" are disabled. The page is busy while either a chat or a summary runs.
 - When the AI is not ready, the chips and the question box are disabled.
 - A failed answer shows its message with "Try again".
+- The cloud review (`pages/assistant/CloudReviewCard.tsx`) is a card on the Assistant tab. It appears in one of two
+  states. Without a key it says how to set `FINSIGHT_CLOUD_AI_KEY` and has no button. With a key it has the line "Ask
+  <provider> to comment on rounded monthly totals. You see exactly what would be sent first." and a secondary button
+  "Review what would be sent".
+- The dialog (`CloudReviewDialog.tsx`, title "Review before sending") is a native dialog. Its focus starts on the
+  explanation, never on the send button. It names the provider and host and says nothing is sent until the owner presses
+  send. Its second privacy line says the totals are rounded to the nearest Rs 500, names what is left out, and carries
+  the provider's data note. "Show the exact request" reveals the body text exactly as the server sent it.
+- The send button reads "Send to <provider>" and is the only primary action. A failed or uncertain send says whether it
+  may already have been sent. Cancel stays available until a send starts.
 
 ## Brand
 

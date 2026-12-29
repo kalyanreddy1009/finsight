@@ -19,6 +19,12 @@ All notable changes to FinSight are listed here. The format follows
 - Importing a detailed CAS of CAMS or KFintech from the investments screen: a check step, then an
   import. The file and its password are not kept. Re-importing adds no cash flow twice.
 - GitHub Actions runs the tests, the style checks, a secret scan and the Docker builds on every push.
+- An optional cloud review with Google Gemini or OpenAI, off by default. It sends rounded monthly totals only, after the
+  owner approves the exact request. The approval works once, for ten minutes, for that request and device, and is
+  recorded before sending. Private income is left out. Not yet tried with a real key or provider: the tests use pretend
+  replies. Chat and the monthly summary stay on this computer.
+- A phone access guide in `docs/DOCKER.md`, using Tailscale for a private HTTPS address. No app change is needed. It
+  has not been tried with FinSight or on a real phone.
 
 ### Changed
 
@@ -26,7 +32,7 @@ All notable changes to FinSight are listed here. The format follows
 
 ### Not built
 
-- Offline sync, cloud AI, credit card PDFs, the embedding categoriser, and private network access from a phone.
+- Offline sync, credit card PDFs, the embedding categoriser, and chat over the cloud review (the review covers the monthly figures only).
 - Live prices. Prices are typed in or come from the statement.
 - Summary CAS files, NSDL and CDSL statements, and scanned CAS files.
 

@@ -59,7 +59,7 @@ Your data stays on your own computer.
 
 | | |
 |---|---|
-| **Private** | No cloud account, no tracking and no bank login. The optional AI assistant runs on your computer too. |
+| **Private** | No cloud account, no tracking and no bank login. The AI assistant runs on your computer. An optional cloud review is off by default, and sends only rounded monthly totals after you approve the exact request. |
 | **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
 | **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
 | **Careful** | A statement is imported only after you have approved its rows. They must add up to its closing balance, and a file that states none is marked "Not checked". |
@@ -173,14 +173,14 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 
 <img src="docs/media/phone.webp" width="100%" alt="Home, Transactions, Accounts, Plan and Assistant at phone width, side by side.">
 
-Opening it from a real phone needs a private HTTPS address, which is not set up yet. See [Limits](#limits).
+To open it on a phone, use Tailscale for a private HTTPS address. The steps are in [docs/DOCKER.md](docs/DOCKER.md#phone-and-other-devices). They have not been tried yet, with FinSight or on a real phone. See [Limits](#limits).
 
 ## How it works
 
 ```mermaid
 flowchart LR
   Browser["Your browser"] -->|"localhost:8080"| Web["Web container<br/>Caddy, React app"]
-  Web -->|"/api"| API["API container<br/>FastAPI, no internet"]
+  Web -->|"/api"| API["API container<br/>FastAPI, no internet by default"]
   API --> DB[("SQLite ledger<br/>and encrypted files")]
   API -->|"every night"| Backups["Encrypted backups<br/>on your disk"]
   API -.->|"optional"| Bridge["Relay<br/>two requests only"]
@@ -328,10 +328,31 @@ How it works:
 - Each request that reaches the model writes one row to the `ai_requests` table in the local database:
   the purpose, the outcome, the latency and a hash (for a question: of its length and the tools used). The question and the answer text are not stored.
   Monthly summaries are also saved in `ai_insights`.
-- Nothing leaves the machine. The only network call goes to the Ollama address above.
+- Chat and the monthly summary never leave the machine. Their only network call goes to the Ollama address above.
+  The optional cloud review is the one exception, described below.
 
 If the Ollama address is not `localhost` or a loopback IP, the AI endpoints return `AI_NOT_LOCAL`
 and no request is sent.
+
+### Cloud review (optional)
+
+The cloud review is off until you turn it on. When it is on, it asks Google Gemini or OpenAI to comment on your
+monthly figures. Nothing is sent until you approve the exact request.
+
+- Turn it on with `FINSIGHT_CLOUD_AI_ENABLED=true`, and give your own key in `FINSIGHT_CLOUD_AI_KEY`. The key stays on
+  the server and is never shown in the browser. With Docker, see [docs/DOCKER.md](docs/DOCKER.md#cloud-review).
+- What is sent: approximate monthly income, and spending totals for this month and up to two earlier months that have
+  activity. All figures are rounded to the nearest Rs 500. Spending uses ten built-in category names. Any other
+  category name is added together as "Other". Private categories are added together with no name. Private income is
+  left out.
+- Never sent: account names, merchants, payment dates, descriptions, balances, goals or bills.
+- The Assistant page shows the exact request before anything is sent. An approval works once, for ten minutes, for
+  that request and that device. The approval is recorded in `audit_events` before the request is sent. Each send adds
+  one row to `ai_requests`, and a finished review is saved in `ai_insights`. A failed send still uses up the approval.
+- Google's free tier may use what is sent to improve its products, and its reviewers may read it. The paid tier does
+  not. OpenAI can keep requests for up to 30 days to check for abuse. FinSight sends `store: false` to both.
+- The cloud review has not been tried with a real key or a real provider. Its replies in the tests were made up.
+  Chat and the monthly summary never use it.
 
 On 500 made-up questions, the fine-tuned model answered 96.2% correctly. That score is somewhat optimistic; how it was
 measured and what it gets wrong is in [docs/EVALUATION.md](docs/EVALUATION.md). In Docker, the assistant is switched
@@ -374,7 +395,10 @@ With Docker, Compose reads `.env` and passes on only the settings named in `dock
 | `FINSIGHT_DB_DRIVER` | No | `sqlite` (default) or `sqlcipher`. The `sqlcipher` option needs the `sqlcipher3` package, which you must install yourself. | Leave unset |
 | `FINSIGHT_DB_KEY` | No | Passphrase for SQLCipher. Only used when `FINSIGHT_DB_DRIVER=sqlcipher`. | Any long random string |
 | `FINSIGHT_ALLOWED_ORIGINS` | No | JSON list of browser origins allowed to call the API. Empty by default. `"*"` is refused. The Vite dev proxy does not need it. | `'["http://localhost:5173"]'` |
-| `FINSIGHT_CLOUD_AI_ENABLED` | No | Read into settings but nothing uses it yet. | Leave unset |
+| `FINSIGHT_CLOUD_AI_ENABLED` | No | Set to `true` to allow the optional cloud review. Default `false`. Each request still needs your approval on the Assistant page. With Docker, see [docs/DOCKER.md](docs/DOCKER.md#cloud-review). | Leave unset, or `true` |
+| `FINSIGHT_CLOUD_AI_PROVIDER` | No | `gemini` (default) or `openai`. Used only by the cloud review. | Leave unset |
+| `FINSIGHT_CLOUD_AI_MODEL` | No | Model name for the chosen provider. Letters, digits, dots, dashes and underscores, up to 100 characters. Default is set in `backend/app/ai/cloud_providers.py`. | Leave unset, or a model your provider offers |
+| `FINSIGHT_CLOUD_AI_KEY` | No | Your own API key for the chosen provider. Read on the server only. The cloud review needs it. Blank means no key. | Your key. Never commit it |
 | `FINSIGHT_OLLAMA_URL` | No | Address of the local Ollama server. Default `http://127.0.0.1:11434`. The host must be `localhost` or a loopback address (`127.0.0.1`, `::1`, any `127.x.x.x`), with no user name or password. Any other host is refused with `AI_NOT_LOCAL`. | Leave unset unless Ollama listens on another port here |
 | `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `finsight-sft:2b`. It must run on this computer: names ending in `cloud` are refused. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you installed |
 | `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one question or summary, in whole seconds, including every tool lookup. Default `120`. Allowed range `1` to `600`. | Leave unset |
@@ -488,11 +512,14 @@ still reads no `.env` file.
   in Docker, where the web container sets it.
 - Secrets reach the app only as environment variables. With Docker, Compose reads them from `.env`: never commit or
   share that file.
-- The only outbound HTTP call is to the local Ollama server at `FINSIGHT_OLLAMA_URL`, and only when
-  the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
+- The only outbound HTTP call for chat and the monthly summary goes to the local Ollama server at `FINSIGHT_OLLAMA_URL`,
+  and only when the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
   and proxy environment variables are ignored for this call.
+- The cloud review is the only other outbound call. It is off unless `FINSIGHT_CLOUD_AI_ENABLED` is `true`, and it
+  sends a request only after you approve that exact request. Its host is fixed in the code (Google's or OpenAI's API).
 - In Docker, only the web page is published, on `127.0.0.1`. The API container has no route to the internet, runs
-  without root rights and has a read-only file system.
+  without root rights and has a read-only file system. The optional cloud review adds a second compose file that
+  gives the API container internet access. See [docs/DOCKER.md](docs/DOCKER.md#cloud-review).
 - Statement files, saved PDF passwords and backups are encrypted. **The database itself is not**: anyone who can read
   your disk can read it. Turn on BitLocker or similar disk encryption.
 
@@ -550,8 +577,7 @@ finsight/
 - Reading credit card statements, and CAS files other than a detailed CAMS or KFintech statement with selectable text.
   Summary CAS files, NSDL and CDSL statements and scanned CAS files are refused.
 - Live prices. Holding prices are typed in or come from an imported statement.
-- An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.
-- Offline use, cloud AI and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
+- Offline use and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
   its package is not included and such a database cannot be backed up.
 - Automated releases and published images.
 
@@ -559,6 +585,10 @@ finsight/
 
 - Statement reading on real statements. Only made-up ones have been tried.
 - Docker on Linux and macOS, and the browsers Safari and Firefox. No real phone or screen reader has been tried.
+- Phone access through Tailscale. The steps are written in [docs/DOCKER.md](docs/DOCKER.md#phone-and-other-devices),
+  but they have not been tried with FinSight or on a phone.
+- The optional cloud review. It has been tested only with made-up replies, never with a real key or provider. It
+  covers the monthly review only. Chat does not use it.
 
 **Good to know**
 

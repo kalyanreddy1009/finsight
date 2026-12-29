@@ -3,7 +3,7 @@
 This tutorial takes you from nothing to a useful month of data. It takes about 30 minutes. You will start
 FinSight, add your accounts and transactions, import a bank statement, set a budget, and turn on backups.
 
-FinSight runs on your own PC. Nothing is sent to a server on the internet. Use a browser on this PC at
+FinSight runs on your own PC. Nothing is sent to a server on the internet unless you turn on the optional cloud review and approve a request. Use a browser on this PC at
 `http://localhost:8080`.
 
 Before you start, follow the first start in [DOCKER.md](DOCKER.md#first-start). You need Docker Desktop, a

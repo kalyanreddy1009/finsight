@@ -8,12 +8,13 @@ they differ, and [README.md](../README.md) covers setup and settings.
 
 - FinSight is a private, single-owner personal finance app. It runs on one computer.
 - The backend is a FastAPI app with raw `sqlite3`. The web client is React, Vite and TypeScript.
-- The only outbound call is to a local Ollama server, and only when the assistant is used.
+- Outbound calls: the local Ollama server, when the assistant is used, and the optional cloud review, which is off by
+  default and sends only after the owner approves the exact request.
 - Built: the ledger, auth and sessions, accounts and their edits, categories, transactions, splits, CSV and bank PDF
   import, investment holdings with a detailed CAMS or KFintech CAS import, the XIRR engine and investments screen,
   budgets, recurring bills, goals, tax summary, the local assistant, encrypted nightly backups, and Docker.
 - Not built: credit card PDF parsers (`NO_PARSER`), NSDL or CDSL statements, live prices, offline sync, cloud AI,
-  SQLCipher in use by default, and HTTPS outside localhost. See [Limits and open work](#limits-and-open-work).
+  SQLCipher in use by default, HTTPS outside localhost, and chat over the cloud review (which covers the monthly review only). See [Limits and open work](#limits-and-open-work).
 
 ## Technology decisions
 
@@ -32,6 +33,7 @@ they differ, and [README.md](../README.md) covers setup and settings.
 | React, Vite, TypeScript, mobile-first | The client is a responsive web app, not a native app | `CLAUDE.md`, `web/package.json` |
 | Caddy in the web container | Serves the build, sets headers, passes `/api` to the API | `web/Caddyfile`, `web/Dockerfile` |
 | Ollama for the assistant | Model runs on this computer only | `backend/app/ai/ollama_provider.py`, `web/bridge.Caddyfile` |
+| Optional cloud review (Gemini or OpenAI) | Off by default. Sends rounded monthly totals only, after the owner approves the exact request | `backend/app/ai/cloud_review.py`, `backend/app/ai/cloud_providers.py`, `backend/app/api/v1/ai_cloud.py` |
 
 ## Diagrams
 
@@ -225,6 +227,14 @@ a memory and CPU cap, and no file writes (see [Security model](#security-model))
 Ollama address, which must be loopback. The third is the backup folder, which holds encrypted data that can
 leave the PC.
 
+The cloud review consent flow. `POST /ai/cloud/preview-payload` builds the request from monthly totals and returns
+its bytes, a SHA-256 hash of them and a signed token that lasts 10 minutes and is bound to that hash, the provider,
+the model and the device (`backend/app/ai/cloud_review.py`, `issue_consent`). The token is signed with a key derived
+for this purpose, not the JWT secret. `POST /ai/cloud/analyze` then checks the token, rebuilds the request and
+refuses it if the hash differs. It records the approval in `audit_events` before anything is sent, so a token works
+once, and a failed send uses it up. The bytes sent are the ones the owner saw. Sources: `backend/app/api/v1/ai_cloud.py`
+(`analyze`, `_verify`, `_rebuild`, `_grant`), `backend/app/ai/cloud_review.py` (`grant_consent`, `verify_consent`).
+
 ## Rules that must not break
 
 Each rule names the code or trigger that enforces it. A change that weakens one of them needs a review.
@@ -327,9 +337,10 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 - Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
 - A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from an assumed layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
-  internet. Without Docker, nothing blocks its network access.
+  internet unless the optional cloud review is on (`docker-compose.cloud.yml`). That file also lets the API container
+  reach other services on this PC directly. Without Docker, nothing blocks its network access.
 - Categories marked private (`is_sensitive_private`) are left out of what a model can read, or merged into one "Private" amount. Overall and tax section totals still include them. The rules are in `app/finance/ai_privacy.py`, and the assistant, the monthly insight and the MCP tools share them.
-- The web page is plain HTTP on `127.0.0.1`. HTTPS through Tailscale is not set up.
+- The web page is plain HTTP on `127.0.0.1`. The Tailscale steps for HTTPS on phones are in [docs/DOCKER.md](DOCKER.md#phone-and-other-devices); they have not been tried.
 - Docker has been tested on Windows only.
 - Login throttle and rate limit counters are in memory and reset on restart.
 - The assistant's figure check is limited. See [docs/EVALUATION.md](EVALUATION.md).

@@ -687,7 +687,7 @@ transactions, bills and budget lines in them. Shops you use only for hidden cate
 ![Assistant page](media/assistant.webp)
 
 The Assistant answers questions about your money and writes a monthly summary. It runs on a model on this computer through
-Ollama. Nothing is sent to a cloud service. The header reads **Assistant**, and beside it is the privacy line:
+Ollama. Chat and the monthly summary are never sent to a cloud service. The optional cloud review is off until you turn it on (see [Cloud review](#cloud-review-optional)). The header reads **Assistant**, and beside it is the privacy line:
 "Private: runs on this device and only reads your numbers."
 
 ### Status
@@ -731,6 +731,20 @@ The button reads **Summarising…** while it works, and the page notes that it c
 "Could not summarise your month. Try again."
 
 The summary uses figures FinSight has already worked out. It does not look anything up.
+
+### Cloud review (optional)
+
+The cloud review asks Google Gemini or OpenAI to comment on your monthly totals. It appears as a **Cloud review** card
+on the Assistant page, and only if the server owner has set it up with a key. To ask for a review:
+
+1. Choose **Review what would be sent**.
+2. Read the dialog. It names the provider and host, and says what is left out. Choose **Show the exact request** to
+   see the request as it would be sent.
+3. Choose **Send to** the provider only if you agree. Choose **Cancel** to send nothing.
+
+Approval works once, for ten minutes, for that request and that device. If the figures change, FinSight says so and
+asks you to review again. If a send fails, the approval is used up, so review again to get a new one. The figures are
+rounded to the nearest Rs 500, and account names, merchants, payment dates and descriptions are not included.
 
 ### Limits
 
@@ -792,8 +806,9 @@ These parts of FinSight are not built yet:
 
 - Credit card PDFs are not supported. Uploads of these are rejected.
 - Offline use and offline sync are not built. You need a connection to the server.
-- Cloud AI, the embedding categoriser, and private network access from a phone are not built.
-- Phone access over HTTPS is not set up. The app runs over plain HTTP on the computer that hosts it.
+- The embedding categoriser is not built.
+- The cloud review has never been tried with a real key or provider. It covers the monthly review only; chat does not use it.
+- Phone access through Tailscale is written up in [docs/DOCKER.md](DOCKER.md#phone-and-other-devices), but it has not been tried with FinSight or on a real phone.
 
 Investments:
 
