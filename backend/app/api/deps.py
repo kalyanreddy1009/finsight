@@ -18,6 +18,7 @@ from app.core import security
 from app.core.config import Settings
 from app.core.replay_cache import ReplayCache
 from app.database.session import connect
+from app.ingestion.embedding_model import EmbeddingModel
 from app.ingestion.pdf_reader import PdfReader
 
 Clock = Callable[[], datetime]
@@ -51,6 +52,14 @@ def get_pdf_reader(request: Request) -> PdfReader:
 
 
 PdfReaderDep = Annotated[PdfReader, Depends(get_pdf_reader)]
+
+
+def get_embedding_model(request: Request) -> EmbeddingModel | None:
+    return request.app.state.embedding_model
+
+
+EmbeddingModelDep = Annotated[EmbeddingModel | None, Depends(get_embedding_model)]
+
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]

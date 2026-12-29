@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     backup_keep: int = Field(default=14, ge=1)
     # Local hour after which the nightly backup is due.
     backup_hour: int = Field(default=2, ge=0, le=23)
+    # Folder with the all-MiniLM-L6-v2 files for merchant suggestions. Empty = off.
+    embedding_model_dir: str = ""
 
     @field_validator("cloud_ai_model")
     @classmethod

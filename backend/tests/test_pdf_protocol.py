@@ -1,5 +1,6 @@
 """Messages between the server and the PDF worker. A reply is never trusted."""
 
+import base64
 import json
 from dataclasses import replace
 from datetime import date
@@ -12,13 +13,18 @@ from app.ingestion.normalizer import RawParsedRow
 from app.ingestion.parsers import BANK_PDF_PARSERS
 from app.ingestion.pdf_protocol import (
     MAX_PAGE_NUMBER,
+    MAX_PICTURE_BYTES,
+    MAX_PICTURE_SIDE,
     PARSER_NAMES,
     BadReplyError,
     ReadRequest,
     ReadResult,
+    RowSpot,
+    decode_picture_reply,
     decode_reply,
     decode_request,
     encode_error,
+    encode_picture_result,
     encode_request,
     encode_result,
 )
@@ -139,3 +145,86 @@ def test_unstated_closing_balance_survives_the_round_trip() -> None:
     unstated = ReadResult(replace(_result().parsed, closing_is_stated=False), was_locked=False)
 
     assert decode_reply(encode_result(unstated)) == unstated
+
+
+def test_request_with_a_row_survives_the_round_trip() -> None:
+    spot = RowSpot(row_index=4, page_number=2, stated_balance_minor=-12_345)
+    request = ReadRequest(b"%PDF-", "s.pdf", None, password_is_saved=False, row=spot)
+
+    assert decode_request(encode_request(request)) == request
+
+
+def test_text_reply_never_carries_the_printed_band() -> None:
+    result = _result()
+    banded_rows = tuple(replace(row, band=(10.5, 22.25)) for row in result.parsed.rows)
+    banded = ReadResult(replace(result.parsed, rows=banded_rows), was_locked=False)
+
+    data = encode_result(banded)
+
+    assert b"band" not in data
+    assert decode_reply(data) == banded
+
+
+def _png(width: int, height: int, size: int = 24) -> bytes:
+    header = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + width.to_bytes(4, "big")
+    header += height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00\x00\x00\x00\x00"
+    return header + b"\x00" * (size - len(header))
+
+
+def _picture_reply(png: bytes) -> bytes:
+    return json.dumps({"result": {"png": base64.b64encode(png).decode("ascii")}}).encode("ascii")
+
+
+def test_picture_reply_round_trip() -> None:
+    png = _png(640, 80)
+
+    assert decode_picture_reply(encode_picture_result(png)) == png
+
+
+def test_picture_reply_accepts_the_largest_side() -> None:
+    png = _png(MAX_PICTURE_SIDE, MAX_PICTURE_SIDE)
+
+    assert decode_picture_reply(_picture_reply(png)) == png
+
+
+def test_picture_reply_is_limited_to_the_largest_size() -> None:
+    too_big = _png(1, 1, size=MAX_PICTURE_BYTES + 1)
+
+    with pytest.raises(BadReplyError, match="^PDF_READER_FAILED: "):
+        decode_picture_reply(_picture_reply(too_big))
+
+
+PNG_DATA = _png(10, 10)
+BAD_PICTURES = {
+    "not base64": json.dumps({"result": {"png": "!!not base64!!"}}).encode("ascii"),
+    "base64 without padding": json.dumps(
+        {"result": {"png": base64.b64encode(PNG_DATA).decode()[:-1]}}
+    ).encode(),
+    "not text": json.dumps({"result": {"png": 1234}}).encode("ascii"),
+    "jpeg bytes": _picture_reply(b"\xff\xd8\xff" + PNG_DATA[3:]),
+    "wrong signature": _picture_reply(b"\x89PNG\r\n\x1a\r" + PNG_DATA[8:]),
+    "too short for a header": _picture_reply(PNG_DATA[:20]),
+    "no IHDR first": _picture_reply(PNG_DATA[:12] + b"IDAT" + PNG_DATA[16:]),
+    "zero width": _picture_reply(_png(0, 10)),
+    "zero height": _picture_reply(_png(10, 0)),
+    "width too large": _picture_reply(_png(MAX_PICTURE_SIDE + 1, 10)),
+    "height too large": _picture_reply(_png(10, 1601)),
+    "extra key": json.dumps(
+        {"result": {"png": base64.b64encode(PNG_DATA).decode(), "band": [1, 2]}}
+    ).encode(),
+    "missing key": json.dumps({"result": {}}).encode("ascii"),
+    "not an object": json.dumps({"result": [1]}).encode("ascii"),
+}
+
+
+@pytest.mark.parametrize("data", BAD_PICTURES.values(), ids=BAD_PICTURES.keys())
+def test_bad_picture_reply_is_refused(data: bytes) -> None:
+    with pytest.raises(BadReplyError, match="^PDF_READER_FAILED: "):
+        decode_picture_reply(data)
+
+
+def test_picture_refusal_from_the_worker_passes_through() -> None:
+    data = encode_error("PDF_ROW_NOT_FOUND: the row could not be found in the file")
+
+    with pytest.raises(StatementParseError, match="^PDF_ROW_NOT_FOUND: "):
+        decode_picture_reply(data)

@@ -23,6 +23,7 @@ from app.ingestion.pdf_protocol import (
     ReadRequest,
     ReadResult,
     decode_cas_reply,
+    decode_picture_reply,
     decode_reply,
     encode_request,
 )
@@ -106,6 +107,10 @@ class PdfReader:
     async def read_cas(self, request: ReadRequest) -> CasStatement:
         """A CAS is read under the limits of a text PDF, and counts towards the same queue."""
         return await self._read(self._text, "cas", request, decode_cas_reply)
+
+    async def draw_row(self, request: ReadRequest) -> bytes:
+        """The PNG of the printed row named by request.row, drawn by the worker under the text limits."""
+        return await self._read(self._text, "picture", request, decode_picture_reply)
 
     async def _read(
         self, lane: _Lane, mode: str, request: ReadRequest, decode: Callable[[bytes], Any]

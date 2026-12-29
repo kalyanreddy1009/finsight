@@ -4,6 +4,7 @@ import {
   commitStatement,
   discardStatement,
   downloadStatementOriginal,
+  fetchPrintedRow,
   getStatementReview,
   listStatements,
   patchStatementRow,
@@ -113,5 +114,15 @@ describe("discardStatement", () => {
     await discardStatement("st 1");
 
     expect(requestMock).toHaveBeenCalledWith("DELETE", "/statements/st%201");
+  });
+
+  it("fetches the printed row picture for one import error as a file", async () => {
+    const blob = new Blob(["png"], { type: "image/png" });
+    requestFileMock.mockResolvedValueOnce({ blob, filename: null });
+
+    const picture = await fetchPrintedRow("st 1", "err/1");
+
+    expect(requestFileMock).toHaveBeenCalledWith("/statements/st%201/import-errors/err%2F1/picture");
+    expect(picture).toBe(blob);
   });
 });

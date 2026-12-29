@@ -159,6 +159,13 @@ export async function downloadStatementOriginal(
   return { blob, filename: filename ?? (statement.statement_kind === "CSV" ? "statement.csv" : "statement.pdf") };
 }
 
+// GET /statements/{id}/import-errors/{errorId}/picture: a PNG of the printed PDF row. Failures arrive as ApiError codes.
+export async function fetchPrintedRow(statementId: string, errorId: string): Promise<Blob> {
+  const path = `/statements/${encodeURIComponent(statementId)}/import-errors/${encodeURIComponent(errorId)}/picture`;
+  const { blob } = await requestFile(path);
+  return blob;
+}
+
 // DELETE /statements/{id}: removes an uploaded statement before it is committed.
 export async function discardStatement(statementId: string): Promise<void> {
   await request<{ deleted: boolean }>("DELETE", `/statements/${encodeURIComponent(statementId)}`);

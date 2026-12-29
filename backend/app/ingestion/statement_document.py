@@ -5,9 +5,17 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from app.ingestion.pdf_protocol import RowSpot
+
 _DOCUMENT_SQL = (
     "SELECT storage_path, file_hash_sha256, statement_kind, statement_start_date, statement_end_date "
     "FROM statements WHERE id = ?"
+)
+_PRINTED_ROW_SQL = (
+    "SELECT s.storage_path, s.file_hash_sha256, s.statement_kind, s.account_id, "
+    "e.page_number, e.row_index, e.actual_running_balance_minor "
+    "FROM import_errors e JOIN statements s ON s.id = e.statement_id "
+    "WHERE e.id = ? AND s.id = ?"
 )
 _SOURCE_SQL = (
     "SELECT s.id, s.original_filename, s.statement_start_date, s.statement_end_date "
@@ -25,6 +33,31 @@ class StatementDocument:
     media_type: str
     # Built from the stored dates only. The user's file name never goes into a response header.
     download_name: str
+
+
+class NoPrintedRowError(Exception):
+    """The import error has no printed row to draw: not a bank PDF, or the row is not known."""
+
+
+@dataclass(frozen=True)
+class PrintedRow:
+    storage_path: str
+    sha256_hex: str
+    account_id: str | None
+    spot: RowSpot
+
+
+def find_printed_row(conn: sqlite3.Connection, statement_id: str, error_id: str) -> PrintedRow | None:
+    """The printed row of an import error of this statement; None when there is no such error."""
+    row = conn.execute(_PRINTED_ROW_SQL, (error_id, statement_id)).fetchone()
+    if row is None:
+        return None
+    if row["statement_kind"] != "BANK_PDF":
+        raise NoPrintedRowError()
+    if row["page_number"] is None or row["row_index"] is None or row["actual_running_balance_minor"] is None:
+        raise NoPrintedRowError()
+    spot = RowSpot(row["row_index"], row["page_number"], row["actual_running_balance_minor"])
+    return PrintedRow(row["storage_path"], row["file_hash_sha256"], row["account_id"], spot)
 
 
 def find_document(conn: sqlite3.Connection, statement_id: str) -> StatementDocument | None:

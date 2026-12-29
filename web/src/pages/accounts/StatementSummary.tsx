@@ -60,7 +60,7 @@ export function StatementSummary({ statement, rows, importErrors }: StatementSum
             FinSight cannot tell if rows are missing. Compare the rows with your bank before you commit.
           </p>
         ) : null}
-        {needsCheck ? <ReconciliationWarning difference={difference} importErrors={importErrors} /> : null}
+        {needsCheck ? <ReconciliationWarning statement={statement} difference={difference} importErrors={importErrors} /> : null}
         <DownloadOriginal statement={statement} />
       </div>
     </section>

@@ -3,6 +3,8 @@
 The reply comes from a process that has just read an untrusted file, so it is checked field by field.
 """
 
+import base64
+import binascii
 import json
 import re
 from collections.abc import Callable
@@ -27,6 +29,9 @@ MAX_NAME_CHARS = 200
 CAS_KINDS = frozenset({"BUY", "SELL", "DIVIDEND_PAYOUT", "DIVIDEND_REINVEST"})
 MAX_UNITS_MICRO = 10**17
 MAX_NAV_MICRO = 10**15
+MAX_PICTURE_BYTES = 2 * 1024 * 1024
+MAX_PICTURE_SIDE = 1600
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 _ERROR = re.compile(r"(PDF_[A-Z_]+|CAS_[A-Z_]+|NO_PARSER): [^\r\n]*")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -41,6 +46,15 @@ class BadReplyError(StatementParseError):
 
 
 @dataclass(frozen=True)
+class RowSpot:
+    """The printed row a picture is drawn of: its index, page and the balance the statement prints for it."""
+
+    row_index: int
+    page_number: int
+    stated_balance_minor: int
+
+
+@dataclass(frozen=True)
 class ReadRequest:
     """``password_is_saved`` without a password means the saved one could not be decrypted."""
 
@@ -48,6 +62,7 @@ class ReadRequest:
     filename: str
     password: str | None = field(repr=False)
     password_is_saved: bool
+    row: RowSpot | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +77,7 @@ def encode_request(request: ReadRequest) -> bytes:
         "filename": request.filename,
         "password": request.password,
         "password_is_saved": request.password_is_saved,
+        "row": None if request.row is None else asdict(request.row),
     }
     return json.dumps(header).encode("ascii") + b"\n" + request.content
 
@@ -69,12 +85,21 @@ def encode_request(request: ReadRequest) -> bytes:
 def decode_request(data: bytes) -> ReadRequest:
     line, _, content = data.partition(b"\n")
     header = json.loads(line)
-    return ReadRequest(content, header["filename"], header["password"], header["password_is_saved"])
+    row = None if header["row"] is None else RowSpot(**header["row"])
+    return ReadRequest(content, header["filename"], header["password"], header["password_is_saved"], row)
 
 
 def encode_result(result: ReadResult) -> bytes:
-    body = {"parsed": asdict(result.parsed), "was_locked": result.was_locked}
+    parsed = asdict(result.parsed)
+    # The printed band is for drawing pictures only; the text reply keeps its format.
+    parsed["rows"] = [{key: value for key, value in row.items() if key != "band"} for row in parsed["rows"]]
+    body = {"parsed": parsed, "was_locked": result.was_locked}
     return json.dumps({"result": body}, default=date.isoformat).encode("ascii")
+
+
+def encode_picture_result(png: bytes) -> bytes:
+    body = {"png": base64.b64encode(png).decode("ascii")}
+    return json.dumps({"result": body}).encode("ascii")
 
 
 def encode_error(detail: str) -> bytes:
@@ -197,6 +222,23 @@ def _result_of(data: bytes) -> Any:
 
 def decode_reply(data: bytes) -> ReadResult:
     return ReadResult(**_object(_result_of(data), _RESULT_CHECKS))
+
+
+def _png(value: Any) -> bytes:
+    _require(isinstance(value, str) and len(value) <= (MAX_PICTURE_BYTES + 2) // 3 * 4)
+    try:
+        png = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise BadReplyError() from None
+    _require(len(png) <= MAX_PICTURE_BYTES and png.startswith(_PNG_SIGNATURE) and len(png) >= 24)
+    _require(png[12:16] == b"IHDR")
+    for start in (16, 20):
+        _require(1 <= int.from_bytes(png[start : start + 4], "big") <= MAX_PICTURE_SIDE)
+    return png
+
+
+def decode_picture_reply(data: bytes) -> bytes:
+    return _object(_result_of(data), {"png": _png})["png"]
 
 
 def _list(value: Any, limit: int, checks: dict[str, Callable[[Any], Any]], build: Callable) -> tuple:

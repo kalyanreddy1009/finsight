@@ -35,6 +35,8 @@ class _Row:
     balance: int
     description: list[str]
     description_x0: float
+    top: float
+    bottom: float
 
     def build(self) -> RawParsedRow:
         return RawParsedRow(
@@ -45,6 +47,7 @@ class _Row:
             debit_minor=self.debit,
             credit_minor=self.credit,
             stated_running_balance_minor=self.balance,
+            band=(self.top, self.bottom),
         )
 
 
@@ -102,7 +105,9 @@ def _start_row(state: _State, cells: LineCells) -> None:
     balance = parse_balance(cells.amounts["balance"], where)
     words = cells.description
     x0 = words[0].x0 if words else state.header.span("desc").x0
-    row = _Row(number, state.page, cells, debit, credit, balance, [w.text for w in words], x0)
+    top = min(word.y0 for word in cells.words)
+    bottom = max(word.y1 for word in cells.words)
+    row = _Row(number, state.page, cells, debit, credit, balance, [w.text for w in words], x0, top, bottom)
     state.rows.append(row)
 
 
@@ -171,7 +176,12 @@ def _stitch(state: _State, cells: LineCells) -> None:
         raise _fail("PDF_BAD_ROW", state, "is followed by a line that cannot be placed")
     if any(holds_money(word.text) for word in cells.other):
         raise _fail("PDF_BAD_ROW", state, "is followed by amounts outside the description")
-    state.rows[-1].description.extend(word.text for word in cells.description)
+    row = state.rows[-1]
+    row.description.extend(word.text for word in cells.description)
+    # A description that wraps onto the next page keeps its printed band on the page of the row.
+    if state.page == row.page:
+        row.top = min(row.top, min(word.y0 for word in cells.words))
+        row.bottom = max(row.bottom, max(word.y1 for word in cells.words))
     state.gap_limit = CONTINUATION_GAP
 
 

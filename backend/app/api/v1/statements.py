@@ -15,17 +15,24 @@ from fastapi import APIRouter, Form, Query, Response, UploadFile
 from pydantic import SecretStr
 
 from app.api import auth_service
-from app.api.deps import Conn, DeviceId, IdempotencyKey, PdfReaderDep, SettingsDep
+from app.api.deps import Conn, DeviceId, EmbeddingModelDep, IdempotencyKey, PdfReaderDep, SettingsDep
 from app.api.envelope import ok
 from app.api.errors import ApiError, not_found, unauthorized
 from app.api.v1.schemas import Body, Id
 from app.core.config import Settings
 from app.finance import pdf_passwords
-from app.ingestion import pipeline, statement_commit, statement_discard, statement_document
+from app.ingestion import (
+    merchant_suggester,
+    pipeline,
+    statement_commit,
+    statement_discard,
+    statement_document,
+)
 from app.ingestion.base_parser import StatementParseError, StatementParser
 from app.ingestion.csv_parser import GenericCsvParser
 from app.ingestion.document_store import KEY_BYTES, DocumentStore, DocumentStoreError
 from app.ingestion.drift_guard import LayoutDriftError, verify_layout
+from app.ingestion.embedding_model import EmbeddingModel
 from app.ingestion.password_vault import PDFPasswordVault, StatementSecurityAndDriftError
 from app.ingestion.pdf_protocol import ReadRequest
 from app.ingestion.pdf_reader import PdfReader, PdfReaderBusyError
@@ -149,11 +156,36 @@ def _password_for(
         return None, True  # only matters if the file turns out to be locked
 
 
+def _require_active_device(conn: sqlite3.Connection, device_id: str) -> None:
+    """Asked again after a long wait, during which the device may have been revoked."""
+    if auth_service.find_active_device(conn, device_id) is None:
+        raise unauthorized("Session has been revoked.")
+
+
+async def _import_csv(
+    conn: sqlite3.Connection,
+    store: DocumentStore,
+    model: EmbeddingModel | None,
+    device_id: str,
+    upload: dict[str, Any],
+) -> dict[str, Any]:
+    checked = pipeline.check_statement_upload(conn, **upload)
+    parsed = pipeline.parse_statement(checked, _PARSERS.get(checked.statement_kind, ()))
+    # No transaction is open here: other requests use the database while the names are compared.
+    suggestions = await merchant_suggester.suggest(conn, parsed, model)
+    _require_active_device(conn, device_id)
+    result = pipeline.store_parsed_statement(
+        conn, checked, parsed, document_store=store, verify_layout=verify_layout, suggestions=suggestions
+    )
+    return {**asdict(result), "pdf_password_saved": False}
+
+
 async def _import_bank_pdf(
     conn: sqlite3.Connection,
     settings: Settings,
     store: DocumentStore,
     reader: PdfReader,
+    model: EmbeddingModel | None,
     device_id: str,
     upload: dict[str, Any],
     typed: str | None,
@@ -166,11 +198,10 @@ async def _import_bank_pdf(
     password, is_saved = _password_for(vault, typed, saved_hex)
     # No transaction is open here: other requests use the database while the worker reads.
     read = await reader.read(ReadRequest(checked.content, checked.filename, password, is_saved))
-    # The read can take minutes, long enough for the device to have been revoked meanwhile.
-    if auth_service.find_active_device(conn, device_id) is None:
-        raise unauthorized("Session has been revoked.")
+    suggestions = await merchant_suggester.suggest(conn, read.parsed, model)
+    _require_active_device(conn, device_id)
     result = pipeline.store_parsed_statement(
-        conn, checked, read.parsed, document_store=store, verify_layout=verify_layout
+        conn, checked, read.parsed, document_store=store, verify_layout=verify_layout, suggestions=suggestions
     )
     saved_now = False
     if remember and typed is not None and read.was_locked:
@@ -197,6 +228,7 @@ async def upload_statement(
     conn: Conn,
     settings: SettingsDep,
     reader: PdfReaderDep,
+    model: EmbeddingModelDep,
     device_id: DeviceId,
     # Bank PDFs only: the account is found or created from the statement when this is left out.
     account_id: Annotated[str | None, Form(max_length=64)] = None,
@@ -226,17 +258,10 @@ async def upload_statement(
         if statement_kind == pipeline.BANK_PDF_KIND:
             typed = _typed_password(pdf_password)
             data = await _import_bank_pdf(
-                conn, settings, store, reader, device_id, upload, typed, remember_pdf_password
+                conn, settings, store, reader, model, device_id, upload, typed, remember_pdf_password
             )
             return ok(data)
-        result = pipeline.ingest_statement(
-            conn,
-            **upload,
-            parsers=_PARSERS.get(statement_kind, ()),
-            document_store=store,
-            verify_layout=verify_layout,
-        )
-    return ok({**asdict(result), "pdf_password_saved": False})
+        return ok(await _import_csv(conn, store, model, device_id, upload))
 
 
 @router.delete("/{statement_id}")
@@ -279,6 +304,17 @@ async def update_statement_row(row_id: str, body: RowUpdateIn, conn: Conn, _: De
     return ok(pipeline.get_statement_row(conn, row_id))
 
 
+async def _load_original(settings: Settings, statement_id: str, storage_path: str, sha256_hex: str) -> bytes:
+    store = _document_store(settings)
+    try:
+        # Reading and decrypting up to 25 MB leaves the event loop. The connection stays on this thread.
+        return await anyio.to_thread.run_sync(store.load, storage_path, sha256_hex)
+    except (DocumentStoreError, ValueError) as exc:
+        # The store's messages are fixed text: no path, file name or key material.
+        _log.warning("Original file of statement %s is unavailable: %s", statement_id, exc)
+        raise ApiError(404, "DOCUMENT_UNAVAILABLE", "The original file is no longer available.") from None
+
+
 @router.get("/{statement_id}/document")
 async def download_statement_document(
     statement_id: str, conn: Conn, settings: SettingsDep, _: DeviceId
@@ -286,19 +322,47 @@ async def download_statement_document(
     document = statement_document.find_document(conn, statement_id)
     if document is None:
         raise not_found("Statement")
-    store = _document_store(settings)
-    try:
-        # Reading and decrypting up to 25 MB leaves the event loop. The connection stays on this thread.
-        content = await anyio.to_thread.run_sync(store.load, document.storage_path, document.sha256_hex)
-    except (DocumentStoreError, ValueError) as exc:
-        # The store's messages are fixed text: no path, file name or key material.
-        _log.warning("Original file of statement %s is unavailable: %s", statement_id, exc)
-        raise ApiError(404, "DOCUMENT_UNAVAILABLE", "The original file is no longer available.") from None
+    content = await _load_original(settings, statement_id, document.storage_path, document.sha256_hex)
     return Response(
         content=content,
         media_type=document.media_type,
         headers={
             "Content-Disposition": f'attachment; filename="{document.download_name}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/{statement_id}/import-errors/{error_id}/picture")
+async def picture_of_statement_row(
+    statement_id: str,
+    error_id: str,
+    conn: Conn,
+    settings: SettingsDep,
+    reader: PdfReaderDep,
+    device_id: DeviceId,
+) -> Response:
+    try:
+        printed = statement_document.find_printed_row(conn, statement_id, error_id)
+    except statement_document.NoPrintedRowError:
+        raise ApiError(409, "PICTURE_UNAVAILABLE", "There is no picture of this row.") from None
+    if printed is None:
+        raise not_found("Statement row")
+    content = await _load_original(settings, statement_id, printed.storage_path, printed.sha256_hex)
+    vault = PDFPasswordVault(_master_key(settings))
+    saved_hex = None if printed.account_id is None else pdf_passwords.get_encrypted(conn, printed.account_id)
+    password, is_saved = _password_for(vault, None, saved_hex)
+    request = ReadRequest(content, "statement.pdf", password, is_saved, printed.spot)
+    # No transaction is open here: other requests use the database while the worker draws.
+    with _api_errors():
+        picture = await reader.draw_row(request)
+    _require_active_device(conn, device_id)
+    return Response(
+        content=picture,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": "inline",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
