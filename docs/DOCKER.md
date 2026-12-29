@@ -149,14 +149,53 @@ Compose sets `FINSIGHT_BACKUP_DIR`, `FINSIGHT_BACKUP_COPY_DIR`, `FINSIGHT_DB_PAT
 
 ## Phone and other devices
 
-Keep `FINSIGHT_BIND=127.0.0.1`. Only this PC can open the page.
+Keep `FINSIGHT_BIND=127.0.0.1`. Do not set it to any other address: the password and the figures would travel
+without encryption, and sign-in would not survive a page reload. Browsers keep the sign-in cookie only on HTTPS,
+or on `http://localhost`.
 
-Do not set `FINSIGHT_BIND` to any other address. On any other address the password and the figures travel
-without encryption, and sign-in does not survive a page reload. Browsers keep the sign-in cookie only on
-HTTPS, or on `http://localhost`.
+[Tailscale](https://tailscale.com) gives this PC a private HTTPS address that only your own signed-in devices can
+open. FinSight stays on `127.0.0.1`, and Tailscale passes requests on to it. These steps follow Tailscale's
+documentation. They have not been tried with FinSight yet.
 
-A private HTTPS address through Tailscale is not set up or tested. Caddy in the web container serves plain
-HTTP only. Until that work is done, use this PC's browser.
+1. Install Tailscale on this PC and on your phone. Sign in to the same Tailscale account on both.
+2. Check the PC's name on the Machines page of Tailscale's admin console. The next step puts that name in a public
+   list of certificates, which anyone can search. Rename the PC first if its name says something private. The list
+   holds the name only: it does not let anyone in.
+3. On the DNS page of the admin console, turn on MagicDNS and then HTTPS Certificates.
+4. Start FinSight as usual, then run this on the PC. Use your own port if you changed `FINSIGHT_PORT`.
+
+   ```powershell
+   tailscale serve --bg 8080
+   ```
+
+5. The command prints an address that ends in `.ts.net`. Open it in the phone's browser and sign in to FinSight.
+
+It keeps working after a restart, as long as the PC is awake and FinSight and Tailscale are running. To see what is
+shared, or to stop sharing:
+
+```powershell
+tailscale serve status
+tailscale serve --https=443 off
+```
+
+- Never use `tailscale funnel` with FinSight. Funnel puts the page on the public internet.
+- If the phone is lost, remove it on the Machines page, and sign it out of FinSight on the Privacy page.
+
+## Cloud review
+
+The cloud review is off, and the API container has no way to the internet. To allow it, set these in `.env` and run
+`docker compose up -d`:
+
+```
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=docker-compose.yml,docker-compose.cloud.yml
+FINSIGHT_CLOUD_AI_PROVIDER=gemini
+FINSIGHT_CLOUD_AI_KEY=your own key
+```
+
+`FINSIGHT_CLOUD_AI_PROVIDER` is `gemini` or `openai`. The second file also joins the API container to the normal
+network, so it is no longer cut off from the internet. FinSight itself still sends nothing until you approve a
+request on the Assistant page. To turn it off, remove the lines and run `docker compose up -d` again.
 
 ## Refresh requirements.lock
 
@@ -173,7 +212,8 @@ Then run `uv run pytest tests/test_docker_packages.py` to check it.
 ## Limits
 
 - Tested only on Windows with Docker Desktop.
-- The web page is served over plain HTTP on `127.0.0.1`. There is no HTTPS and no Tailscale yet.
+- The web page is served over plain HTTP on `127.0.0.1`. HTTPS for other devices comes from Tailscale, and that
+  setup has not been tried yet.
 - The PDF reader still runs in the API container, in a separate process. It does not have its own
   container, and the separate process is not yet blocked from the network by a container.
 - The resource caps are set per container in `docker-compose.yml`. The project does

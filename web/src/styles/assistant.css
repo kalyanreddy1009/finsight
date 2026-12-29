@@ -194,6 +194,80 @@
   white-space: pre-wrap;
 }
 
+/* Cloud review: the card's result, and what the dialog shows before anything is sent. */
+.ai-cloud .ai-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cloud-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-intro p {
+  margin: 0;
+}
+
+.cloud-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cloud-table caption {
+  padding-bottom: var(--s-2);
+  text-align: start;
+}
+
+.cloud-table th,
+.cloud-table td {
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.cloud-table th.caption {
+  color: var(--text-2);
+}
+
+.cloud-table td {
+  padding-inline-start: var(--s-3);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.cloud-exact {
+  min-width: 0;
+}
+
+.cloud-exact summary {
+  min-height: 2.75rem;
+  padding: var(--s-3) 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* Wraps on screen only; the text itself is untouched. */
+.cloud-request {
+  max-height: 16rem;
+  margin: 0;
+  padding: var(--s-3);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Suggestion chips. The shared .chip (controls) is the model; this is the scoped fallback, tokens only. */
 .assistant-chips {
   display: flex;

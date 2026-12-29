@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { requestInsight } from "../../api/ai";
 import { ApiError } from "../../api/client";
 import type { AiInsight } from "../../api/types";
@@ -93,10 +93,19 @@ export function SummariseMonth({ aiBusy, onBusyChange, onAiProblem }: SummariseM
   );
 }
 
-function InsightResult({ insight }: { insight: AiInsight }) {
+interface InsightResultProps {
+  insight: AiInsight;
+  className?: string;
+  // Lets a caller move focus to the headline once the result arrives.
+  headingRef?: Ref<HTMLHeadingElement>;
+}
+
+export function InsightResult({ insight, className = "panel ai-result", headingRef }: InsightResultProps) {
   return (
-    <div className="panel ai-result">
-      <h3 className="title2 ai-text">{insight.summary_headline}</h3>
+    <div className={className}>
+      <h3 ref={headingRef} tabIndex={headingRef === undefined ? undefined : -1} className="title2 ai-text">
+        {insight.summary_headline}
+      </h3>
       {insight.key_observations.length > 0 ? (
         <>
           <p className="subhead">Key observations</p>

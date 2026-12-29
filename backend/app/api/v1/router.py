@@ -4,6 +4,7 @@ from app.api.deps import enforce_rate_limit
 from app.api.v1 import (
     accounts,
     ai,
+    ai_cloud,
     auth,
     backups,
     budgets,
@@ -40,6 +41,7 @@ for module in (
     tax,
     insights,
     ai,
+    ai_cloud,
     backups,
     wealth,
 ):

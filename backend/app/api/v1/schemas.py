@@ -270,6 +270,11 @@ class ChatIn(Body):
     history: list[ChatMessageIn] = Field(default_factory=list, max_length=6)
 
 
+class CloudAnalyzeIn(Body):
+    payload_hash: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
+    consent_token: Annotated[StrictStr, Field(min_length=1, max_length=1024)]
+
+
 # ------------------------------------------------------------------ merchants
 
 

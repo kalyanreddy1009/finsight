@@ -1,0 +1,10 @@
+# Optional: the cloud review (docs/DOCKER.md, "Cloud review"). Used only when COMPOSE_FILE in .env names this file.
+# Without it the API container has no way to the internet.
+services:
+  api:
+    environment:
+      FINSIGHT_CLOUD_AI_ENABLED: "true"
+      FINSIGHT_CLOUD_AI_PROVIDER: ${FINSIGHT_CLOUD_AI_PROVIDER:-gemini}
+      FINSIGHT_CLOUD_AI_MODEL: ${FINSIGHT_CLOUD_AI_MODEL:-}
+      FINSIGHT_CLOUD_AI_KEY: ${FINSIGHT_CLOUD_AI_KEY:?set your own key in .env}
+    networks: [internal, edge]
