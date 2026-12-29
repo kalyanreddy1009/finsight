@@ -90,7 +90,8 @@ def _is_covered(row: sqlite3.Row, flows: list[_Flow]) -> bool:
             return False
         # An emptied deposit needs the money that came back; an open one, the money still in it.
         if _is_closed(row):
-            return "SELL" in kinds
+            returned = _total(flows, "SELL") + _total(flows, "DIVIDEND_PAYOUT")
+            return "SELL" in kinds and returned >= _total(flows, "BUY")
         return _total(flows, "BUY") - _total(flows, "SELL") == row["cost_basis_minor"]
     return any(flow.units_micro for flow in flows) and _units_add_up(flows, row["units_micro"])
 
@@ -146,6 +147,8 @@ def _gain_bps(gain: int, cost: int) -> int | None:
 def _gain(row: sqlite3.Row, flows: list[_Flow]) -> tuple[int | None, int | None]:
     """(gain_minor, gain_bps): against cost while held; realised from the flows once sold."""
     if not _is_closed(row):
+        if not row["cost_basis_minor"]:  # zero means the cost is not known
+            return None, None
         gain = row["current_value_minor"] - row["cost_basis_minor"]
         return gain, _gain_bps(gain, row["cost_basis_minor"])
     if _history_gap(row, flows) is not None:
@@ -244,6 +247,20 @@ def _emptied_accounts(rows: list[sqlite3.Row]) -> list[Record]:
     ]
 
 
+def _held_gain(held: list[sqlite3.Row]) -> Record:
+    """Gain over the holdings whose cost is known; a cost of zero means it is not."""
+    costed = [row for row in held if row["cost_basis_minor"] > 0]
+    value = sum(row["current_value_minor"] for row in costed)
+    cost = sum(row["cost_basis_minor"] for row in costed)
+    gain = value - cost if costed else None
+    return {
+        "total_cost_minor": cost,
+        "gain_minor": gain,
+        "gain_bps": None if gain is None else _gain_bps(gain, cost),
+        "gain_covered_value_minor": value,
+    }
+
+
 def portfolio_summary(conn: sqlite3.Connection) -> Record:
     """Totals over every holding, in three queries. Money still marked in a closed account is left out."""
     with transaction(conn):  # every read sees the same data
@@ -252,13 +269,9 @@ def portfolio_summary(conn: sqlite3.Connection) -> Record:
         emptied = conn.execute(_EMPTIED_SQL, (MATCH_MEMO,)).fetchall()
     rows = [row for row in all_rows if row["account_is_active"] or _is_closed(row)]
     held = [row for row in rows if not _is_closed(row)]
-    value = sum(row["current_value_minor"] for row in held)
-    cost = sum(row["cost_basis_minor"] for row in held)
     return {
-        "total_value_minor": value,
-        "total_cost_minor": cost,
-        "gain_minor": value - cost,
-        "gain_bps": _gain_bps(value - cost, cost),
+        "total_value_minor": sum(row["current_value_minor"] for row in held),
+        **_held_gain(held),
         **_portfolio_return(rows, flows),
         "as_of": min((row["valuation_date"] for row in held), default=None),
         "allocation": _allocation(rows),

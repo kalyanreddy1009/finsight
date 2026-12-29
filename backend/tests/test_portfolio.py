@@ -93,10 +93,9 @@ def test_a_return_needs_ninety_days(conn, mf, first, reason):
 
 
 def test_a_rate_that_cannot_be_solved(conn, mf):
-    holding_id = fixed(conn, mf, 0)
-    add(conn, holding_id, ONE_YEAR_AGO, "BUY", 100_000)
-    add(conn, holding_id, date(2026, 6, 1), "SELL", 1)
-    # 1 paisa back on 100000 is a rate below the engine's floor of -99.99%.
+    holding_id = fixed(conn, mf, 1_000_000_000, cost=1)
+    add(conn, holding_id, ONE_YEAR_AGO, "BUY", 1)
+    # 1 paisa growing to a billion in a year is above the engine's ceiling of 10000%.
     assert returns(conn, holding_id) == (None, "NOT_COMPUTABLE")
 
 
@@ -181,8 +180,9 @@ def test_empty_portfolio(conn):
     assert portfolio.portfolio_summary(conn) == {
         "total_value_minor": 0,
         "total_cost_minor": 0,
-        "gain_minor": 0,
+        "gain_minor": None,
         "gain_bps": None,
+        "gain_covered_value_minor": 0,
         "xirr_bps": None,
         "xirr_reason": "NO_HISTORY",
         "xirr_covered_value_minor": 0,
@@ -340,3 +340,39 @@ def test_an_unchanged_portfolio_is_not_solved_again(conn, mf, monkeypatch):
     assert solved > 0
     assert portfolio.portfolio_summary(conn) == first
     assert len(calls) == solved
+
+
+def test_a_holding_with_no_known_cost_is_left_out_of_the_gain(conn, mf):
+    fixed(conn, mf, 10_000_000, cost=9_000_000)
+    unknown = fixed(conn, mf, 50_000_000, cost=0)
+    summary = portfolio.portfolio_summary(conn)
+    assert (summary["gain_minor"], summary["gain_bps"]) == (1_000_000, 1111)
+    assert (summary["total_cost_minor"], summary["gain_covered_value_minor"]) == (9_000_000, 10_000_000)
+    assert summary["total_value_minor"] == 60_000_000
+    item = view(conn, unknown)
+    assert (item["gain_minor"], item["gain_bps"]) == (None, None)
+
+
+def test_the_portfolio_has_no_gain_when_no_cost_is_known(conn, mf):
+    fixed(conn, mf, 50_000, cost=0)
+    summary = portfolio.portfolio_summary(conn)
+    assert (summary["gain_minor"], summary["gain_bps"], summary["total_cost_minor"]) == (None, None, 0)
+    assert (summary["gain_covered_value_minor"], summary["total_value_minor"]) == (0, 50_000)
+
+
+def test_a_partial_withdrawal_is_not_a_maturity(conn, mf):
+    holding_id = fixed(conn, mf, 0, cost=0)
+    add(conn, holding_id, TWO_YEARS_AGO, "BUY", 10_000_000)
+    add(conn, holding_id, ONE_YEAR_AGO, "SELL", 2_000_000)
+    item = view(conn, holding_id)
+    assert (item["gain_minor"], item["gain_bps"]) == (None, None)
+    assert (item["xirr_bps"], item["xirr_reason"]) == (None, "HISTORY_INCOMPLETE")
+
+
+@pytest.mark.parametrize(("payout", "reason"), [(1_000_000, None), (999_999, "HISTORY_INCOMPLETE")])
+def test_an_emptied_deposit_needs_all_its_money_back(conn, mf, payout, reason):
+    holding_id = fixed(conn, mf, 0, cost=0)
+    add(conn, holding_id, TWO_YEARS_AGO, "BUY", 10_000_000)
+    add(conn, holding_id, TODAY, "SELL", 9_000_000)
+    add(conn, holding_id, TODAY, "DIVIDEND_PAYOUT", payout)
+    assert returns(conn, holding_id)[1] == reason
