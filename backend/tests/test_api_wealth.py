@@ -335,8 +335,8 @@ def test_match_refusals(env: ApiEnv, mf: str) -> None:
 
 def test_match_on_a_closed_account_is_refused(env: ApiEnv, mf: str) -> None:
     make(env, mf)
-    closed = env.client.patch(f"{API}/accounts/{mf}", json={"is_active": False}, headers={"If-Match": "1"})
-    assert closed.status_code == 200, closed.text
+    # Closing is refused now, but an older database can hold such an account.
+    env.sql("UPDATE accounts SET is_active = 0 WHERE id = ?", (mf,))
     assert error(match(env, mf, 110_000)) == (409, "ACCOUNT_CLOSED")
     refused = env.client.post(f"{API}/wealth/holdings", json=body(mf, folio_number="2"), headers=key())
     assert error(refused) == (409, "ACCOUNT_CLOSED")
@@ -392,3 +392,26 @@ def test_an_emptied_account_stays_listed_until_its_old_value_is_cleared(env: Api
         (mf, 0, 110_000)
     ]
     assert listed() == []
+
+
+def patch_account(env: ApiEnv, account_id: str, version: int, **changes):
+    return env.client.patch(f"{API}/accounts/{account_id}", json=changes, headers={"If-Match": str(version)})
+
+
+def test_an_account_with_valued_holdings_cannot_be_closed(env: ApiEnv, mf: str) -> None:
+    holding_id = make(env, mf)["id"]
+
+    assert error(patch_account(env, mf, 1, is_active=False)) == (409, "ACCOUNT_HAS_HOLDINGS")
+
+    delete_holding(env, holding_id)
+    assert patch_account(env, mf, 1, is_active=False).status_code == 200
+
+
+def test_an_account_whose_holdings_are_all_sold_can_be_closed_but_keeps_its_kind(
+    env: ApiEnv, mf: str
+) -> None:
+    make(env, mf, units_micro=0, cost_basis_minor=0)
+
+    assert error(patch_account(env, mf, 1, account_subtype="CASH")) == (409, "ACCOUNT_HAS_HOLDINGS")
+    assert patch_account(env, mf, 1, account_subtype="INVESTMENT_DEMAT").status_code == 200
+    assert patch_account(env, mf, 2, is_active=False).status_code == 200

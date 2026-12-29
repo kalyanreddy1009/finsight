@@ -15,6 +15,7 @@ from typing import Any
 from app.api.v1.schemas import LIQUID_DEFAULT_SUBTYPES
 from app.database.session import transaction
 from app.finance import queries
+from app.finance.holdings import INVESTMENT_SUBTYPES
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
 from app.ingestion.statement_accounts import (
     BANK_SUBTYPES,
@@ -27,6 +28,8 @@ from app.ingestion.transfer_scoring import masked_last4
 LOAN_SUBTYPES = frozenset({"LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"})
 _TYPE_REFUSED = "This account type cannot be changed to that one. Add a new account instead."
 _TYPE_IN_USE = "This account's type is in use by its statements or card, so it cannot be changed."
+_HOLDINGS_NEED_TYPE = "This account has holdings, so it must stay an investment account."
+_HOLDINGS_HAVE_VALUE = "Sell or delete this account's holdings before closing it."
 _NUMBER_SET_BY_STATEMENT = "Imported statements already set this number."
 _NUMBER_HELD = "Another open account of this bank already has this number."
 _NOT_A_BANK = "Only bank accounts have a number here."
@@ -57,6 +60,8 @@ def resolve_patch(
     new = _requested_subtype(old, changes)
     if new != old:
         _check_subtype_change(conn, current["id"], stored["emi_card_id"], old, new)
+    if changes.get("is_active") is False and _has_holdings(conn, current["id"], with_value=True):
+        raise AccountEditRefused(409, "ACCOUNT_HAS_HOLDINGS", _HOLDINGS_HAVE_VALUE)
     return {
         "account_subtype": new,
         "is_liquid": _resolve_liquid(current, changes, old, new),
@@ -86,6 +91,18 @@ def _check_subtype_change(
     leaves_bank = old in BANK_SUBTYPES and new not in BANK_SUBTYPES
     if emi_card_id is not None or (leaves_bank and _has_statement(conn, account_id)):
         raise AccountEditRefused(409, "ACCOUNT_TYPE_IN_USE", _TYPE_IN_USE)
+    if new not in INVESTMENT_SUBTYPES and _has_holdings(conn, account_id):
+        raise AccountEditRefused(409, "ACCOUNT_HAS_HOLDINGS", _HOLDINGS_NEED_TYPE)
+
+
+def _has_holdings(conn: sqlite3.Connection, account_id: str, with_value: bool = False) -> bool:
+    """Sold holdings count too, unless only those that still have value are asked for."""
+    row = conn.execute(
+        "SELECT 1 FROM investment_holdings WHERE account_id = ? "
+        "AND (? = 0 OR current_value_minor != 0 OR units_micro != 0) LIMIT 1",
+        (account_id, int(with_value)),
+    ).fetchone()
+    return row is not None
 
 
 def _has_statement(conn: sqlite3.Connection, account_id: str) -> bool:
