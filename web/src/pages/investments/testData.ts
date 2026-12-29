@@ -51,6 +51,7 @@ export function demat(overrides: Partial<Account> = {}): Account {
     account_class: "ASSET",
     account_subtype: "INVESTMENT_DEMAT",
     institution: null,
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     current_balance_minor: 120_000,

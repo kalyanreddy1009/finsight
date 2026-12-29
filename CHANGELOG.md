@@ -5,6 +5,31 @@ All notable changes to FinSight are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Editing an account's type (within its family: asset types among themselves, loans among themselves,
+  never credit cards), its last four digits for bank accounts, and its opening balance and date.
+  An opening balance is locked once an imported statement sets it, and while the account is closed.
+  A correction reverses the old ledger entry and posts a new one.
+- An investments screen under Accounts, with holdings, purchases and payouts, allocation, gain, and
+  yearly return (XIRR) where the recorded history explains the holding.
+- Holdings of mutual funds, shares, ETFs, gold bonds, fixed deposits, and PF, EPF or PPF balances.
+  Holdings never change net worth by themselves. "Use the holdings value" posts one value update
+  after a confirmation.
+- Importing a detailed CAS of CAMS or KFintech from the investments screen: a check step, then an
+  import. The file and its password are not kept. Re-importing adds no cash flow twice.
+- An automated test workflow is written, but it is not merged into this branch yet.
+
+### Changed
+
+- An account with holdings must stay an investment account, and it cannot be closed while a holding has value.
+
+### Not built
+
+- Offline sync, cloud AI, credit card PDFs, the embedding categoriser, and private network access from a phone.
+- Live prices. Prices are typed in or come from the statement.
+- Summary CAS files, NSDL and CDSL statements, and scanned CAS files.
+
 ## [1.0.0] - 2026-12-27
 
 The first release.

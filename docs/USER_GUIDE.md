@@ -353,9 +353,21 @@ Choose **Add account** to save. The button shows **Adding…** while it works.
 
 Each account row has a **More actions for <account name>** button with these choices:
 
-- **Edit** opens the **Edit account** dialog. You can change the name, the institution and, for cards, the limit and
-  days. The type, opening balance and opening date cannot be changed. **Save changes** saves them.
-- **Close account** opens the **Close account** dialog. Only an account with a balance of ₹0.00 can be closed. A closed account moves into the **Closed** group.
+- **Edit** opens the **Edit account** dialog. You can change the name, the institution, the **Account type**, and for
+  cards, the limit and days. For a bank account you can also set **Last four digits**, which matches your statements.
+  The opening balance is **Opening balance**, or **Amount currently owed** for a loan, with an **Opening date**.
+  **Save changes** saves them.
+  - The type changes only within its family: asset types among themselves, loans among themselves. A credit card's
+    type cannot be changed.
+  - An account whose statements set its type, or that a card uses, cannot change type away from a bank account.
+    An account with holdings must stay an investment account.
+  - **Last four digits** cannot change once an imported statement has set the account's number, and another open
+    account of the same bank cannot have the same number.
+  - The opening balance is locked once an imported statement sets it, and while the account is closed. The dialog says
+    which. When you change it, FinSight reverses the old opening entry and posts a new one, so the history stays.
+- **Close account** opens the **Close account** dialog. Only an account with a balance of ₹0.00 can be closed. An
+  investment account with holdings that still have value cannot be closed: sell or delete them first. A closed account
+  moves into the **Closed** group.
 - **Reopen account** brings a closed account back.
 
 Closing an account also removes its saved PDF password, as the README describes.

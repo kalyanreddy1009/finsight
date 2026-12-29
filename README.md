@@ -32,8 +32,8 @@ Your data stays on your own computer.
 </div>
 
 > [!NOTE]
-> FinSight has had no release yet. The bank statement readers were built from made-up statements and have not
-> been checked against real ones. Compare your first imports with the original.
+> FinSight 1.0.0 is the first release. The bank statement readers and the CAS reader were built from made-up
+> statements and have not been checked against real ones. Compare your first imports with the original.
 
 ## Contents
 
@@ -43,6 +43,7 @@ Your data stays on your own computer.
 - [Screens](#screens)
 - [How it works](#how-it-works)
 - [Importing bank statements](#importing-bank-statements)
+- [Investments](#investments)
 - [The AI assistant](#the-ai-assistant)
 - [Backups](#backups)
 - [Settings](#settings)
@@ -107,6 +108,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 | Shared expenses | Split an expense with friends, see your own share, and record repayments |
 | Provisional spending | Note a cash or card expense now. The matching statement row normally updates it instead of adding it twice |
 | Accounts | Savings, cash, wallets, credit cards, loans and investments by balance. Card limits, use and due dates. Edit or close an account |
+| Investments | Holdings of mutual funds, shares, ETFs, gold bonds, fixed deposits and provident funds, with allocation, gain and yearly return. Import a detailed CAS of CAMS or KFintech. See [Investments](#investments) |
 | Net worth | The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home |
 
 ### Planning
@@ -142,7 +144,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 
 | Feature | What you get |
 |---|---|
-| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones |
+| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones. Detailed CAS files of CAMS or KFintech on the Investments page |
 | Encrypted backups | Every night, checked before saving, with an optional second folder |
 | Devices | See every signed-in browser and sign any of them out |
 
@@ -210,7 +212,8 @@ statement, so date the opening balance on or before the first one you want to im
 ### PDF statements
 
 - **Banks:** account statements of SBI, HDFC, ICICI and Axis, read against the made-up layouts in
-  [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). Credit card statements and CAS files are refused.
+  [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). Credit card statements are refused. A CAS is not read here:
+  use [Investments](#investments).
 - **All or nothing:** a file with an unknown layout, an amount that cannot be placed or totals that do not match its
   rows is refused with a reason, and nothing is imported. SBI and ICICI print no totals, so check the first and last
   rows of those yourself.
@@ -245,6 +248,47 @@ Also: UTF-8 (a BOM is accepted); day-first dates such as `31/12/2026`, `2026-12-
 or `31/12/26`; amounts in rupees with at most two decimals, optionally with a `₹`, `INR` or `Rs` prefix,
 a `Cr`/`Dr` suffix or commas; exactly one of debit or credit above zero per row. Newest-first files are
 reversed automatically. Limits: 25 MB and 20,000 data rows.
+
+## Investments
+
+Open **Accounts**, then **Investments**. The page is for mutual fund, demat, fixed deposit and PF, EPF or PPF
+holdings. Holdings belong to an investment account, so add one first.
+
+- **Add holding** takes a name, a class, an optional ISIN and folio number, and either units with a price per unit or
+  a current value for a fixed deposit or provident fund. Cost is optional. Leave it blank if you do not know it.
+- **Purchases and payouts** records what you bought, sold, received as a payout, or reinvested. Each entry
+  changes the units or the cost the holding is worked out from.
+- **Gain** is shown only where a cost is added. A sold holding shows the profit or loss it made.
+- **Yearly return (XIRR)** counts the money you put in and took out. It is not shown when the history does not
+  explain the holding, and the page says why: no purchases yet, entries that do not match the holding's units or value
+  date, less than 90 days of history, or a figure that cannot be worked out.
+- Sold or matured holdings are listed under **Sold or matured**.
+
+Prices are typed in, or come from a statement you import. FinSight does not download live prices.
+
+### Holdings and net worth
+
+Holdings do not change net worth by themselves. Net worth uses the account's ledger balance. When the holdings
+of an account add up to a different figure, the page shows a note with **Use the holdings value**. Choosing it
+asks you to confirm, then posts one value update dated today. It is not income or spending.
+
+### Importing a CAS
+
+A CAS is the consolidated account statement that CAMS or KFintech send as a PDF. On the Investments page, choose
+**Import a statement**, pick the mutual fund or demat account it belongs to, and choose the PDF. Add the password if
+the file has one. **Check statement** reads the file and shows what would change, without saving anything. Choose
+**Import** to save it. The button names the number of holdings it will save.
+
+- The file must be the detailed statement with transactions and selectable text, not a summary.
+- The file and the password are not kept. FinSight keeps the holdings and purchase and sale entries it read.
+- Importing the same statement again adds nothing twice. A purchase or sale that is already saved is recognised.
+- A statement is refused when a line cannot be placed with certainty. The whole file is refused, and nothing is saved.
+  Summary CAS files, NSDL and CDSL statements, scans, figures that do not add up, and lines of an unknown kind are
+  all refused.
+
+> [!IMPORTANT]
+> The CAS reader was written from the documented layout of a CAMS or KFintech CAS. It has only been tried with
+> made-up statements, never with a real one. Compare the first import with the statement you received.
 
 ## The AI assistant
 
@@ -474,6 +518,9 @@ npm run build
 
 A test also checks that the packages Docker installs match the ones the app is tested with.
 
+These checks are run by hand. A GitHub Actions workflow that runs them on every push is written on the
+`ci/github-tests` branch. It is not merged into `main` yet.
+
 ## Project layout
 
 ```text
@@ -500,7 +547,9 @@ finsight/
 - Tax section totals and overall totals that the assistant sees still include categories hidden from it.
 - A reset screen for a forgotten password. It is reset with a
   [command on the computer that runs FinSight](docs/TROUBLESHOOTING.md#forgotten-password).
-- Reading credit card statements, CAS files and investment holdings. You can keep investments as accounts with a balance.
+- Reading credit card statements, and CAS files other than a detailed CAMS or KFintech statement with selectable text.
+  Summary CAS files, NSDL and CDSL statements and scanned CAS files are refused.
+- Live prices. Holding prices are typed in or come from an imported statement.
 - An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.
 - Offline use, cloud AI and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
   its package is not included and such a database cannot be backed up.
@@ -514,7 +563,9 @@ finsight/
 **Good to know**
 
 - One owner per installation, in rupees, with a dark theme only.
-- An account's type, opening balance and number cannot be edited after it is created.
+- An account's type can change only within its family: asset types among themselves, loans among themselves, and never
+  a credit card. Its last four digits and opening balance can be edited, but not once an imported statement has set them,
+  and not while the account is closed. See [Editing an account](docs/USER_GUIDE.md#editing-closing-and-reopening).
 - The assistant is a small model. It can misread a figure, so check anything important.
 - A transaction dated in the future already counts in today's balances.
 - FinSight is not financial or tax advice. Tax limits are shown for the old regime, as information only.
