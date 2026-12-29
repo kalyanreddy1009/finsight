@@ -12,8 +12,10 @@ they differ, and [README.md](../README.md) covers setup and settings.
   default and sends only after the owner approves the exact request.
 - Built: the ledger, auth and sessions, accounts and their edits, categories, transactions, splits, CSV and bank PDF
   import, investment holdings with a detailed CAMS or KFintech CAS import, the XIRR engine and investments screen,
-  budgets, recurring bills, goals, tax summary, the local assistant, encrypted nightly backups, and Docker.
-- Not built: credit card PDF parsers (`NO_PARSER`), NSDL or CDSL statements, live prices, offline sync, cloud AI,
+  budgets, recurring bills, goals, tax summary, the local assistant, the optional cloud review, a picture of a
+  text PDF row that does not add up, optional similar-name category suggestions from a local model, encrypted nightly
+  backups, Docker, and tests on GitHub Actions.
+- Not built: credit card PDF parsers (`NO_PARSER`), NSDL or CDSL statements, live prices, offline sync,
   SQLCipher in use by default, HTTPS outside localhost, and chat over the cloud review (which covers the monthly review only). See [Limits and open work](#limits-and-open-work).
 
 ## Technology decisions
@@ -326,7 +328,8 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 - **Rate limits.** In memory, per client address, per 60 seconds: reads 600, writes 120, AI POST 20 (`backend/app/api/deps.py`, `backend/app/core/config.py`). Health is exempt.
 - **Forwarded addresses.** Outside Docker, uvicorn runs with `--no-proxy-headers`. In Docker, `backend/docker/start.sh` trusts `X-Forwarded-For`, because only the `web` container can reach the API and it sets that header.
 - **Statement encryption.** See the table in [Data flow and storage](#data-flow-and-storage).
-- **PDF process limits.** Each read runs in a child process (`backend/app/ingestion/pdf_reader.py`). Text PDFs: 60 seconds wall time, 60 seconds CPU, 512 MB on Windows or 1 GB on Linux, 2 at a time, 4 waiting. Scans: 280 seconds wall, 900 seconds CPU, 1.5 GB on Windows or 4 GB on Linux, 1 at a time, none waiting. The worker caps itself with a Windows job object or `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_FSIZE` set to 0 (`backend/app/ingestion/pdf_limits.py`). Limits are in `ReaderLimits` and `SCAN_LIMITS`.
+- **PDF process limits.** Each read runs in a child process (`backend/app/ingestion/pdf_reader.py`). A row picture has
+  its own queue: one at a time, two waiting (`PICTURE_LIMITS`), and uses the text limits below. Text PDFs: 60 seconds wall time, 60 seconds CPU, 512 MB on Windows or 1 GB on Linux, 2 at a time, 4 waiting. Scans: 280 seconds wall, 900 seconds CPU, 1.5 GB on Windows or 4 GB on Linux, 1 at a time, none waiting. The worker caps itself with a Windows job object or `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_FSIZE` set to 0 (`backend/app/ingestion/pdf_limits.py`). Limits are in `ReaderLimits` and `SCAN_LIMITS`.
 - **Upload limits.** 25 MB per file (`MAX_FILE_BYTES` in `backend/app/ingestion/pipeline.py`). Up to 100 text PDF pages (`MAX_PAGES` in `backend/app/ingestion/pdf_text.py`). Scans up to 10 pages (`MAX_SCANNED_PAGES` in `backend/app/ingestion/pdf_scan.py`).
 - **Container limits.** Set per service in `docker-compose.yml`. The `api` container has a read-only file system, 2 GB memory, 2 CPUs and 200 processes. The `web` container has 128 MB and 1 CPU. The `ai-bridge` container has 64 MB and 0.5 CPU. All containers drop Linux capabilities and set `no-new-privileges`. The API runs as user 10001 (`backend/Dockerfile`).
 - **Web headers.** `web/Caddyfile` sets a Content Security Policy, `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`. `/api` responses are `no-store`.
@@ -334,7 +337,10 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 
 ## Limits and open work
 
-- Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
+- Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused).
+- The similar-name model is optional and runs only on this PC. `backend/app/ingestion/embedding_model.py` checks the two
+  files by SHA-256 on first use, and keeps up to 5,000 vectors in memory. Nothing is written to `merchants.embedding_blob`,
+  and vectors are lost on restart. A suggestion is a category only, and it is never stored as a merchant.
 - A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from an assumed layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
   internet unless the optional cloud review is on (`docker-compose.cloud.yml`). That file also lets the API container

@@ -2,7 +2,7 @@
 
 This audit checks the FinSight repository, requirement by requirement, against its specifications: the v2.0 architecture spec (`finsight_v2_0_technical_architecture_and_engineering_specification.md`), the web UI v3 and v2 specs (`docs/ui-v3-spec.md`, `docs/ui-v2-spec.md`), and the web design rules (`docs/web-design-rules.md`). It uses `README.md` and `CLAUDE.md` for project status and conventions. Each row cites the implementing code and, where one exists, a test. A row is Done only when the cited line was opened or found by search and does what the row says. Where the evidence is unclear the row is Partial, with the reason in Notes.
 
-Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26. The §3, §4, §6, §10, §12 and §13 rows for backups and Docker were updated with milestone M7 on 2026-12-26. The rows for the optional cloud review and the phone guide (SPEC-1.3.1, 1.3.2, 3.1.11, 3.1.12, 4.2.1, 5.12.3, 9.1.3, 9.2.2 to 9.2.4, 10.1.13, 10.1.14, 11.13, 11.14, 12.1.4 and 13.3.10) were updated on 2026-12-29.
+Audited commit: `562c37a` (branch `docs/completeness`). Date: 2026-12-23. Rows SPEC-2.2.3, SPEC-3.1.7, SPEC-5.6.2, SPEC-6.2.8, SPEC-7.1.13 and SPEC-10.1.5 were updated on 2026-12-30 for the row picture and similar-name suggestions. Rows SPEC-5.2.1, SPEC-5.2.2, SPEC-9.1.2, SPEC-11.4, SPEC-11.9, SPEC-2.1.5, SPEC-5.11.1 and SPEC-11.12 were updated later, then at `7985ea1` on 2026-12-24. The §10.1, SPEC-13.3.2 and UIV3 §2, §4.5, §7.1 and §9 rows were updated with milestone M6 on 2026-12-26. The §3, §4, §6, §10, §12 and §13 rows for backups and Docker were updated with milestone M7 on 2026-12-26. The rows for the optional cloud review and the phone guide (SPEC-1.3.1, 1.3.2, 3.1.11, 3.1.12, 4.2.1, 5.12.3, 9.1.3, 9.2.2 to 9.2.4, 10.1.13, 10.1.14, 11.13, 11.14, 12.1.4 and 13.3.10) were updated on 2026-12-29.
 
 Status rules: "Out of scope" is used only where `CLAUDE.md` explicitly overrides the spec line, or where the spec or README marks the item as later, optional, or mobile. It is also used where a later design decision replaced a ui-v3-spec value. The quote is in Notes. `docs/ui-v3-spec.md` supersedes `docs/ui-v2-spec.md` and `docs/web-design-rules.md` where they conflict; those rows are marked Out of scope and quote the v3 line.
 
@@ -12,7 +12,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
-| SPEC (architecture spec §1-§13) | 131 | 34 | 3 | 14 |
+| SPEC (architecture spec §1-§13) | 133 | 35 | 0 | 14 |
 | UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
 | UIV2 (ui-v2-spec) | history, not audited | | | |
 | RULES (web-design-rules) | rewritten from the code | | | |
@@ -53,7 +53,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-2.1.15 | Alerts 7 days before a renewal | Done | backend/app/finance/due_dates.py:82 (settling) and :189 (effective date); backend/app/finance/bill_reminders.py:13; backend/app/finance/queries.py:426; web/src/pages/home/UpcomingBills.tsx:105; web/src/pages/HomePage.tsx:39; web/src/pages/plan/BillList.tsx:77; backend/tests/test_bill_reminders.py:156; backend/tests/test_due_dates.py:284; web/src/pages/home/UpcomingBills.test.tsx | In-app reminders on Home; no phone or desktop notifications. |
 | SPEC-2.2.1 | Statement-first onboarding: a statement creates the institution, account and opening balance | Done | backend/app/ingestion/statement_accounts.py; backend/tests/test_api_statement_pdfs.py::test_committed_statement_of_a_new_account_sets_its_closing_balance | Bank PDFs of the four known banks. Recurring bills are suggested from the committed history (SPEC-2.1.5). |
 | SPEC-2.2.2 | Rows with confidence ≥0.95 and no balance gap are auto-approved | Done | backend/app/ingestion/pipeline.py:30; backend/app/ingestion/pipeline.py:266; backend/tests/test_pipeline.py::test_happy_path_counts_and_staging | |
-| SPEC-2.2.3 | Balance-diff helper shows the cropped PDF row beside the parsed fields | Partial | backend/app/ingestion/pipeline.py:424; backend/app/api/v1/statements.py:170 | Import errors carry expected and actual balances. No PDF crop, since PDFs are not parsed. |
+| SPEC-2.2.3 | Balance-diff helper shows the cropped PDF row beside the parsed fields | Done | backend/app/api/v1/statements.py:338 (`picture_of_statement_row`); backend/app/ingestion/pdf_picture.py:33 (`draw_row`); backend/tests/test_row_picture.py::test_picture_shows_the_printed_row_of_the_wrong_balance | Text bank PDFs only: a scan that does not add up is refused at upload. A locked PDF needs its saved password. The picture is drawn on request and never stored. Not checked with real bank statements. |
 
 ## §3 Technology stack and resources
 
@@ -65,7 +65,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-3.1.4 | SQLAlchemy 2.0 and Alembic migrations | Out of scope | CLAUDE.md:25-26 | "Raw sqlite3 DB-API with versioned SQL migrations … no SQLAlchemy or Alembic." |
 | SPEC-3.1.5 | PyMuPDF text and table extraction | Done | backend/app/ingestion/pdf_text.py:67 (positioned words); backend/app/ingestion/parsers/row_reader.py:290 (table rows); backend/tests/test_pdf_text.py | Columns are read by position from the printed header, not with PyMuPDF's own table finder. |
 | SPEC-3.1.6 | RapidOCR fallback for scanned pages | Done | backend/app/ingestion/pdf_scan.py; backend/app/ingestion/parsers/scanned.py; backend/tests/test_scanned_statements.py | Tried on made-up scans only. At most 10 pages; every row waits for review. |
-| SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Not done | `grep -rn -i "onnx\|minilm" backend/app` found nothing | |
+| SPEC-3.1.7 | all-MiniLM-L6-v2 ONNX categorizer | Partial | backend/app/ingestion/embedding_model.py:67 (`EmbeddingModel`); backend/app/ingestion/merchant_suggester.py:80 (`suggest`); backend/app/ingestion/rule_categorizer.py:189 | Optional and off by default. The app never downloads the model; the two files are checked by SHA-256 at first use. Suggests only the category of a similar shop, for rows no rule matched, and never sets a merchant. Tested with stand-in files; the real model is tested only when FINSIGHT_TEST_EMBEDDING_MODEL_DIR is set, and in a small check of 71 made-up names. |
 | SPEC-3.1.8 | Local Ollama assistant | Done | backend/app/ai/ollama_provider.py:64; backend/app/api/v1/ai.py (`chat`, `insight`) | |
 | SPEC-3.1.9 | Local model is Llama-3.2-3B-Instruct Q4_K_M | Partial | backend/app/core/config.py:19 | Default model is `qwen3.5:2b` (README.md, Settings). Spec names a different model. |
 | SPEC-3.1.10 | Ollama unloads after a 2-minute keep-alive | Done | backend/app/ai/ollama_provider.py:14; backend/app/ai/ollama_provider.py:101 | `KEEP_ALIVE = "2m"` is sent with each request. |
@@ -103,7 +103,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-5.4.2 | Institution parsers for SBI, HDFC, ICICI, Axis and CAS | Partial | backend/app/ingestion/parsers/__init__.py:10; backend/tests/test_parsers_regression.py::test_every_row_comes_back_exactly; backend/app/ingestion/cas/reader.py | SBI, HDFC, ICICI and Axis are built from the made-up layouts in docs/STATEMENT_LAYOUTS.md and have not met a real statement. A detailed CAMS or KFintech CAS reader exists (SPEC-2.1.7), also untested on a real file. No NSDL or CDSL parser. |
 | SPEC-5.5.1 | Regex extraction of UPI VPA, UTR, IMPS and NEFT references | Done | backend/app/ingestion/normalizer.py:79; backend/tests/test_normalizer.py::test_upi_pattern_one_extracts_utr_vpa_and_clean_merchant; backend/tests/test_normalizer.py::test_imps_narration_is_classified_with_utr_and_no_vpa | |
 | SPEC-5.6.1 | Exact VPA and regex-alias categorization | Done | backend/app/ingestion/rule_categorizer.py:148; backend/tests/test_merchant_matching.py::test_user_alias_beats_user_regex_rule_and_library | |
-| SPEC-5.6.2 | ONNX embedding categorizer | Not done | see SPEC-3.1.7 | |
+| SPEC-5.6.2 | ONNX embedding categorizer | Partial | see SPEC-3.1.7 | Same limits as SPEC-3.1.7. Built as a suggestion that a person confirms. |
 | SPEC-5.6.3 | Learns merchant rules from user corrections | Done | backend/app/finance/category_learning.py; backend/tests/test_category_learning.py | A shop without a category learns from the first correction; one with a category switches after two corrections agree. Counts corrections on saved expenses and on the statement review screen. Expenses with a known merchant only. |
 | SPEC-5.7.1 | Atomic balanced journal entries for every money movement | Done | backend/app/finance/ledger_service.py:134; backend/app/finance/ledger_service.py:616 | |
 | SPEC-5.8.1 | Budget utilisation per month and category | Done | backend/app/finance/plan_queries.py:204; backend/app/api/v1/budgets.py:29; backend/tests/test_api_plan.py::test_budget_spent_nets_expense_refund_and_reversal | |
@@ -133,7 +133,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-6.2.5 | Audit events for auth and statement actions | Partial | backend/app/api/auth_service.py:49; backend/app/ingestion/pipeline.py:444; backend/app/api/auth_service.py:97; backend/app/backup/service.py (`_record`) | Written for logins, device revocation, statements and each backup (`BACKUP_CREATED`). Not for password vault events (not built). |
 | SPEC-6.2.6 | Accounts table with subtypes, balances and card fields | Done | backend/app/database/migrations/0001_initial.sql:32; backend/app/finance/queries.py:77 | |
 | SPEC-6.2.7 | Balance snapshots per account and date | Done | backend/app/ingestion/statement_commit.py:311; backend/tests/test_statement_commit.py::test_snapshot_written_when_everything_posts | |
-| SPEC-6.2.8 | Merchants table with embedding blob | Partial | backend/app/database/migrations/0001_initial.sql:87; backend/app/database/migrations/0005_merchant_aliases.sql:6 | Alias table is used. `embedding_blob` is never written. |
+| SPEC-6.2.8 | Merchants table with embedding blob | Partial | backend/app/database/migrations/0001_initial.sql:87; backend/app/database/migrations/0005_merchant_aliases.sql:6; backend/app/ingestion/embedding_model.py:28 (`CACHE_LIMIT`) | Alias table is used. Vectors are kept in memory only (up to 5,000). `embedding_blob` is never written. |
 | SPEC-6.2.9 | Statements table with hashes and reconciliation fields | Done | backend/app/database/migrations/0001_initial.sql:96; backend/app/ingestion/pipeline.py:368 | |
 | SPEC-6.2.10 | Import errors recorded per row | Done | backend/app/ingestion/pipeline.py:424; backend/tests/test_pipeline.py::test_balance_mismatch_creates_import_error_and_forces_review | |
 | SPEC-6.2.11 | Transactions with dedup and external-reference indexes | Done | backend/app/database/migrations/0001_initial.sql:195; backend/app/database/migrations/0001_initial.sql:198 | Indexes on account-date, external reference and dedup fingerprint. |
@@ -162,7 +162,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-7.1.10 | Row-by-row running balance check; mismatch recorded at the exact row | Done | backend/app/ingestion/normalizer.py:70; backend/tests/test_normalizer.py::test_single_mismatch_is_flagged_only_at_its_row_after_reanchoring | |
 | SPEC-7.1.11 | Dedup by UTR and fingerprint; provisional rows upgraded in place | Done | backend/app/ingestion/pipeline.py:178; backend/app/ingestion/statement_commit.py:252 | |
 | SPEC-7.1.12 | Exact VPA and alias match before fuzzy matching | Done | backend/app/ingestion/rule_categorizer.py:148 | |
-| SPEC-7.1.13 | Embedding match at cosine similarity ≥0.82 | Not done | see SPEC-3.1.7 | |
+| SPEC-7.1.13 | Embedding match at cosine similarity ≥0.82 | Partial | backend/app/ingestion/merchant_suggester.py:20 (`MIN_SIMILARITY`); backend/app/ingestion/merchant_suggester.py:80 (`suggest`); backend/tests/test_merchant_suggester.py::test_match_suggests_at_exactly_the_minimum_similarity | Built at 0.82, off unless the model folder is set. Only the category of the most similar shop is suggested, for review. |
 | SPEC-7.1.14 | Transfer, card settlement and refund pairing within ±3 days | Done | backend/app/ingestion/transfer_scoring.py:13; backend/tests/test_transfer_matching.py::test_bank_debit_then_card_credit_books_one_card_settlement | |
 | SPEC-7.1.15 | Confidence-tiered routing to review | Done | backend/app/ingestion/pipeline.py:266; backend/tests/test_statement_commit.py::test_commit_refused_while_rows_pending | |
 | SPEC-7.1.16 | Commit runs in one BEGIN IMMEDIATE transaction | Done | backend/app/ingestion/statement_commit.py:47; backend/app/database/session.py:84; backend/tests/test_statement_commit.py::test_failure_midway_rolls_everything_back | |
@@ -197,7 +197,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 | SPEC-10.1.2 | Home shows safe-to-spend, daily burn, net worth, trend and review | Done | web/src/pages/home/Runway.tsx:64; web/src/pages/home/UpcomingBills.tsx:57 | |
 | SPEC-10.1.3 | Transactions search and filters | Done | backend/app/finance/queries.py:163; backend/app/api/v1/transactions.py:71; backend/tests/test_api_ledger.py::test_filters | Server-side search, not offline. |
 | SPEC-10.1.4 | Statement review and approval queue | Done | web/src/pages/accounts/StatementReviewView.tsx; web/src/pages/accounts/UploadStatementDialog.tsx | CSV and bank PDFs, also scanned ones. |
-| SPEC-10.1.5 | Visual balance-diff inspector | Partial | web/src/pages/accounts/ReconciliationWarning.tsx; web/src/pages/accounts/StatementReview.test.tsx | Shows the difference, the page and row number, and the row text as read. No cropped picture of the PDF row. |
+| SPEC-10.1.5 | Visual balance-diff inspector | Done | web/src/pages/accounts/PrintedRow.tsx; web/src/pages/accounts/ReconciliationWarning.tsx | Shows the difference, the page and row number, the row text as read, and a picture of the printed row for text bank PDFs. Not checked with real bank statements. |
 | SPEC-10.1.6 | Split-expense tagger | Done | web/src/pages/transactions/SplitSection.tsx; web/src/pages/transactions/splitEdit.ts | Used when adding an expense and when editing a saved one. |
 | SPEC-10.1.7 | Receipt or statement link viewer | Partial | backend/app/api/v1/statements.py (`download_statement_document`); backend/app/api/v1/transactions.py (`get_transaction_statement`); web/src/pages/transactions/SourceStatement.tsx; web/src/pages/accounts/DownloadOriginal.tsx; backend/tests/test_statement_document.py | A transaction links to the statement it came from, and the original file can be downloaded. It is not shown inside the app. There are no receipts. |
 | SPEC-10.1.8 | Credit utilisation bars with warning and negative thresholds | Done | web/src/pages/accounts/AccountRow.tsx:21; web/src/pages/accounts/accountOptions.ts:94 | 30% and 75%. |
@@ -318,11 +318,10 @@ Backend
 AI
 - SPEC-1.3.2 / SPEC-9.2.2 / SPEC-10.1.13: the review leaves private income out and sends monthly totals only; chat has no cloud path and there is no local or cloud switch.
 - SPEC-3.1.11 / SPEC-9.1.3: the cloud providers have not been tried with a real key or provider; no multi-month coaching.
-- SPEC-3.1.7 / SPEC-7.1.13 / SPEC-5.6.2: ONNX categorizer.
+- SPEC-3.1.7 / SPEC-7.1.13 / SPEC-5.6.2: the similar-name suggestion is built and off by default. It has not been checked with real statements, and the category is the only thing it suggests.
 - SPEC-3.1.9: the default model differs from the spec.
 
 Web
-- SPEC-10.1.5: a cropped picture of the PDF row that does not balance.
 - SPEC-10.1.7: receipts.
 
 Security

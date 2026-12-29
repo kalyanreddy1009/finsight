@@ -235,6 +235,44 @@ A statement that starts before the account's opening date, or before a statement
 
 Do not keep two open accounts for the same bank account. Both would count in your net worth and safe to spend.
 
+## The row picture cannot be shown
+
+**Show the row in the PDF** is offered on a row of a bank PDF that does not add up. It shows the message below when the picture
+cannot be drawn. A picture is only drawn for text PDFs: a scan that does not add up is refused at upload.
+
+| Message | Meaning | What to do |
+|---|---|---|
+| This PDF is locked and its password is not saved, so the row cannot be shown. | `PDF_PASSWORD_REQUIRED`. The picture needs the saved password. | Discard the statement, upload it again with the **PDF password**, and tick **Remember this password**. |
+| The saved password does not open this PDF, so the row cannot be shown. | `PDF_SAVED_PASSWORD_WRONG`. | Discard the statement, upload it again with the current password, and tick **Remember** to save it. |
+| Other statements are being read. Try again in a minute. | `PDF_READER_BUSY`. The picture has its own queue: one drawing at a time, two waiting. | Wait a minute, then choose the button again. |
+| The row could not be found in the PDF. | `PDF_ROW_NOT_FOUND`, or `PICTURE_UNAVAILABLE` on the route. The row is not in the file as it was read, or the record no longer matches. Any other failure to read the file, such as `PDF_UNREADABLE`, shows this message too. | Download the original and check the row by hand. |
+| The original file is no longer available. | `DOCUMENT_UNAVAILABLE`. The stored file cannot be read. | Check the storage: see [Statement files cannot be opened](#statement-files-cannot-be-opened-master-key). |
+| Could not load the picture. | Any other failure, including a network error. | Check the connection and try again. |
+
+A discarded statement can be uploaded again because the file is no longer recorded. Discard works only on a statement
+you have not committed. A statement with a row that does not add up cannot be committed, so this is the usual case.
+**Download original** on the review page saves the file, so you can check the row yourself.
+
+## Similar shop names give no suggestions
+
+Suggestions are optional and off until the model files are in place. No suggestion is not an error: imports still work.
+
+- **Nothing is set.** `FINSIGHT_EMBEDDING_MODEL_DIR` (or `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env` with Docker) is empty,
+  so the feature is off and nothing is logged.
+- **Files missing or changed.** The log says `Merchant suggestions skipped: The local name-matching model is not available.`
+  The two files must be `model.onnx` and `vocab.txt`, from the pinned revision in [docs/DOCKER.md](DOCKER.md#similar-shop-names).
+  Their SHA-256 must match the values in `backend/app/ingestion/embedding_model.py`. Check them with `Get-FileHash`,
+  download them again if they differ, and restart.
+- **Model would not start.** The log says `Local name-matching model failed to start:` followed by an error type. The model
+  needs the `onnxruntime` and `numpy` packages that `uv sync` installs. Reinstall them, then restart.
+- **Restart.** The folder and the files are checked once, when the first import needs them. A failed check is remembered
+  until the API restarts, so restart after every fix.
+- **Expected silence.** A row that a rule already matched is never sent to the model, and neither is a name with fewer than
+  three letters. A name below 0.82 similarity gets no suggestion. Suggestions are only a category; no merchant is set.
+
+Read the log as described in [Get the logs safely](#get-the-logs-safely). With Docker, `docker compose logs api` shows the
+warning.
+
 ## Statement files cannot be opened (master key)
 
 **Cause:** the statement files are encrypted with `FINSIGHT_MASTER_KEY`. The key in `.env` is not the key the files

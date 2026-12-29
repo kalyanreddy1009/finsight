@@ -22,8 +22,9 @@ Every JSON response uses the same envelope, defined in `backend/app/api/envelope
 - On failure, `data` is `null` and `error` holds `{ "code": "...", "message": "..." }`.
 - `meta` is `null` unless the route adds something, such as `next_cursor` on the transaction list.
 
-Two routes return a file instead of the envelope: the statement document download
-(`GET /statements/{statement_id}/document`) and the tax CSV export
+Three routes return a file instead of the envelope: the statement document download
+(`GET /statements/{statement_id}/document`), the picture of a statement row
+(`GET /statements/{statement_id}/import-errors/{error_id}/picture`) and the tax CSV export
 (`GET /tax/summary/{fy}/export`). Their content type is named in the tables below.
 
 OpenAPI, Swagger and ReDoc pages are turned off.
@@ -241,6 +242,7 @@ The uploaded file and the password are read by the PDF worker and are not stored
 | GET | /api/v1/statements/{statement_id}/review | Returns the statement, its rows and any import errors. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | PATCH | /api/v1/statements/rows/{row_id} | Sets a row's status, category, transfer decision, transfer account or EMI kind. | 200 | `Authorization` | 422 `VALIDATION_ERROR`, 404 `NOT_FOUND` |
 | GET | /api/v1/statements/{statement_id}/document | Downloads the original file as an attachment, decrypted. Content type is the file's own. | 200 | `Authorization` | 404 `NOT_FOUND`, 404 `DOCUMENT_UNAVAILABLE`, 503 `STORAGE_NOT_CONFIGURED` |
+| GET | /api/v1/statements/{statement_id}/import-errors/{error_id}/picture | Draws the printed row of an import error as a PNG, from a text bank PDF. A locked file uses the account's saved password. Nothing is stored. Returns `image/png`, with `no-store`. | 200 | `Authorization` | 404 `NOT_FOUND`, 404 `DOCUMENT_UNAVAILABLE`, 409 `PICTURE_UNAVAILABLE`, 422 `PDF_PASSWORD_REQUIRED`, 422 `PDF_SAVED_PASSWORD_WRONG`, 422 `PDF_ROW_NOT_FOUND`, 503 `PDF_READER_BUSY`, 503 `STORAGE_NOT_CONFIGURED` |
 | POST | /api/v1/statements/{statement_id}/commit | Posts the reviewed statement to the ledger. Returns 200 if it was already committed. | 201 | `Authorization`, `Idempotency-Key` | 409 `STATEMENT_NOT_RECONCILED`, 409 `STATEMENT_OUT_OF_ORDER`, 409 `ACCOUNT_NUMBER_MISMATCH`, 422 `VALIDATION_ERROR`, 404 `NOT_FOUND` |
 
 ### Dashboard

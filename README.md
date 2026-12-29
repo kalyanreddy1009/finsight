@@ -144,7 +144,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 
 | Feature | What you get |
 |---|---|
-| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones. Detailed CAS files of CAMS or KFintech on the Investments page |
+| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones. A text PDF row that does not add up can be shown as a picture. Optional similar-name category suggestions. Detailed CAS files of CAMS or KFintech on the Investments page |
 | Encrypted backups | Every night, checked before saving, with an optional second folder |
 | Devices | See every signed-in browser and sign any of them out |
 
@@ -227,6 +227,10 @@ statement, so date the opening balance on or before the first one you want to im
   that they are read as one number. No scanned row is approved for you, and you confirm the opening and closing balance
   against the original. ICICI prints no opening balance, so nothing checks the oldest row of an ICICI scan. An account
   added from a scan has no number, so choose that account yourself next time.
+- **Row picture:** when a balance check flags a row, **Show the row in the PDF** draws a picture of that printed row.
+  It works for text PDFs only. A scan that does not add up is refused at upload. A locked PDF needs its saved
+  password (see Locked PDFs above). The picture is drawn on request, in the PDF reader, and is never stored. Pictures
+  have their own queue: one at a time, with two more waiting.
 - **Wrong upload:** "Discard statement" removes one you have not committed.
 - **Safety limits:** each PDF is read in its own process, limited to 60 seconds and 512 MB, or 280 seconds and 1.5 GB
   for a scan (1 GB and 4 GB on Linux).
@@ -248,6 +252,21 @@ Also: UTF-8 (a BOM is accepted); day-first dates such as `31/12/2026`, `2026-12-
 or `31/12/26`; amounts in rupees with at most two decimals, optionally with a `₹`, `INR` or `Rs` prefix,
 a `Cr`/`Dr` suffix or commas; exactly one of debit or credit above zero per row. Newest-first files are
 reversed automatically. Limits: 25 MB and 20,000 data rows.
+
+### Similar shop names
+
+Optional, and off until you add the model files. When no rule matches a row, FinSight compares its shop name with the
+shops it already knows, using a copy of the all-MiniLM-L6-v2 model on this computer. When a name is similar enough (0.82
+or more), the row gets the category of that shop, and stays in review for you to confirm. FinSight never sets the
+merchant from a similar name. A row that is approved automatically as a transfer or card EMI gets no suggestion.
+
+- FinSight never downloads the model, and nothing is sent. You fetch two files yourself, `model.onnx` (about 90 MB)
+  and `vocab.txt`, from the pinned revision. The steps are in [docs/DOCKER.md](docs/DOCKER.md#similar-shop-names).
+- Without Docker, set `FINSIGHT_EMBEDDING_MODEL_DIR` to the folder that holds them. With Docker, set
+  `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env`. Restart after you change either.
+- If a file is missing or does not match its checksum, imports still work without suggestions, and the server log says so.
+- Honest limit: in a small check with 71 made-up names, every suggestion at this level was right, but it found only a
+  few of the names that the rules miss.
 
 ## Investments
 
@@ -410,6 +429,7 @@ With Docker, Compose reads `.env` and passes on only the settings named in `dock
 | `FINSIGHT_BACKUP_RECIPIENT` | No | age public key (`age1...`) that backups are encrypted to. The private key never goes in this variable. | Run `uv run python -m app.backup keygen <file>` from `backend/`, or the Docker command in [docs/BACKUPS.md](docs/BACKUPS.md) |
 | `FINSIGHT_BACKUP_KEEP` | No | How many of the newest backups to keep. Default `14`. Must be at least 1. | Leave unset |
 | `FINSIGHT_BACKUP_HOUR` | No | Local hour (0 to 23) after which the nightly backup is due. Default `2`. | Leave unset |
+| `FINSIGHT_EMBEDDING_MODEL_DIR` | No | Folder with `model.onnx` and `vocab.txt` (all-MiniLM-L6-v2) for [similar shop names](#similar-shop-names). Empty means no suggestions. The files are checked by SHA-256 at first use. With Docker, use `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env` instead. | Path to the folder you made, for example `C:\FinSight\models\all-MiniLM-L6-v2` |
 
 Example, with placeholder values only (bash):
 
@@ -434,7 +454,7 @@ matches. After setup, `/auth/setup` refuses further requests, so the variable ca
 ### Settings used only by Docker
 
 Docker reads these from `.env` in the project folder: `FINSIGHT_BIND`, `FINSIGHT_PORT`, `FINSIGHT_BACKUP_FOLDER`,
-`FINSIGHT_BACKUP_COPY_FOLDER`, `FINSIGHT_DATA_SET`, `COMPOSE_PROFILES` and `TZ`. Each is explained in
+`FINSIGHT_BACKUP_COPY_FOLDER`, `FINSIGHT_CATEGORY_MODEL_FOLDER`, `FINSIGHT_DATA_SET`, `COMPOSE_PROFILES` and `TZ`. Each is explained in
 [docs/DOCKER.md](docs/DOCKER.md#settings-used-only-by-docker).
 
 ## Run from source
@@ -515,6 +535,7 @@ still reads no `.env` file.
 - The only outbound HTTP call for chat and the monthly summary goes to the local Ollama server at `FINSIGHT_OLLAMA_URL`,
   and only when the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
   and proxy environment variables are ignored for this call.
+- Similar shop names make no network call. FinSight reads the model from the folder you set and never downloads it.
 - The cloud review is the only other outbound call. It is off unless `FINSIGHT_CLOUD_AI_ENABLED` is `true`, and it
   sends a request only after you approve that exact request. Its host is fixed in the code (Google's or OpenAI's API).
 - In Docker, only the web page is published, on `127.0.0.1`. The API container has no route to the internet, runs
@@ -587,6 +608,8 @@ finsight/
 - Docker on Linux and macOS, and the browsers Safari and Firefox. No real phone or screen reader has been tried.
 - Phone access through Tailscale. The steps are written in [docs/DOCKER.md](docs/DOCKER.md#phone-and-other-devices),
   but they have not been tried with FinSight or on a phone.
+- The row picture and similar shop names have been tried only with made-up statements and a small check of names. Not
+  yet with real bank statements.
 - The optional cloud review. It has been tested only with made-up replies, never with a real key or provider. It
   covers the monthly review only. Chat does not use it.
 

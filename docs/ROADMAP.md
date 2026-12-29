@@ -99,7 +99,10 @@ assumption in the CAS reader, which is unconfirmed (see `docs/USER_GUIDE.md`, Li
   a ten-minute approval for that request and device, audit rows, and a saved result (SPEC-1.3.1, SPEC-1.3.2, SPEC-5.12.3,
   SPEC-9.2.2 to SPEC-9.2.4, SPEC-10.1.14, SPEC-11.13). Partial: never tried with a real key or provider; chat does not use
   it; private income is left out; no coaching (SPEC-3.1.11, SPEC-9.1.3).
-- M5.2 Not started: the ONNX categorizer (SPEC-3.1.7, SPEC-5.6.2, SPEC-7.1.13).
+- M5.2 Built, off by default: similar shop names from a local all-MiniLM-L6-v2 copy at 0.82 similarity. It suggests only
+  the category, for rows no rule matched, and a person confirms it. The model files are fetched by hand and checked by
+  SHA-256 (SPEC-3.1.7, SPEC-5.6.2, SPEC-7.1.13). Partial: not checked with real statements; the real-model test runs only
+  when `FINSIGHT_TEST_EMBEDDING_MODEL_DIR` is set.
 
 ## M6: web completeness and design polish (done)
 
@@ -112,7 +115,10 @@ assumption in the CAS reader, which is unconfirmed (see `docs/USER_GUIDE.md`, Li
   exist (SPEC-10.1.15). The assistant refuses models with Ollama's cloud names.
 - M6.5 `docs/web-design-rules.md` rewritten from the shipped design. The colours that differ from ui-v3-spec.md stay.
 
-Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5) and receipts (SPEC-10.1.7).
+Done after 1.0.0: a picture of a text PDF row that does not balance (SPEC-10.1.5, SPEC-2.2.3), with its own reader queue.
+It is not checked with real bank statements.
+
+Still open: receipts (SPEC-10.1.7).
 
 ## M7: operations and security (in progress)
 

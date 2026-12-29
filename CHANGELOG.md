@@ -3,7 +3,7 @@
 All notable changes to FinSight are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.1.0] - not released yet
 
 ### Added
 
@@ -18,6 +18,12 @@ All notable changes to FinSight are listed here. The format follows
   after a confirmation.
 - Importing a detailed CAS of CAMS or KFintech from the investments screen: a check step, then an
   import. The file and its password are not kept. Re-importing adds no cash flow twice.
+- A picture of the printed row for a row that does not add up in a text bank PDF, from the statement review. The
+  picture is drawn on request and never stored. Pictures have their own queue. Scans that do not add up are refused at
+  upload, as before. Not checked with real bank statements.
+- Optional similar shop names. With a local copy of the all-MiniLM-L6-v2 model, a row that no rule matched can get the
+  category of a similar shop, for review. It never sets a merchant. Off until the model files are added in
+  `docs/DOCKER.md`; FinSight never downloads them. Imports still work without them. Tried with made-up names only.
 - GitHub Actions runs the tests, the style checks, a secret scan and the Docker builds on every push.
 - An optional cloud review with Google Gemini or OpenAI, off by default. It sends rounded monthly totals only, after the
   owner approves the exact request. The approval works once, for ten minutes, for that request and device, and is
@@ -32,7 +38,7 @@ All notable changes to FinSight are listed here. The format follows
 
 ### Not built
 
-- Offline sync, credit card PDFs, the embedding categoriser, and chat over the cloud review (the review covers the monthly figures only).
+- Offline sync, credit card PDFs, and chat over the cloud review (the review covers the monthly figures only).
 - Live prices. Prices are typed in or come from the statement.
 - Summary CAS files, NSDL and CDSL statements, and scanned CAS files.
 

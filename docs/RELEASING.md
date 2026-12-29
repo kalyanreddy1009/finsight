@@ -19,8 +19,8 @@ The version is written in two files. They must hold the same value before a rele
 
 | File | Current value | Field |
 |---|---|---|
-| `backend/pyproject.toml` | `1.0.0` | `version` under `[project]` |
-| `web/package.json` | `1.0.0` | `"version"` |
+| `backend/pyproject.toml` | `1.1.0` | `version` under `[project]` |
+| `web/package.json` | `1.1.0` | `"version"` |
 
 For a new release, choose the next version and set both files to it. `backend/uv.lock` and
 `web/package-lock.json` name the version too. Then check:

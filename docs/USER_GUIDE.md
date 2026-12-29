@@ -471,8 +471,20 @@ Commit is blocked until the statement is ready. The commit panel explains why:
 - "This statement belongs to a different account number. Discard it, then upload it to the right account."
 
 A row that cannot be checked against the running balance is shown in a reconciliation warning with its page and row number.
+Choose **Show the row in the PDF** on that row to see a picture of the printed row, so you can compare it with what FinSight
+read. Choose **Hide the picture** to close it. The picture works for text PDFs only. A locked PDF needs its saved password, and
+the picture is drawn on request and never stored. Only one picture is drawn at a time, and two more can wait.
 
 Reconciliation compares the rows with the closing balance printed on the statement. A file that states no closing balance, such as a CSV without a balance column, cannot be checked: the page says so, and shows **Not in the file** for the missing balances. You can still commit it, but compare the rows with your bank first. A statement that adds up is ready to commit once every row has a decision.
+
+### Similar shop names
+
+If you turn this on, FinSight can suggest the category of a shop with a similar name for a row that no rule matched. It
+never suggests a merchant. The row stays **Needs review** with the category already chosen: check it, then approve or
+change it. A row that is approved automatically as a transfer or card EMI gets no suggestion.
+
+This is off until someone on this computer adds two model files and sets the folder. The steps are in
+[docs/DOCKER.md](DOCKER.md#similar-shop-names). Without them, there are no suggestions and imports work as before.
 
 ### Discard
 
@@ -806,7 +818,6 @@ These parts of FinSight are not built yet:
 
 - Credit card PDFs are not supported. Uploads of these are rejected.
 - Offline use and offline sync are not built. You need a connection to the server.
-- The embedding categoriser is not built.
 - The cloud review has never been tried with a real key or provider. It covers the monthly review only; chat does not use it.
 - Phone access through Tailscale is written up in [docs/DOCKER.md](DOCKER.md#phone-and-other-devices), but it has not been tried with FinSight or on a real phone.
 
@@ -826,6 +837,8 @@ Other limits:
 - Refunds are recorded from the purchase, not from the add dialog. Money back in a statement is imported as income
   unless it matches a refund you recorded first.
 - Bank PDF support covers SBI, HDFC, ICICI and Axis account statements. Other layouts are refused.
+- Similar shop names need the model files on this computer. Without them there are no suggestions. The row picture and the
+  similar-name suggestions have not been tried with real bank statements.
 - Scanned PDFs are read on this computer and need a careful check before commit.
 - Amounts, dates and accounts cannot be edited. Reverse the transaction and add a new one. A reversed transaction cannot be changed.
 - Statements of one account must be committed oldest first, and none may start before the account's opening date.

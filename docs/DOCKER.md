@@ -141,11 +141,56 @@ These are set in `.env`. The app itself does not read them; Compose reads them a
 | `FINSIGHT_BIND` | `127.0.0.1` | The address the web page is published on. See [Phone and other devices](#phone-and-other-devices) |
 | `FINSIGHT_PORT` | `8080` | The port the web page is published on |
 | `COMPOSE_PROFILES` | empty | Set to `assistant` to start the AI assistant container |
+| `FINSIGHT_CATEGORY_MODEL_FOLDER` | empty | Folder with `model.onnx` and `vocab.txt` for [similar shop names](#similar-shop-names). Mounted read-only as `/models` when set |
 | `TZ` | `Asia/Kolkata` | Time zone of the containers. The nightly backup runs at `FINSIGHT_BACKUP_HOUR` in this time zone |
 
 Compose sets `FINSIGHT_BACKUP_DIR`, `FINSIGHT_BACKUP_COPY_DIR`, `FINSIGHT_DB_PATH`, `FINSIGHT_DOCS_DIR` and
-`FINSIGHT_OLLAMA_RELAY` itself. Do not set them in `.env`. The other backup settings, `FINSIGHT_BACKUP_RECIPIENT`,
+`FINSIGHT_OLLAMA_RELAY` and `FINSIGHT_EMBEDDING_MODEL_DIR` itself. Do not set them in `.env`. The other backup settings, `FINSIGHT_BACKUP_RECIPIENT`,
 `FINSIGHT_BACKUP_KEEP` and `FINSIGHT_BACKUP_HOUR`, are read from `.env` as well.
+
+## Similar shop names
+
+Optional and off by default. When no rule matches a row, FinSight can suggest the category of a similar shop name
+from a copy of the all-MiniLM-L6-v2 model that runs on this PC. It suggests only the category, never a merchant, and
+you always confirm it. Nothing is downloaded by FinSight and nothing is sent. See
+[Similar shop names](../README.md#similar-shop-names) in the README for what it does and its limits.
+
+1. Make a folder on this PC and download the two files from the pinned revision (PowerShell):
+
+   ```powershell
+   New-Item -ItemType Directory -Force -Path C:\FinSight\models\all-MiniLM-L6-v2 | Out-Null
+   $base = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+   curl.exe --fail -L -o C:\FinSight\models\all-MiniLM-L6-v2\model.onnx "$base/onnx/model.onnx"
+   curl.exe --fail -L -o C:\FinSight\models\all-MiniLM-L6-v2\vocab.txt "$base/vocab.txt"
+   ```
+
+   `model.onnx` is about 90 MB. Check the files against the SHA-256 values in
+   `backend/app/ingestion/embedding_model.py`:
+
+   ```powershell
+   Get-FileHash C:\FinSight\models\all-MiniLM-L6-v2\model.onnx -Algorithm SHA256
+   Get-FileHash C:\FinSight\models\all-MiniLM-L6-v2\vocab.txt -Algorithm SHA256
+   ```
+
+2. Point the API at the folder. With Docker, open `.env` and add:
+
+   ```text
+   FINSIGHT_CATEGORY_MODEL_FOLDER=C:\FinSight\models\all-MiniLM-L6-v2
+   ```
+
+   Compose mounts the folder read-only at `/models`. The folder must exist: Docker does not create it.
+
+3. Apply the change:
+
+   ```powershell
+   docker compose up -d
+   ```
+
+If the files are missing or their SHA-256 does not match, imports still work, without suggestions. The API log says
+`Merchant suggestions skipped` for each import that runs without them. After you fix the files, restart the API the same way. See
+[Troubleshooting](TROUBLESHOOTING.md#similar-shop-names-give-no-suggestions).
+
+Without Docker, set `FINSIGHT_EMBEDDING_MODEL_DIR` to the same folder instead, and restart the backend.
 
 ## Phone and other devices
 
