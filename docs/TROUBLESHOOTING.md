@@ -174,6 +174,22 @@ app has no more specific text.
 | `PDF_SCAN_TOO_LONG` (A scanned statement can have at most 10 pages.) | The scan has more than 10 pages. | Split the scan into shorter files. |
 | `PDF_SCAN_DATE_ORDER` | A date in the scan is out of order. | Scan again, or upload the CSV. |
 
+### Mutual fund statements (CAS)
+
+These appear in **Import a statement** on the **Investments** page. Nothing is saved when a file is refused.
+
+| Refusal | Meaning | What to do |
+|---|---|---|
+| `CAS_SUMMARY_ONLY` | The file is a summary without transactions. | Ask CAMS or KFintech for the detailed statement. |
+| `CAS_DEMAT_NOT_SUPPORTED` | The file is an NSDL or CDSL demat statement. | Add those holdings by hand. |
+| `CAS_SCANNED`, `CAS_NOT_A_CAS` | The file is a scan, or is not a CAS. | Upload the PDF as CAMS or KFintech sent it. |
+| `CAS_UNKNOWN_LINE`, `CAS_UNREADABLE_LAYOUT`, `CAS_CHARGE_UNMATCHED`, `CAS_REVERSAL_UNMATCHED`, `CAS_REPEATED_SCHEME` | FinSight cannot place a line with certainty. | Add the holdings by hand. |
+| `CAS_DOES_NOT_ADD_UP` | The units, amounts or value of a scheme do not add up. | Download the statement again. If it is refused again, add the holdings by hand. |
+| `CAS_HOLDING_NEEDS_FOLIO` | A holding of the same scheme is saved without its full folio number. | Add the folio number to that holding, or delete it, then import again. |
+| `CAS_REVERSED_FLOW_SAVED` | A purchase you imported earlier was reversed later. | Delete that entry under **Purchases and payouts**, then import again. |
+| `CAS_ACCOUNT_NOT_SUPPORTED` | The account is not a mutual fund or demat account. | Choose another account. |
+| `CAS_FILE_CHANGED` | The file is not the one that was checked. | Check the statement again. |
+
 ### Account refusals
 
 | Message | Meaning | What to do |
@@ -213,9 +229,8 @@ statement's closing balance.** Check the transactions you approved, and any you 
 
 A statement that starts before the account's opening date, or before a statement you already committed, is refused.
 
-- **No statement is committed to the account yet:** on **Transactions**, reverse its **Opening balance** entry and
-  anything you added by hand. Close the account when its balance is ₹0.00. Then add the account again, with the balance
-  and date at the start of the oldest statement, and import the oldest statement first.
+- **No statement is committed to the account yet:** on **Accounts**, choose **Edit account** and set the opening balance
+  and its date to the start of the oldest statement. Then import the oldest statement first.
 - **A statement is already committed:** older months cannot be imported.
 
 Do not keep two open accounts for the same bank account. Both would count in your net worth and safe to spend.

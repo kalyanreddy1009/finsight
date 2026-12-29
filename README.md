@@ -256,8 +256,8 @@ holdings. Holdings belong to an investment account, so add one first.
 
 - **Add holding** takes a name, a class, an optional ISIN and folio number, and either units with a price per unit or
   a current value for a fixed deposit or provident fund. Cost is optional. Leave it blank if you do not know it.
-- **Purchases and payouts** records what you bought, sold, received as a payout, or reinvested. Each entry
-  changes the units or the cost the holding is worked out from.
+- **Purchases and payouts** records what you bought, sold, received as a payout, or reinvested. The entries do not
+  change the holding's units or cost. They are the history the yearly return is worked out from.
 - **Gain** is shown only where a cost is added. A sold holding shows the profit or loss it made.
 - **Yearly return (XIRR)** counts the money you put in and took out. It is not shown when the history does not
   explain the holding, and the page says why: no purchases yet, entries that do not match the holding's units or value
@@ -287,7 +287,7 @@ the file has one. **Check statement** reads the file and shows what would change
   all refused.
 
 > [!IMPORTANT]
-> The CAS reader was written from the documented layout of a CAMS or KFintech CAS. It has only been tried with
+> The CAS reader was written from an assumed layout of a CAMS or KFintech CAS. It has only been tried with
 > made-up statements, never with a real one. Compare the first import with the statement you received.
 
 ## The AI assistant
@@ -518,8 +518,8 @@ npm run build
 
 A test also checks that the packages Docker installs match the ones the app is tested with.
 
-These checks are run by hand. A GitHub Actions workflow that runs them on every push is written on the
-`ci/github-tests` branch. It is not merged into `main` yet.
+GitHub Actions runs these checks on every push and pull request (`.github/workflows/tests.yml`), and also builds both
+Docker images.
 
 ## Project layout
 

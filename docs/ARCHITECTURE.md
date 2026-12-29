@@ -325,7 +325,7 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 ## Limits and open work
 
 - Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
-- A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from the documented layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
+- A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from an assumed layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
   internet. Without Docker, nothing blocks its network access.
 - Categories marked private (`is_sensitive_private`) are left out of what a model can read, or merged into one "Private" amount. Overall and tax section totals still include them. The rules are in `app/finance/ai_privacy.py`, and the assistant, the monthly insight and the MCP tools share them.

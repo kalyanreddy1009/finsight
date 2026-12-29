@@ -18,7 +18,7 @@ All notable changes to FinSight are listed here. The format follows
   after a confirmation.
 - Importing a detailed CAS of CAMS or KFintech from the investments screen: a check step, then an
   import. The file and its password are not kept. Re-importing adds no cash flow twice.
-- An automated test workflow is written, but it is not merged into this branch yet.
+- GitHub Actions runs the tests, the style checks, a secret scan and the Docker builds on every push.
 
 ### Changed
 

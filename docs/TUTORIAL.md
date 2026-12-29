@@ -60,8 +60,8 @@ mean.
 Think about the opening date first. FinSight refuses a statement that starts before it. To import past months, use
 the balance at the start of the oldest statement you want, with that date.
 
-FinSight cannot change the account type, the opening balance or its date after you add an account. Check them before
-you save. You can change the name and other details with **Edit account**.
+You can correct the name, type, opening balance and opening date later with **Edit account**. Once you have imported a
+bank statement into an account, the statement sets its opening balance and you can no longer change it.
 
 Check: each account appears on the **Accounts** tab with its current figure. The net worth figure at the top
 shows the total of your accounts.

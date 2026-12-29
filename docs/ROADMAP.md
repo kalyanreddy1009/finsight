@@ -78,7 +78,7 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   of the same bank already has is refused at upload and at commit.
   An uploaded statement can be discarded until it is committed.
 
-## M4: wealth (in progress, on feat/account-editing)
+## M4: wealth (in progress)
 
 - M4.1 Account edits: type within its family, last four digits and opening balance, with the locks described in
   `docs/USER_GUIDE.md`. Done.
@@ -87,7 +87,7 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
 - M4.3 Portfolio: totals, allocation, gain where a cost is added, yearly return (XIRR) with the reason when it is not
   shown, and "Use the holdings value" to post one value update. Done.
 - M4.4 CAS import of detailed CAMS or KFintech statements with selectable text, with a check step before the import.
-  Done as written from the documented layout. Not confirmed against a real file.
+  Done, written from an assumed layout. Not confirmed against a real file.
 
 Left: a real CAS to test the reader against (SPEC-5.4.2, SPEC-13.3.7); NSDL and CDSL statements (SPEC-2.1.7); the
 net-worth history in the `/wealth/portfolio` response (it is served by `/net-worth`); and the sale and dividend
@@ -126,7 +126,7 @@ Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5) a
 Still open:
 - Caddy with Tailscale HTTPS (SPEC-3.1.12, SPEC-4.2.1). Caddy serves the web build over plain HTTP on this PC. Sign-in
   cookies need HTTPS on any address other than localhost, so other devices cannot be used yet.
-- CI: the test and lint suites run on every change.
+- Done after 1.0.0: CI. The test and lint suites run on every push (`.github/workflows/tests.yml`).
 - The release workflow: building and publishing the images (RELEASING in M8).
 - The PDF reader in its own container, without network or file access (SPEC-12.1.3, SPEC-4.1.3).
 - Running the PDF tests on Linux, where the memory limit is address space.
@@ -145,7 +145,7 @@ a screen, a reversal counts in the month of the mistake, and both version files 
 ## 1.0.0 (2026-12-27)
 
 The first release holds M1 to M3, M6 and M8, and the finished parts of M7. Left for later versions: investments (M4,
-in progress on this branch, see above), the wider AI features (M5), and the items marked still open under M6 and M7.
+in progress, see above), the wider AI features (M5), and the items marked still open under M6 and M7.
 
 ## M2 to M8
 

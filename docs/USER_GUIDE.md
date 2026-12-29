@@ -801,7 +801,7 @@ Investments:
 - A CAS is read only when it is a detailed statement of CAMS or KFintech with selectable text. Summary CAS files, NSDL
   and CDSL statements, scans, and statements whose figures do not add up are refused, and so is any statement with a
   line that FinSight cannot place with certainty. The whole file is refused in that case.
-- The CAS reader was written from the documented layout and has only been tried with made-up statements. It has not
+- The CAS reader was written from an assumed layout and has only been tried with made-up statements. It has not
   met a real CAS.
 - The reader assumes that the amount of a sale or a dividend payout is printed before the STT or TDS deducted from it.
   This is not confirmed against a real file.

@@ -4,8 +4,8 @@ This guide describes how a release is cut by hand. Read the whole guide first.
 
 Current state:
 
-- There is no automated release. This branch has no `.github/` folder. A test workflow exists on the
-  `ci/github-tests` branch, and it is not merged into `main` yet.
+- There is no automated release. GitHub Actions runs the tests on every push and pull request
+  (`.github/workflows/tests.yml`), but it does not tag, publish or merge anything.
 - 1.0.0 is the first release. It is a tag in this repository, not a published package.
 - Docker images are built on the local PC only. They are not published to any registry.
 - Every step marked **Owner decision** needs the owner's go-ahead first: merging into `main`,
@@ -201,9 +201,9 @@ Undo depends on how far the release got.
 Undoing a release does not remove the data on your own PC. Data lives in the database and the
 statement folder, which are not part of the repository.
 
-## What an automated workflow would still need
+## What the automated tests run
 
-The workflow file `.github/workflows/tests.yml` is on the `ci/github-tests` branch only. Its jobs are:
+`.github/workflows/tests.yml` has these jobs:
 
 - **Server**: `uv sync --locked`, then `uv run ruff check .` and `uv run pytest` over the test files, split into three
   parallel parts, on Ubuntu.
@@ -212,12 +212,11 @@ The workflow file `.github/workflows/tests.yml` is on the `ci/github-tests` bran
   scans tracked files for private key and token patterns.
 - **Docker images build**: `docker build backend` and `docker build web`.
 
-Before it runs on `main`, these things would have to exist:
+Check that every job is green for the commit you are about to release. The secret scan there looks for known key
+patterns only, so keep doing the manual check in step 8.
 
-- Merging the `ci/github-tests` branch, which is an owner decision. The roadmap lists CI as still open in
-  [ROADMAP.md](ROADMAP.md).
-- A rule that the two version numbers match, checked in CI.
-- A secret scan step in CI, in place of the manual step 8.
+An automated release would still need:
+
 - A decision on whether images are published, and where. None is made.
 - Repository settings that let the workflow tag and push only when the owner has approved.
 - A changelog step that is either manual or generated from the commits. Today it is manual.
