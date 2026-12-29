@@ -4,29 +4,58 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { SelectField } from "../../components/SelectField";
 import { hasErrorCode } from "../transactions/transactionErrors";
-import { messageFor, todayIso } from "../accounts/format";
+import { todayIso } from "../accounts/format";
 import { emptyFlow, flowHasUnits, validateFlowForm, type FlowFormErrors, type FlowFormValues } from "./flowEntry";
 import { KIND_OPTIONS } from "./labels";
+import { mayHaveChanged, writeFailureMessage } from "./writeFailure";
 
 const KEY_REUSED_MESSAGE = "This entry may already have been added. Check the list before trying again.";
 
 interface FlowFormProps {
   holdingId: string;
   unitless: boolean;
+  // The entry list on screen, or null while it is not loaded. A new object means it was loaded again.
+  loaded: object | null;
   onAdded: (flow: Cashflow, holdingVersion: number) => void;
   onRefresh: () => void;
   onBusyChange: (busy: boolean) => void;
 }
 
-function useFlowSave({ holdingId, unitless, onAdded, onRefresh, onBusyChange }: FlowFormProps) {
-  // One key per attempt-until-success, so a retry after a lost response cannot add the entry twice.
+// One key per attempt-until-success, so a retry after a lost response cannot add the entry twice. A key the server
+// calls reused is replaced once the list has been loaded again or the person changes the entry.
+function useEntryKey(loaded: object | null) {
   const key = useRef(crypto.randomUUID());
+  const reusedWith = useRef<{ loaded: object | null } | null>(null);
+  function renew() {
+    key.current = crypto.randomUUID();
+    reusedWith.current = null;
+  }
+  return {
+    renew,
+    markReused: () => {
+      reusedWith.current = { loaded };
+    },
+    onEdit: () => {
+      if (reusedWith.current !== null) renew();
+    },
+    current: () => {
+      if (reusedWith.current !== null && loaded !== null && loaded !== reusedWith.current.loaded) renew();
+      return key.current;
+    },
+  };
+}
+
+function useFlowSave({ holdingId, unitless, loaded, onAdded, onRefresh, onBusyChange }: FlowFormProps) {
+  const entryKey = useEntryKey(loaded);
   const [values, setValues] = useState<FlowFormValues>(() => emptyFlow(todayIso()));
   const [errors, setErrors] = useState<FlowFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const update = (patch: Partial<FlowFormValues>) => setValues((previous) => ({ ...previous, ...patch }));
+  const update = (patch: Partial<FlowFormValues>) => {
+    entryKey.onEdit();
+    setValues((previous) => ({ ...previous, ...patch }));
+  };
   function busy(next: boolean) {
     setSaving(next);
     onBusyChange(next);
@@ -42,14 +71,17 @@ function useFlowSave({ holdingId, unitless, onAdded, onRefresh, onBusyChange }: 
     }
     busy(true);
     try {
-      const added = await addCashflow(holdingId, result.body, key.current);
-      key.current = crypto.randomUUID();
+      const added = await addCashflow(holdingId, result.body, entryKey.current());
+      entryKey.renew();
       update({ amount: "", units: "" });
       onAdded(added.flow, added.holdingVersion);
     } catch (error) {
       const reused = hasErrorCode(error, "IDEMPOTENCY_KEY_REUSED");
-      setServerError(reused ? KEY_REUSED_MESSAGE : messageFor(error));
+      setServerError(reused ? KEY_REUSED_MESSAGE : writeFailureMessage(error));
       if (reused) {
+        entryKey.markReused();
+      }
+      if (reused || mayHaveChanged(error)) {
         onRefresh();
       }
     }

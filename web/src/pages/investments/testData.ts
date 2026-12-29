@@ -32,6 +32,7 @@ export function portfolio(overrides: Partial<Portfolio> = {}): Portfolio {
     total_cost_minor: 100_000,
     gain_minor: 20_000,
     gain_bps: 2000,
+    gain_covered_value_minor: 120_000,
     xirr_bps: 1234,
     xirr_reason: null,
     xirr_covered_value_minor: 120_000,

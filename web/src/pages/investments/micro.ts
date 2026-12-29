@@ -6,8 +6,9 @@ const MICRO_PER_ONE = 1_000_000n;
 const DECIMALS = 6;
 const MIN_PRICE_DECIMALS = 2;
 const PAISE_PER_RUPEE = 100;
-// Optional ₹ and spaces, Western or Indian comma grouping, any number of decimals (counted below). No sign.
-const DECIMAL_INPUT = /^₹?\s*(\d+|\d{1,3}(?:,\d{2,3})+)(?:\.(\d+))?$/;
+// Optional ₹ and spaces, Western or Indian comma grouping (the last group has three digits), any number of decimals
+// (counted below). No sign.
+const DECIMAL_INPUT = /^₹?\s*(\d+|\d{1,3}(?:,\d{2,3})*,\d{3})(?:\.(\d+))?$/;
 
 export type MicroResult = { micro: number; error?: never } | { micro?: never; error: string };
 

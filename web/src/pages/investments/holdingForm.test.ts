@@ -40,6 +40,12 @@ describe("holding form", () => {
     expect(errors.units).toBe("Use 6 decimal places or fewer.");
   });
 
+  it("patches a changed class", () => {
+    const holding = fund();
+    const { fields } = validateHoldingForm({ ...holdingFormFor(holding, "a1"), assetClass: "ETF" }, "2026-12-29");
+    expect(fields && holdingPatch(holding, fields)).toEqual({ asset_class: "ETF" });
+  });
+
   it("patches only what changed, keeping the shown date with new figures", () => {
     const holding = fund();
     const values = { ...holdingFormFor(holding, "a1"), price: "130", folio: "" };

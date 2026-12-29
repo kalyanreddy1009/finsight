@@ -15,6 +15,8 @@ describe("parseRupeesToMinor", () => {
     ["₹ 1234.00", 123400],
     ["  ₹1,23,456.50  ", 12345650],
     ["12,34,567", 123456700],
+    ["1,00,000", 10000000],
+    ["12,345.50", 1234550],
     ["00012", 1200],
     ["10000000000000", MAX_RUPEES * 100],
   ])("parses %j to %i paise", (input, expected) => {
@@ -36,6 +38,8 @@ describe("parseRupeesToMinor", () => {
     ["letters", "12a"],
     ["exponent", "1e3"],
     ["misplaced grouping", "1,2345"],
+    ["a comma used for decimals", "12,50"],
+    ["a last group of two digits", "1,00,00"],
     ["grouping in the decimals", "1,234.5,6"],
     ["space inside the number", "1 234"],
     ["above 10^13 rupees", "10000000000001"],

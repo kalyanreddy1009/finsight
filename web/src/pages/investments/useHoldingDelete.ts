@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { deleteHolding, type Holding } from "../../api/wealth";
 import { hasErrorCode } from "../transactions/transactionErrors";
-import { messageFor } from "../accounts/format";
+import { mayHaveChanged, writeFailureMessage } from "./writeFailure";
 
 const CHANGED_MESSAGE = "This holding was changed somewhere else. Check it and try again.";
 
 // Delete with a confirmation in the row. onDeleted runs after the server has removed the holding.
-export function useHoldingDelete(onDeleted: (holding: Holding) => void, onRefresh: () => void) {
+export function useHoldingDelete(onDeleted: (holding: Holding) => void, onRefresh: () => void, onGone: () => void) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -20,9 +20,12 @@ export function useHoldingDelete(onDeleted: (holding: Holding) => void, onRefres
       onDeleted(holding);
     } catch (failure) {
       const changed = hasErrorCode(failure, "VERSION_CONFLICT");
-      setError(changed ? CHANGED_MESSAGE : messageFor(failure));
-      if (changed) {
+      setError(changed ? CHANGED_MESSAGE : writeFailureMessage(failure));
+      if (mayHaveChanged(failure)) {
         onRefresh();
+      }
+      if (hasErrorCode(failure, "NOT_FOUND")) {
+        onGone();
       }
     } finally {
       setBusyId(null);

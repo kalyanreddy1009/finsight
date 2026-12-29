@@ -7,8 +7,9 @@ const MINUS_SIGN = "−";
 const PAISE_PER_RUPEE = 100n;
 const MAX_RUPEES_BIG = BigInt(MAX_RUPEES);
 
-// Optional leading ₹ and spaces, Western or Indian comma grouping, at most 2 decimals. No sign.
-const RUPEE_INPUT = /^₹?\s*(\d+|\d{1,3}(?:,\d{2,3})+)(?:\.(\d{1,2}))?$/;
+// Optional leading ₹ and spaces, Western or Indian comma grouping, at most 2 decimals. No sign. The last group has
+// three digits, so "12,50" typed for twelve and a half is refused rather than read as 1,250.
+const RUPEE_INPUT = /^₹?\s*(\d+|\d{1,3}(?:,\d{2,3})*,\d{3})(?:\.(\d{1,2}))?$/;
 
 export interface FormatOptions {
   sign?: boolean;
