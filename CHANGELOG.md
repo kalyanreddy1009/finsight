@@ -36,6 +36,12 @@ All notable changes to FinSight are listed here. The format follows
 
 - An account with holdings must stay an investment account, and it cannot be closed while a holding has value.
 
+### Fixed
+
+- On a new install the built-in shops never got a category, because they were set up before any category existed. They
+  now get it when a category with the matching name is created, so their rows are categorised and can be approved
+  automatically. Shops that already have a category keep it.
+
 ### Not built
 
 - Offline sync, credit card PDFs, and chat over the cloud review (the review covers the monthly figures only).

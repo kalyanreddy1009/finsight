@@ -477,6 +477,13 @@ the picture is drawn on request and never stored. Only one picture is drawn at a
 
 Reconciliation compares the rows with the closing balance printed on the statement. A file that states no closing balance, such as a CSV without a balance column, cannot be checked: the page says so, and shows **Not in the file** for the missing balances. You can still commit it, but compare the rows with your bank first. A statement that adds up is ready to commit once every row has a decision.
 
+### Built-in shops
+
+FinSight knows about 40 well-known shops, such as Swiggy and Uber. They get a category when you create one with the matching
+name: Food, Groceries, Shopping, Transport, Travel, Subscriptions, Utilities, Entertainment, Health or Fuel. A shop that already
+has a category keeps it. Categories created before 1.1.0 are not linked this way: for those, correct the category of a shop
+once and FinSight remembers it.
+
 ### Similar shop names
 
 If you turn this on, FinSight can suggest the category of a shop with a similar name for a row that no rule matched. It

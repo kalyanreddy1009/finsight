@@ -340,6 +340,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--s-2);
+  margin-block: var(--s-2);
 }
 
 .printed-row-frame {
