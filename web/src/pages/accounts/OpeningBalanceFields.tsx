@@ -1,3 +1,4 @@
+import type { OpeningLockReason } from "../../api/accounts";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import type { AccountFormErrors, AccountFormValues, AccountTextField } from "./accountForm";
@@ -5,12 +6,17 @@ import type { AccountFormErrors, AccountFormValues, AccountTextField } from "./a
 export type OpeningBalanceView =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | { status: "locked" }
+  | { status: "locked"; reason: OpeningLockReason | null }
   | { status: "editable" };
 
 const LOADING_HINT = "Loading…";
-const AMOUNT_HINT = "In rupees. Changing this corrects your balance from that date.";
-const LOCKED_HINT = "Imported statements set this account's opening balance.";
+const AMOUNT_HINT = "In rupees, before any transactions you have added here.";
+const STATEMENTS_HINT = "Imported statements set this account's opening balance.";
+const CLOSED_HINT = "Reopen this account to change its opening balance.";
+
+function lockedHint(reason: OpeningLockReason | null): string {
+  return reason === "ACCOUNT_CLOSED" ? CLOSED_HINT : STATEMENTS_HINT;
+}
 
 interface OpeningBalanceFieldsProps {
   view: OpeningBalanceView;
@@ -26,7 +32,7 @@ interface OpeningBalanceFieldsProps {
 // and a note when an import set the balance.
 export function OpeningBalanceFields({ view, values, errors, saving, owedLabel, onText, onRetry }: OpeningBalanceFieldsProps) {
   if (view.status === "locked") {
-    return <p className="field-hint">{LOCKED_HINT}</p>;
+    return <p className="field-hint">{lockedHint(view.reason)}</p>;
   }
   if (view.status === "failed") {
     return (

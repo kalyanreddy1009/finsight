@@ -220,7 +220,12 @@ def _ledger_balance_before(conn: sqlite3.Connection, account_id: str, start: str
         "JOIN journal_entries e ON e.id = l.journal_entry_id "
         "WHERE e.status = 'POSTED' AND e.is_provisional = 0 AND l.account_id = ? AND e.entry_date < ? "
         "AND NOT EXISTS (SELECT 1 FROM journal_entries o "
-        "WHERE o.id = e.reverses_journal_entry_id AND o.is_provisional = 1)",
+        "WHERE o.id = e.reverses_journal_entry_id AND o.is_provisional = 1) "
+        # A cancelled opening balance, and its reversal, whatever their dates, leave the balance alone.
+        "AND NOT (e.entry_type = 'OPENING_BALANCE' AND EXISTS (SELECT 1 FROM journal_entries r "
+        "WHERE r.reverses_journal_entry_id = e.id)) "
+        "AND NOT (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM journal_entries o "
+        "WHERE o.id = e.reverses_journal_entry_id AND o.entry_type = 'OPENING_BALANCE'))",
         (account_id, start),
     ).fetchone()
     return int(row["bal"])

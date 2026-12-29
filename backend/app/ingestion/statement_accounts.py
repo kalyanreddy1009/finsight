@@ -88,6 +88,29 @@ def held_by_another_account(conn: sqlite3.Connection, bank: str, last4: str, acc
     )
 
 
+def held_by_unclear_account(
+    conn: sqlite3.Connection, institution: str | None, last4: str, account_id: str
+) -> bool:
+    """Whether another open bank account with these digits is one the bank check cannot tie to a bank.
+
+    A blank institution is held against any account that names a supported bank or is blank too. A named
+    institution that is not a supported bank is held against accounts naming the same text, ignoring case
+    and outer spaces.
+    """
+    name = (institution or "").strip().lower()
+    for row in _bank_accounts(conn):
+        if row["id"] == account_id or not row["is_active"]:
+            continue
+        if masked_last4(row["account_number_masked"]) != last4:
+            continue
+        other = (row["institution"] or "").strip().lower()
+        if not name and (not other or bank_named(row["institution"]) is not None):
+            return True
+        if name and other == name:
+            return True
+    return False
+
+
 def _bank_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT id, is_active, institution, account_number_masked FROM accounts "

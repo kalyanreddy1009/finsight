@@ -52,11 +52,15 @@ export async function updateAccount(id: string, version: number, patch: AccountP
   return data;
 }
 
+// Why the opening balance cannot change: the account is closed, or imported statements set it.
+export type OpeningLockReason = "ACCOUNT_CLOSED" | "STATEMENTS";
+
 // GET /accounts/{id}/opening-balance. The amount is owed for liabilities and is never negative.
 export interface OpeningBalance {
   opening_balance_minor: number;
   opening_date: string | null;
   editable: boolean;
+  locked_reason: OpeningLockReason | null;
 }
 
 // PUT /accounts/{id}/opening-balance body. A zero amount removes the opening balance.

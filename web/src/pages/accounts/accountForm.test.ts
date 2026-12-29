@@ -301,7 +301,7 @@ describe("accountPatchBody", () => {
 });
 
 function openingReply(overrides: Partial<OpeningBalance> = {}): OpeningBalance {
-  return { opening_balance_minor: 0, opening_date: null, editable: true, ...overrides };
+  return { opening_balance_minor: 0, opening_date: null, editable: true, locked_reason: null, ...overrides };
 }
 
 // The edit form as it is first shown: the saved account plus the loaded opening balance.
@@ -461,5 +461,40 @@ describe("validateEditAccountForm", () => {
       name: "Enter a name for this account.",
       last4: "Enter the last four digits, such as 1234.",
     });
+  });
+});
+
+describe("validateEditAccountForm after a failed save", () => {
+  const TODAY = "2026-12-29";
+
+  it("sends the loaded balance again when a retry is required, even though it is unchanged", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded), account, loaded, TODAY, true);
+
+    expect(result.body).toEqual({ patch: {}, opening: { opening_balance_minor: 50000, opening_date: "2026-04-01" } });
+  });
+
+  it("sends nothing for the same balance when no retry is required", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded), account, loaded, TODAY, false);
+
+    expect(result.body?.opening).toBeNull();
+  });
+});
+
+describe("zero opening balance date", () => {
+  it("sends no date with a zero amount, even when a date is still in the form", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(
+      editForm(account, loaded, { openingBalance: "", openingDate: "2026-03-01" }),
+      account,
+      loaded,
+      "2026-12-29",
+    );
+
+    expect(result.body?.opening).toEqual({ opening_balance_minor: 0, opening_date: null });
   });
 });

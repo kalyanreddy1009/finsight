@@ -44,12 +44,13 @@ def _refused(refused: account_editing.AccountEditRefused) -> ApiError:
     return ApiError(refused.status, refused.code, str(refused))
 
 
-def _version_conflict(conflict: queries.VersionConflictError) -> ApiError:
+def _version_conflict(conn: sqlite3.Connection, conflict: queries.VersionConflictError) -> ApiError:
+    current = _with_last4(conn, [conflict.current])[0]
     return ApiError(
         409,
         "VERSION_CONFLICT",
         "The account was changed by someone else.",
-        meta={"current": conflict.current},
+        meta={"current": current},
     )
 
 
@@ -102,7 +103,7 @@ async def patch_account(
     try:
         record = queries.update_account(conn, account_id, version, changes, account_editing.resolve_patch)
     except queries.VersionConflictError as conflict:
-        raise _version_conflict(conflict) from None
+        raise _version_conflict(conn, conflict) from None
     except queries.AccountNotEmptyError:
         raise ApiError(
             409, "ACCOUNT_NOT_EMPTY", "Move or settle this account's balance before closing it."
@@ -139,7 +140,7 @@ async def put_opening_balance(
     except account_editing.AccountEditRefused as refused:
         raise _refused(refused) from None
     except queries.VersionConflictError as conflict:
-        raise _version_conflict(conflict) from None
+        raise _version_conflict(conn, conflict) from None
     record = queries.get_account(conn, account_id) if found else None
     if record is None:
         raise not_found("Account")

@@ -23,7 +23,7 @@ beforeAll(() => {
 });
 
 const CHANGED_ELSEWHERE = "This account was changed somewhere else. Close this window and open it again to see the latest details.";
-const RUPEE_HINT = "In rupees. Changing this corrects your balance from that date.";
+const RUPEE_HINT = "In rupees, before any transactions you have added here.";
 const FUTURE_DATE = "2999-01-01";
 
 function savedAccount(overrides: Partial<Account> = {}): Account {
@@ -71,7 +71,7 @@ function savedCard(): Account {
 }
 
 function openingReply(overrides: Partial<OpeningBalance> = {}): OpeningBalance {
-  return { opening_balance_minor: 0, opening_date: null, editable: true, ...overrides };
+  return { opening_balance_minor: 0, opening_date: null, editable: true, locked_reason: null, ...overrides };
 }
 
 function renderDialog(account: Account | null = savedAccount()) {
@@ -534,6 +534,76 @@ describe("EditAccountDialog", () => {
       expect(secondCall?.[2]).toEqual({ opening_balance_minor: 600000, opening_date: "2026-04-01" });
       expect(secondCall?.[3]).not.toBe(firstCall?.[3]);
     });
+  });
+
+  it("says to reopen the account when the account is closed", async () => {
+    vi.mocked(getOpeningBalance).mockResolvedValue(
+      openingReply({ opening_balance_minor: 50000, editable: false, locked_reason: "ACCOUNT_CLOSED" }),
+    );
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+
+    expect(await within(dialog).findByText("Reopen this account to change its opening balance.")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("Opening balance")).toBeNull();
+  });
+
+  it("says imported statements set the balance when the reason is statements", async () => {
+    vi.mocked(getOpeningBalance).mockResolvedValue(
+      openingReply({ opening_balance_minor: 50000, editable: false, locked_reason: "STATEMENTS" }),
+    );
+    renderDialog();
+
+    expect(await screen.findByText("Imported statements set this account's opening balance.")).toBeTruthy();
+  });
+
+  it("re-sends the loaded balance after a failed save, even when the typed value matches it", async () => {
+    vi.mocked(getOpeningBalance).mockResolvedValue(openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" }));
+    vi.mocked(putOpeningBalance)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(savedAccount({ version: 4 }));
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog();
+    await screen.findByDisplayValue("500.00");
+
+    const save = await typeOpeningBalance(user, "600");
+    await user.click(save);
+    await screen.findByRole("alert");
+    await typeOpeningBalance(user, "500");
+    await user.click(save);
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(putOpeningBalance).toHaveBeenCalledTimes(2);
+    const [first, second] = vi.mocked(putOpeningBalance).mock.calls;
+    expect(second?.[1]).toBe(3);
+    expect(second?.[2]).toEqual({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    expect(second?.[3]).not.toBe(first?.[3]);
+  });
+
+  it("shows the changed-elsewhere message and refreshes when a retry with a new body hits a version conflict", async () => {
+    vi.mocked(putOpeningBalance)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT", "The account was changed by someone else."));
+    const user = userEvent.setup();
+    const { onSaved, onRefresh } = renderDialog();
+    await waitForOpeningLoaded();
+
+    const save = await typeOpeningBalance(user, "5000");
+    setOpeningDate("2026-04-01");
+    await user.click(save);
+    await screen.findByRole("alert");
+    await typeOpeningBalance(user, "6000");
+    await user.click(save);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(CHANGED_ELSEWHERE);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(putOpeningBalance).toHaveBeenNthCalledWith(
+      2,
+      "a1",
+      3,
+      { opening_balance_minor: 600000, opening_date: "2026-04-01" },
+      expect.any(String),
+    );
   });
 
   it("sends nothing when the loaded balance and details are untouched", async () => {

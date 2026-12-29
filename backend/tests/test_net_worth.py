@@ -316,3 +316,17 @@ def test_query_count_is_constant_across_months_and_accounts(env: ApiEnv, cats: d
         net_worth.history(conn, date(2026, 11, 12), 60)
         sixty_months = len(statements)
     assert one_month == sixty_months <= 2
+
+
+def test_cancelled_opening_balance_leaves_no_month_behind(env: ApiEnv) -> None:
+    account = env.account("Savings", "BANK_SAVINGS", opening_balance_minor=100_000, opening_date="2026-03-01")
+    response = env.client.put(
+        f"{API}/accounts/{account}/opening-balance",
+        json={"opening_balance_minor": 100_000, "opening_date": "2026-11-01"},
+        headers={"If-Match": "1", **key()},
+    )
+    assert response.status_code == 200, response.text
+    months = net_by_month(env)
+    assert "2026-03" not in months
+    assert "2026-10" not in months
+    assert months["2026-11"] == 100_000

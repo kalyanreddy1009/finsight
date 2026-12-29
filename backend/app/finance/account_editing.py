@@ -16,7 +16,12 @@ from app.api.v1.schemas import LIQUID_DEFAULT_SUBTYPES
 from app.database.session import transaction
 from app.finance import queries
 from app.finance.ledger_service import IdempotencyConflictError, LedgerService
-from app.ingestion.statement_accounts import BANK_SUBTYPES, bank_named, held_by_another_account
+from app.ingestion.statement_accounts import (
+    BANK_SUBTYPES,
+    bank_named,
+    held_by_another_account,
+    held_by_unclear_account,
+)
 from app.ingestion.transfer_scoring import masked_last4
 
 LOAN_SUBTYPES = frozenset({"LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"})
@@ -131,9 +136,17 @@ def _check_number_free(
     ).fetchone()
     if row is not None:
         raise AccountEditRefused(409, "ACCOUNT_NUMBER_IN_USE", _NUMBER_SET_BY_STATEMENT)
-    bank = bank_named(institution)
-    if last4 is not None and bank is not None and held_by_another_account(conn, bank, last4, account_id):
+    if last4 is not None and _held_by_other_account(conn, institution, last4, account_id):
         raise AccountEditRefused(409, "ACCOUNT_NUMBER_IN_USE", _NUMBER_HELD)
+
+
+def _held_by_other_account(
+    conn: sqlite3.Connection, institution: str | None, last4: str, account_id: str
+) -> bool:
+    bank = bank_named(institution)
+    if bank is not None:
+        return held_by_another_account(conn, bank, last4, account_id)
+    return held_by_unclear_account(conn, institution, last4, account_id)
 
 
 # ---------------------------------------------------------- opening balance
@@ -157,14 +170,24 @@ def opening_edit(amount_minor: int, on: date | None, today: date) -> OpeningEdit
 
 def opening_summary(conn: sqlite3.Connection, account_id: str) -> dict[str, Any] | None:
     """The opening balance as the ledger holds it; None if the account is unknown or hidden."""
-    if not _visible(conn, account_id):
+    row = _visible_row(conn, account_id)
+    if row is None:
         return None
     entries = _live_opening_entries(conn, account_id)
+    reason = _lock_reason(conn, account_id, bool(row["is_active"]))
     return {
         "opening_balance_minor": abs(sum(int(e["signed_amount_minor"]) for e in entries)),
         "opening_date": entries[-1]["entry_date"] if entries else None,
-        "editable": not _has_approved_statement(conn, account_id),
+        "locked_reason": reason,
+        "editable": reason is None,
     }
+
+
+def _lock_reason(conn: sqlite3.Connection, account_id: str, is_active: bool) -> str | None:
+    """Why the opening balance cannot be changed; a closed account gives its reason first."""
+    if not is_active:
+        return "ACCOUNT_CLOSED"
+    return "STATEMENTS" if _has_approved_statement(conn, account_id) else None
 
 
 def set_opening_balance(
@@ -236,9 +259,13 @@ def _replace_opening(
     )
 
 
-def _visible(conn: sqlite3.Connection, account_id: str) -> bool:
-    row = conn.execute("SELECT account_subtype FROM accounts WHERE id = ?", (account_id,)).fetchone()
-    return row is not None and row["account_subtype"] not in queries.HIDDEN_ACCOUNT_SUBTYPES
+def _visible_row(conn: sqlite3.Connection, account_id: str) -> sqlite3.Row | None:
+    row = conn.execute(
+        "SELECT account_subtype, is_active FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
+    if row is None or row["account_subtype"] in queries.HIDDEN_ACCOUNT_SUBTYPES:
+        return None
+    return row
 
 
 def _live_opening_entries(conn: sqlite3.Connection, account_id: str) -> list[sqlite3.Row]:

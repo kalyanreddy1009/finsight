@@ -172,12 +172,14 @@ function openingAmountOf(text: string): number | null {
   return minor !== null && minor >= 0 ? minor : null;
 }
 
-// The opening balance to send, or null when it is unchanged. Records any date or amount error.
+// The opening balance to send, or null when it is unchanged and no resend is due. Records any date or amount error.
+// A resend is due after a failed save: that save may have reached the server, so the shown values are sent again.
 function openingBodyFor(
   values: AccountFormValues,
   opening: OpeningBalance,
   today: string,
   errors: AccountFormErrors,
+  resend: boolean,
 ): OpeningBalanceBody | null {
   const minor = openingAmountOf(values.openingBalance.trim());
   const date = values.openingDate.trim();
@@ -197,16 +199,18 @@ function openingBodyFor(
   // Without an amount there is no opening balance, so a date left in the form means nothing.
   const body: OpeningBalanceBody = { opening_balance_minor: minor, opening_date: minor === 0 ? null : date };
   const unchanged = minor === opening.opening_balance_minor && body.opening_date === opening.opening_date;
-  return unchanged ? null : body;
+  return unchanged && !resend ? null : body;
 }
 
 // Validates the edit form. `opening` is the loaded balance when the form shows it, or null when it does not.
-// `today` is YYYY-MM-DD, so a date is in the future when it sorts after it.
+// `today` is YYYY-MM-DD, so a date is in the future when it sorts after it. `resendOpening` is true after a failed
+// opening-balance save, so the shown balance is sent even when it equals the loaded one.
 export function validateEditAccountForm(
   values: AccountFormValues,
   account: Account,
   opening: OpeningBalance | null,
   today: string,
+  resendOpening = false,
 ): EditAccountResult {
   // The name, institution and card fields follow the add form's rules. The opening balance is checked below.
   const details = validateAccountForm({ ...values, openingBalance: "", openingDate: "" });
@@ -215,7 +219,7 @@ export function validateEditAccountForm(
   if (isBankSubtype(values.subtype) && last4 !== "" && !LAST4_PATTERN.test(last4)) {
     errors.last4 = LAST4_ERROR;
   }
-  const openingBody = opening === null ? null : openingBodyFor(values, opening, today, errors);
+  const openingBody = opening === null ? null : openingBodyFor(values, opening, today, errors, resendOpening);
   if (Object.keys(errors).length > 0 || details.body === null) {
     return { errors, body: null };
   }

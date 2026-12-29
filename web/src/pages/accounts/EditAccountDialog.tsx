@@ -59,7 +59,7 @@ function openingViewOf(state: OpeningState): OpeningBalanceView {
   if (state.status === "loading" || state.status === "failed") {
     return state;
   }
-  return { status: state.reply.editable ? "editable" : "locked" };
+  return state.reply.editable ? { status: "editable" } : { status: "locked", reason: state.reply.locked_reason };
 }
 
 // Mounted only while the dialog is open. It keeps the account it opened with, so a background reload
@@ -75,6 +75,8 @@ function EditAccountForm({ account, onCancel, onSaved, onRefresh, onBusyChange }
   const [loadAttempt, setLoadAttempt] = useState(0);
   // The key of the last opening-balance body sent. A retry of the same body reuses it.
   const openingKey = useRef<{ body: string; key: string } | null>(null);
+  // Set after a failed opening-balance save: the server may have kept it, so the next save sends it again.
+  const [openingResend, setOpeningResend] = useState(false);
   useReportBusy(saving, onBusyChange);
 
   useEffect(() => {
@@ -126,7 +128,7 @@ function EditAccountForm({ account, onCancel, onSaved, onRefresh, onBusyChange }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = validateEditAccountForm(values, snapshot, loadedOpening, todayIso());
+    const result = validateEditAccountForm(values, snapshot, loadedOpening, todayIso(), openingResend);
     setErrors(result.errors);
     const body = result.body;
     if (body === null) {
@@ -141,6 +143,7 @@ function EditAccountForm({ account, onCancel, onSaved, onRefresh, onBusyChange }
     setServerError(null);
     let current = snapshot;
     let detailsSaved = false;
+    let balanceAttempted = false;
     try {
       if (hasPatch) {
         current = await updateAccount(snapshot.id, snapshot.version, body.patch);
@@ -148,11 +151,15 @@ function EditAccountForm({ account, onCancel, onSaved, onRefresh, onBusyChange }
         setSnapshot(current);
       }
       if (body.opening !== null) {
+        balanceAttempted = true;
         current = await putOpeningBalance(current.id, current.version, body.opening, idempotencyKeyFor(body.opening));
       }
     } catch (error) {
       const changed = hasErrorCode(error, "VERSION_CONFLICT");
       setServerError(changed ? CHANGED_ELSEWHERE_MESSAGE : messageFor(error));
+      if (balanceAttempted) {
+        setOpeningResend(true);
+      }
       if (changed || detailsSaved) {
         onRefresh();
       }
