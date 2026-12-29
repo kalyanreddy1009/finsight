@@ -30,7 +30,7 @@ export function PortfolioSummary({ portfolio }: { portfolio: Portfolio }) {
         </Figure>
       </dl>
       {rate !== null && covered < total ? (
-        <p className="caption">{`Covers ${formatMinor(covered)} of ${formatMinor(total)}.`}</p>
+        <p className="caption">{`The yearly return covers ${formatMinor(covered)} of ${formatMinor(total)}.`}</p>
       ) : null}
       <p className="caption">Yearly return (XIRR) counts when you put money in and took it out.</p>
     </section>

@@ -68,7 +68,7 @@ describe("investments page", () => {
     expect(within(item).getByText("12.34%")).toBeTruthy();
     expect(within(item).getByText(moneyText("+₹200.00"))).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Allocation" })).getByText("100%")).toBeTruthy();
-    expect(screen.queryByText(/^Covers/)).toBeNull();
+    expect(screen.queryByText(/yearly return covers/)).toBeNull();
   });
 
   it("uses words when there is no return, and shows no gain without a cost", async () => {
@@ -85,7 +85,7 @@ describe("investments page", () => {
   it("says how much of the value the return covers", async () => {
     vi.mocked(getPortfolio).mockResolvedValue(portfolio({ xirr_covered_value_minor: 50_000 }));
     renderPage();
-    expect(await screen.findByText("Covers ₹500.00 of ₹1,200.00.")).toBeTruthy();
+    expect(await screen.findByText("The yearly return covers ₹500.00 of ₹1,200.00.")).toBeTruthy();
   });
 
   it("links to adding an account when there is no investment account", async () => {
@@ -164,6 +164,34 @@ describe("investments page", () => {
     await user.click(within(dialog).getByRole("button", { name: "Confirm delete" }));
     expect(deleteCashflow).toHaveBeenCalledWith("h1", "f1", 2);
     expect(await within(dialog).findByText(/No entries yet/)).toBeTruthy();
+  });
+
+  it("lists the newest entry first, below the form", async () => {
+    const later = { ...bought, id: "f2", flow_date: "2026-03-05" };
+    vi.mocked(listCashflows).mockResolvedValue({ flows: [bought, later], holdingVersion: 1 });
+    const user = renderPage();
+    await chooseMenuAction(user, await row(), "Nifty Index Fund", "Purchases and payouts");
+    const dialog = screen.getByRole("dialog", { name: "Purchases and payouts" });
+
+    const names = (await within(dialog).findAllByRole("button", { name: /^(Add entry|Delete Bought)/ })).map(
+      (button) => button.getAttribute("aria-label") ?? button.textContent,
+    );
+
+    expect(names).toEqual(["Add entry", "Delete Bought on 5 Mar 2026", "Delete Bought on 5 Jan 2026"]);
+  });
+
+  it("reloads the figures after the holdings value is used", async () => {
+    const differing = { account_id: "a1", name: "Zerodha", holdings_value_minor: 120_000, ledger_balance_minor: 100_000 };
+    vi.mocked(getPortfolio)
+      .mockResolvedValueOnce(portfolio({ accounts: [differing] }))
+      .mockResolvedValue(portfolio({ accounts: [{ ...differing, ledger_balance_minor: 120_000 }] }));
+    vi.mocked(matchBalance).mockResolvedValue(undefined as never);
+    const user = renderPage();
+    await user.click(await screen.findByRole("button", { name: "Use the holdings value" }));
+    await user.click(screen.getByRole("button", { name: "Use ₹1,200.00" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Use the holdings value" })).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("hides units for a payout", async () => {

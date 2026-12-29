@@ -99,9 +99,11 @@ function FlowList({ state, busyId, onRetry, onDelete }: FlowListProps) {
   if (state.data.flows.length === 0) {
     return <p className="caption">No entries yet. Add what you bought to see the yearly return.</p>;
   }
+  // The server lists the oldest first; the newest entry is the one a person looks for.
+  const newestFirst = [...state.data.flows].reverse();
   return (
     <ul className="inv-flows">
-      {state.data.flows.map((flow) => (
+      {newestFirst.map((flow) => (
         <FlowRow
           key={flow.id}
           flow={flow}
@@ -136,14 +138,6 @@ function FlowsBody(props: BodyProps) {
       <p className="visually-hidden" role="status">
         {status}
       </p>
-      <div ref={listRef} tabIndex={-1} role="group" aria-label="Entries">
-        <FlowList state={loader.state} busyId={busyId} onRetry={loader.reload} onDelete={onDelete} />
-        {error ? (
-          <p className="field-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
       {props.accountClosed ? (
         <p className="caption">This account is closed, so entries cannot be added.</p>
       ) : (
@@ -155,6 +149,14 @@ function FlowsBody(props: BodyProps) {
           onBusyChange={setAdding}
         />
       )}
+      <div ref={listRef} tabIndex={-1} role="group" aria-label="Entries">
+        <FlowList state={loader.state} busyId={busyId} onRetry={loader.reload} onDelete={onDelete} />
+        {error ? (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
     </>
   );
 }
