@@ -69,6 +69,7 @@ class Row:
     units: int = 0
     wrapped: str = ""  # second line of the description
     balance: int | None = None  # overrides the computed running balance
+    price: int | None = None  # 4 decimals; otherwise amount / units
 
 
 def buy(on: date, amount_minor: int, units: int, text: str = "Purchase") -> Row:
@@ -153,6 +154,15 @@ def _header(sheet: _Sheet, scheme: Scheme) -> None:
     sheet.line(f"Nominee 1: {NOMINEE}")
 
 
+def _price(scheme: Scheme, row: Row) -> int:
+    if row.price is not None:
+        return row.price
+    if row.amount_minor is None:
+        return scheme.nav
+    scaled = abs(row.amount_minor) * 10 ** (scheme.unit_places + 4 - 2)
+    return (scaled + abs(row.units) // 2) // abs(row.units)
+
+
 def _row(sheet: _Sheet, scheme: Scheme, row: Row, balance: int) -> None:
     sheet.put(30, day(row.on))
     sheet.put(_DESC_X, row.text)
@@ -161,7 +171,7 @@ def _row(sheet: _Sheet, scheme: Scheme, row: Row, balance: int) -> None:
         cells.append(indian(row.amount_minor, 2))
     if row.units:
         shown = balance if row.balance is None else row.balance
-        cells += [indian(row.units, scheme.unit_places), indian(scheme.nav, 4)]
+        cells += [indian(row.units, scheme.unit_places), indian(_price(scheme, row), 4)]
         cells.append(indian(shown, scheme.unit_places))
     for edge, cell in zip(_RIGHT, cells, strict=False):
         sheet.right(edge, cell)

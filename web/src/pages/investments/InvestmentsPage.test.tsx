@@ -72,8 +72,8 @@ describe("investments page", () => {
   });
 
   it("uses words when there is no return, and shows no gain without a cost", async () => {
-    const holding = fund({ xirr_bps: null, xirr_reason: "TOO_RECENT", cost_basis_minor: 0, gain_bps: null, gain_minor: 120_000 });
-    vi.mocked(getPortfolio).mockResolvedValue(portfolio({ xirr_bps: null, xirr_reason: "NO_HISTORY", gain_bps: null, total_cost_minor: 0, holdings: [holding] }));
+    const holding = fund({ xirr_bps: null, xirr_reason: "TOO_RECENT", cost_basis_minor: 0, gain_bps: null, gain_minor: null });
+    vi.mocked(getPortfolio).mockResolvedValue(portfolio({ xirr_bps: null, xirr_reason: "NO_HISTORY", gain_bps: null, gain_minor: null, gain_covered_value_minor: 0, total_cost_minor: 0, holdings: [holding] }));
     renderPage();
     const item = await row();
     expect(within(item).getByText("Shown after 90 days of history.")).toBeTruthy();
@@ -113,13 +113,13 @@ describe("investments page", () => {
     await user.type(within(dialog).getByLabelText("Name"), "Bank deposit");
     await user.type(within(dialog).getByLabelText("Current value (₹)"), "5000");
     await user.click(within(dialog).getByRole("button", { name: "Add holding" }));
-    expect((await within(dialog).findByRole("alert")).textContent).toBe("offline");
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("offline It may have been saved. Check the list before trying again.");
     await user.click(within(dialog).getByRole("button", { name: "Add holding" }));
     await waitFor(() => expect(createHolding).toHaveBeenCalledTimes(2));
     const calls = vi.mocked(createHolding).mock.calls;
     expect(calls[0]?.[1]).toBe(calls[1]?.[1]);
     expect(calls[1]?.[0]).toMatchObject({ account_id: "a1", asset_class: "FD", current_value_minor: 500_000 });
-    await waitFor(() => expect(getPortfolio).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getPortfolio).toHaveBeenCalledTimes(3));
   });
 
   it("edits with the version and explains a conflict", async () => {
@@ -127,7 +127,6 @@ describe("investments page", () => {
     const user = renderPage();
     await chooseMenuAction(user, await row(), "Nifty Index Fund", "Edit");
     const dialog = screen.getByRole("dialog", { name: "Edit holding" });
-    expect(within(dialog).queryByLabelText("Class")).toBeNull();
     const name = within(dialog).getByLabelText("Name");
     await user.clear(name);
     await user.type(name, "Renamed");
@@ -244,6 +243,7 @@ describe("sold or matured holdings", () => {
     vi.mocked(getPortfolio).mockResolvedValue(portfolio({ holdings: [deposit], xirr_bps: null, xirr_reason: "HISTORY_INCOMPLETE" }));
     renderPage();
     await row();
-    expect(screen.getAllByText("The money you added does not match the cost of this holding.")).toHaveLength(2);
+    expect(screen.getAllByText("Your entries do not match this holding's cost or value date.")).toHaveLength(1);
+    expect(screen.getByText("No holding has a complete history yet.")).toBeTruthy();
   });
 });

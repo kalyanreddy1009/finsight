@@ -5,7 +5,7 @@ import { Button } from "../../components/Button";
 import { AccountGroup } from "./AccountGroup";
 import { Allocation } from "./Allocation";
 import { groupHoldings } from "./groups";
-import { openInvestmentAccounts } from "./labels";
+import { casAccounts, openInvestmentAccounts } from "./labels";
 import { PortfolioSummary } from "./PortfolioSummary";
 import type { InvestmentActions } from "./useInvestmentActions";
 
@@ -16,8 +16,10 @@ interface ContentProps {
 }
 
 export function Content({ portfolio, accounts, actions }: ContentProps) {
-  if (portfolio.holdings.length === 0) {
-    return <Empty hasAccount={openInvestmentAccounts(accounts).length > 0} onAdd={() => actions.open({ edit: { holding: null } })} />;
+  const hasHoldings = portfolio.holdings.length > 0;
+  // An account whose holdings are all gone is still listed, so its balance can be cleared.
+  if (!hasHoldings && portfolio.accounts.length === 0) {
+    return <Empty accounts={accounts} actions={actions} />;
   }
   const { deletion } = actions;
   const rowActions = {
@@ -29,13 +31,8 @@ export function Content({ portfolio, accounts, actions }: ContentProps) {
   };
   return (
     <>
-      <PortfolioSummary portfolio={portfolio} />
+      {hasHoldings ? <PortfolioSummary portfolio={portfolio} /> : null}
       <Allocation parts={portfolio.allocation} />
-      {deletion.error ? (
-        <p className="field-error" role="alert">
-          {deletion.error}
-        </p>
-      ) : null}
       {groupHoldings(portfolio, accounts).map((group) => (
         <AccountGroup
           key={group.accountId}
@@ -50,16 +47,22 @@ export function Content({ portfolio, accounts, actions }: ContentProps) {
   );
 }
 
-function Empty({ hasAccount, onAdd }: { hasAccount: boolean; onAdd: () => void }) {
+function Empty({ accounts, actions }: { accounts: readonly Account[]; actions: InvestmentActions }) {
+  const hasAccount = openInvestmentAccounts(accounts).length > 0;
   return (
     <div className="panel accounts-empty">
       <p className="row-title">No holdings yet</p>
       {hasAccount ? (
         <>
           <p className="caption">Add a fund, share, deposit or provident fund to see what it is worth.</p>
-          <Button className="accounts-btn-sm" onClick={onAdd}>
+          <Button className="accounts-btn-sm" onClick={() => actions.open({ edit: { holding: null } })}>
             Add your first holding
           </Button>
+          {casAccounts(accounts).length > 0 ? (
+            <Button className="accounts-btn-sm" onClick={() => actions.open({ cas: true })}>
+              Import a statement
+            </Button>
+          ) : null}
         </>
       ) : (
         <>

@@ -1,8 +1,9 @@
 """Saves what was read from a CAS into holdings and cash flows, through the holdings write path.
 
-A holding is matched by account, ISIN and folio. An imported cash flow carries a fingerprint, so the
-same or an overlapping statement never adds it twice; a flow typed in by hand with the same date, kind,
-amount and units counts as already there. Folio numbers never go into a message.
+A holding is matched by account, ISIN and folio; a folio written without its check digits (the part after
+"/") matches the one that has them when only one saved holding fits. An imported cash flow carries a
+fingerprint, so the same or an overlapping statement never adds it twice; a flow typed in by hand with the
+same date, kind, amount and units counts as already there. Folio numbers never go into a message.
 """
 
 import hashlib
@@ -48,6 +49,7 @@ class _Plan:
     new_flows: tuple[CashflowDraft, ...]
     known: int
     status: str
+    starts_late: bool  # the saved purchases and sales will not explain the units
 
 
 def asset_class_of(name: str) -> str:
@@ -80,21 +82,33 @@ def _fingerprints(scheme: CasScheme, flows: tuple[CasFlow, ...], seen: Counter) 
     return found
 
 
+def _matching_row(rows: list[sqlite3.Row], folio: str) -> sqlite3.Row | None:
+    """The same folio, else the only one that differs just by missing check digits."""
+    saved = [("".join(row["folio_number"].split()), row) for row in rows]
+    for number, row in saved:
+        if number == folio:
+            return row
+    base = folio.partition("/")[0]
+    near = [(number, row) for number, row in saved if number.partition("/")[0] == base]
+    if len(near) == 1 and ("/" not in folio or "/" not in near[0][0]):
+        return near[0][1]
+    return None
+
+
+def _needs_folio(message: str) -> WealthError:
+    return WealthError(409, "CAS_HOLDING_NEEDS_FOLIO", message)
+
+
 def _find_holding(conn: sqlite3.Connection, account_id: str, scheme: CasScheme) -> sqlite3.Row | None:
     rows = conn.execute(
         "SELECT * FROM investment_holdings WHERE account_id = ? AND isin = ?", (account_id, scheme.isin)
     ).fetchall()
-    for row in rows:
-        if "".join(row["folio_number"].split()) == scheme.folio:
-            return row
-    if any(row["folio_number"] == holdings.NO_FOLIO for row in rows):
+    found = _matching_row(rows, scheme.folio)
+    if found is None and any(row["folio_number"] == holdings.NO_FOLIO for row in rows):
         # Adding a second holding beside it would count the same units twice.
-        raise WealthError(
-            409,
-            "CAS_HOLDING_NEEDS_FOLIO",
-            f"{scheme.name} is already saved without a folio number. Add the folio or delete it first.",
-        )
-    return None
+        message = f"{scheme.name} is already saved without a folio number. Add the folio or delete it first."
+        raise _needs_folio(message)
+    return found
 
 
 def _split_flows(
@@ -145,11 +159,33 @@ def _status(scheme: CasScheme, holding: sqlite3.Row | None, new_flows: int) -> s
     return "NO_CHANGE" if saved == stated and not new_flows else "UPDATE"
 
 
+def _starts_late(
+    conn: sqlite3.Connection,
+    scheme: CasScheme,
+    plan_status: str,
+    holding: sqlite3.Row | None,
+    new_flows: tuple[CashflowDraft, ...],
+) -> bool:
+    """Whether, after this import, the purchases and sales still do not add up to the units held."""
+    if scheme.opening_micro == 0:
+        return False
+    saved = conn.execute(
+        "SELECT COALESCE(SUM(CASE kind WHEN 'SELL' THEN -units_micro ELSE units_micro END), 0) "
+        "FROM holding_cashflows WHERE holding_id = ?",
+        (None if holding is None else holding["id"],),
+    ).fetchone()[0]
+    added = sum(-flow.units_micro if flow.kind == "SELL" else flow.units_micro for flow in new_flows)
+    held = holding["units_micro"] if plan_status == "OLDER_THAN_SAVED" else scheme.closing_micro
+    return saved + added != held
+
+
 def _plan(conn: sqlite3.Connection, account_id: str, scheme: CasScheme) -> _Plan:
     holding = _find_holding(conn, account_id, scheme)
     new, known = _split_flows(conn, scheme, None if holding is None else holding["id"])
     asset_class = asset_class_of(scheme.name) if holding is None else holding["asset_class"]
-    return _Plan(scheme, holding, asset_class, new, known, _status(scheme, holding, len(new)))
+    status = _status(scheme, holding, len(new))
+    late = _starts_late(conn, scheme, status, holding, new)
+    return _Plan(scheme, holding, asset_class, new, known, status, late)
 
 
 def _plans(
@@ -162,6 +198,10 @@ def _plans(
             skipped.append({"instrument_name": scheme.name, "reason": _NO_ISIN})
         else:
             plans.append(_plan(conn, account_id, scheme))
+    matched = [plan.holding["id"] for plan in plans if plan.holding is not None]
+    if len(set(matched)) != len(matched):
+        message = "Two folios in the statement fit one saved holding. Add its full folio number first."
+        raise _needs_folio(message)
     return plans, skipped
 
 
@@ -180,7 +220,7 @@ def _view(plan: _Plan) -> Record:
         "new_cashflows": len(plan.new_flows),
         "known_cashflows": plan.known,
         "status": plan.status,
-        "history_starts_after_purchase": scheme.opening_micro != 0,
+        "history_starts_after_purchase": plan.starts_late,
     }
 
 
@@ -222,6 +262,9 @@ def _update(conn: sqlite3.Connection, plan: _Plan, today: date) -> None:
         "valuation_date": scheme.nav_date,
         "valuation_source": SOURCE,
     }
+    if "/" in scheme.folio and "/" not in plan.holding["folio_number"]:
+        # Kept in full from now on, so a folio with other check digits is never taken for this one.
+        changes["folio_number"] = scheme.folio
     holdings.update_holding(conn, plan.holding["id"], plan.holding["version"], changes, today)
 
 

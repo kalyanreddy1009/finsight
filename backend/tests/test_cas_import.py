@@ -191,7 +191,7 @@ def test_an_overlapping_cas_adds_only_what_is_new(env: ApiEnv, mf: str) -> None:
 
     shown = data(preview(env, mf, content))["schemes"][0]
     assert (shown["new_cashflows"], shown["known_cashflows"], shown["status"]) == (1, 2, "UPDATE")
-    assert shown["history_starts_after_purchase"] is True
+    assert shown["history_starts_after_purchase"] is False  # the first import holds the start
     assert data(importing(env, mf, content)) == counts(updated=1, flows=1)
     assert stored(env) == (1, 4)
     holding = portfolio_of(env)["holdings"][0]

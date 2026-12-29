@@ -16,6 +16,13 @@ describe("micro-units", () => {
     expect(parseMicro("9007199254.740992")).toEqual({ error: "That number is too large to save exactly." });
   });
 
+  it("refuses a comma used for decimals but keeps Indian and Western grouping", () => {
+    expect(parseMicro("12,50")).toEqual({ error: "Enter a number, such as 12.5." });
+    expect(parseMicro("1,00,000")).toEqual({ micro: 100_000_000_000 });
+    expect(parseMicro("12,345.50")).toEqual({ micro: 12_345_500_000 });
+    expect(parseMicro("1,234")).toEqual({ micro: 1_234_000_000 });
+  });
+
   it("formats units and prices", () => {
     expect(formatUnits(123_456_500_000)).toBe("1,23,456.5");
     expect(formatUnits(2_000_000)).toBe("2");

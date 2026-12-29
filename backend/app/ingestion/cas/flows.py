@@ -16,7 +16,7 @@ from datetime import date
 
 from app.ingestion.cas.errors import at, does_not_add_up, refusal, unknown_line
 from app.ingestion.cas.models import CasFlow
-from app.ingestion.cas.values import MICRO_PLACES, MONEY_PLACES, scaled
+from app.ingestion.cas.values import MICRO_PLACES, MONEY_PLACES, printed_step, scaled
 
 _REVERSAL_RE = re.compile(r"\b(revers\w*|reject\w*|cancel\w*|bounced?)\b")
 _CHARGE_RE = re.compile(r"\W*(?:less\W+)?(stamp duty|stt|tds|tax deducted)\b")
@@ -31,6 +31,13 @@ _CHARGE_TARGETS = {
     "STT": (("SELL",),),
     "TDS": (("SELL", "DIVIDEND_PAYOUT"), ("DIVIDEND_REINVEST",)),
 }
+
+
+# The amount of a line may differ from units x price by exit or entry loads and duty.
+_PRICE_SLACK_PERCENT = 5
+# units_micro x price_micro is rupees x 10^12; one paisa is 10^10 of that.
+_PAISA = 10**10
+_RUPEE = 100 * _PAISA
 
 
 @dataclass(frozen=True)
@@ -85,6 +92,22 @@ def _without_units(line: _Line, text: str, scheme: str) -> _Line:
     return replace(line, kind="DIVIDEND_PAYOUT", reversal=line.amount < 0)
 
 
+def _check_price(row: RawRow, amount: int, units: int, scheme: str) -> None:
+    """The printed amount must be close to units x the printed price, so that a misread column is caught.
+
+    Allowed: 5% for loads and duty, half the last printed step of the units (times the price) and of the
+    price (times the units), and one rupee.
+    """
+    price_text = row.cells[2]
+    price = scaled(price_text, MICRO_PLACES)
+    units = abs(units)
+    value = units * price
+    rounding = (printed_step(row.cells[1]) * price + printed_step(price_text) * units) // 2
+    limit = value * _PRICE_SLACK_PERCENT // 100 + rounding + _RUPEE
+    if price <= 0 or abs(abs(amount) * _PAISA - value) > limit:
+        raise does_not_add_up(scheme, row.on)
+
+
 def _lines(rows: list[RawRow], opening: int, scheme: str) -> tuple[list[_Line], int]:
     """Every money line with its kind, after checking each printed running balance exactly."""
     lines: list[_Line] = []
@@ -99,6 +122,8 @@ def _lines(rows: list[RawRow], opening: int, scheme: str) -> tuple[list[_Line], 
             balance += units
             if balance != scaled(row.cells[3], MICRO_PLACES):
                 raise does_not_add_up(scheme, row.on)
+        if units:
+            _check_price(row, amount, units, scheme)
         line = _Line(row.on, "", amount, units, balance)
         classify = _with_units if units else _without_units
         lines.append(classify(line, row.text.lower(), scheme))

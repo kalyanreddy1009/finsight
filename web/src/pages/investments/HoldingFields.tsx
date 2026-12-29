@@ -18,10 +18,31 @@ interface HoldingFieldsProps extends FieldsProps {
   accounts: readonly Account[];
 }
 
-// Which account and class. Neither can change once the holding exists.
-function Placement({ holding, accounts, values, saving, onChange }: HoldingFieldsProps) {
+const UNIT_CLASS_OPTIONS = CLASS_OPTIONS.filter((option) => !isUnitless(option.value as AssetClass));
+
+function ClassField({ values, saving, onChange, options }: FieldsProps & { options: typeof CLASS_OPTIONS }) {
+  return (
+    <SelectField
+      id="holding-class"
+      label="Class"
+      value={values.assetClass}
+      options={options}
+      disabled={saving}
+      onChange={(event) => onChange("assetClass", event.target.value as AssetClass)}
+    />
+  );
+}
+
+// Which account and class. The account is fixed once the holding exists. A unit holding can change its class, but
+// never to or from a deposit or provident fund, which are recorded differently.
+function Placement(props: HoldingFieldsProps) {
+  const { holding, accounts, values, saving, onChange } = props;
   if (holding !== null) {
-    return <p className="caption">Class: {CLASS_LABELS[holding.asset_class]}</p>;
+    return isUnitless(holding.asset_class) ? (
+      <p className="caption">Class: {CLASS_LABELS[holding.asset_class]}</p>
+    ) : (
+      <ClassField {...props} options={UNIT_CLASS_OPTIONS} />
+    );
   }
   return (
     <>
@@ -33,14 +54,7 @@ function Placement({ holding, accounts, values, saving, onChange }: HoldingField
         disabled={saving}
         onChange={(event) => onChange("accountId", event.target.value)}
       />
-      <SelectField
-        id="holding-class"
-        label="Class"
-        value={values.assetClass}
-        options={CLASS_OPTIONS}
-        disabled={saving}
-        onChange={(event) => onChange("assetClass", event.target.value as AssetClass)}
-      />
+      <ClassField {...props} options={CLASS_OPTIONS} />
     </>
   );
 }

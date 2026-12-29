@@ -142,6 +142,7 @@ export function holdingCreateBody(fields: HoldingFields): HoldingBody {
 export function holdingPatch(holding: Holding, fields: HoldingFields): HoldingPatch {
   const patch: HoldingPatch = {};
   if (fields.name !== holding.instrument_name) patch.instrument_name = fields.name;
+  if (fields.assetClass !== holding.asset_class) patch.asset_class = fields.assetClass;
   if (fields.costMinor !== holding.cost_basis_minor) patch.cost_basis_minor = fields.costMinor;
   if (fields.isin !== null && fields.isin !== holding.isin) patch.isin = fields.isin;
   if (fields.folio !== holding.folio_number) patch.folio_number = fields.folio;

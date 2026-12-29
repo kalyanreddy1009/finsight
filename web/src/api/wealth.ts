@@ -49,8 +49,11 @@ export interface Portfolio {
   total_value_minor: number;
   // Cost and gain cover only what is held now.
   total_cost_minor: number;
-  gain_minor: number;
+  // Null when no cost is added to anything held.
+  gain_minor: number | null;
   gain_bps: number | null;
+  // The value of the holdings that have a cost, which is what the gain covers.
+  gain_covered_value_minor: number;
   xirr_bps: number | null;
   xirr_reason: ReturnReason | null;
   xirr_covered_value_minor: number;
@@ -75,7 +78,7 @@ export interface HoldingBody {
 }
 
 // PATCH body: only what changes. Only folio_number may be null.
-export interface HoldingPatch extends Partial<Omit<HoldingBody, "account_id" | "asset_class" | "folio_number">> {
+export interface HoldingPatch extends Partial<Omit<HoldingBody, "account_id" | "folio_number">> {
   folio_number?: string | null;
 }
 
@@ -109,7 +112,7 @@ const UNSAFE_MESSAGE = "Some figures are too large to show exactly.";
 const holdingPath = (id: string) => `/wealth/holdings/${encodeURIComponent(id)}`;
 
 // A whole number past 2^53 has already been rounded while parsing, so it is refused rather than shown.
-function assertExact(value: unknown): void {
+export function assertExact(value: unknown): void {
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) {
       throw new ApiError(200, "UNSAFE_NUMBER", UNSAFE_MESSAGE);

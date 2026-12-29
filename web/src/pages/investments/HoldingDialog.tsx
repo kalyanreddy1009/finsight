@@ -7,6 +7,7 @@ import { useReportBusy } from "../../hooks/useReportBusy";
 import { hasErrorCode } from "../transactions/transactionErrors";
 import { messageFor, todayIso } from "../accounts/format";
 import { HoldingFields } from "./HoldingFields";
+import { mayHaveChanged, writeFailureMessage } from "./writeFailure";
 import {
   holdingCreateBody,
   holdingFormFor,
@@ -47,16 +48,24 @@ export function HoldingDialog({ state, ...rest }: HoldingDialogProps) {
 
 type FormProps = Omit<HoldingDialogProps, "state"> & { holding: Holding | null; onBusyChange: (busy: boolean) => void };
 
-// The form's values. While editing, new figures move the value date to today until the person sets a date.
+// The form's values. While editing, the value date is today for as long as a figure differs from where it started,
+// until the person sets a date.
 function useHoldingValues(holding: Holding | null, accountId: string) {
-  const [values, setValues] = useState(() => holdingFormFor(holding, accountId, todayIso()));
+  const [initial] = useState(() => holdingFormFor(holding, accountId, todayIso()));
+  const [values, setValues] = useState(initial);
   const dateTouched = useRef(false);
   function change(key: keyof HoldingFormValues, value: string) {
     if (key === "date") {
       dateTouched.current = true;
     }
-    const moveDate = holding !== null && !dateTouched.current && FIGURE_KEYS.includes(key);
-    setValues((previous) => ({ ...previous, [key]: value, ...(moveDate ? { date: todayIso() } : {}) }));
+    setValues((previous) => {
+      const next = { ...previous, [key]: value };
+      if (holding === null || dateTouched.current) {
+        return next;
+      }
+      const changed = FIGURE_KEYS.some((figure) => next[figure] !== initial[figure]);
+      return { ...next, date: changed ? todayIso() : initial.date };
+    });
   }
   return { values, change };
 }
@@ -74,12 +83,13 @@ function useHoldingSave(props: FormProps, holding: Holding | null) {
       setIsinError(messageFor(error));
     } else if (hasErrorCode(error, "VERSION_CONFLICT")) {
       setServerError(CHANGED_MESSAGE);
-      props.onRefresh();
     } else if (hasErrorCode(error, "IDEMPOTENCY_KEY_REUSED")) {
       setServerError(KEY_REUSED_MESSAGE);
-      props.onRefresh();
     } else {
-      setServerError(messageFor(error));
+      setServerError(writeFailureMessage(error));
+    }
+    if (mayHaveChanged(error) || hasErrorCode(error, "IDEMPOTENCY_KEY_REUSED")) {
+      props.onRefresh();
     }
     setSaving(false);
   }

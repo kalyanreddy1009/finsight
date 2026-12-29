@@ -22,13 +22,13 @@ export const KIND_LABELS: Record<FlowKind, string> = {
 
 const REASON_TEXT: Record<ReturnReason, string> = {
   NO_HISTORY: "Add your purchases to see the yearly return.",
-  HISTORY_INCOMPLETE: "The purchases you added do not match the units you hold.",
+  HISTORY_INCOMPLETE: "Your entries do not match this holding's units or value date.",
   TOO_RECENT: "Shown after 90 days of history.",
   NOT_COMPUTABLE: "Cannot be worked out from these entries.",
 };
 
 // Deposits and provident funds have no units: their history is checked against the money put in.
-const UNITLESS_HISTORY_TEXT = "The money you added does not match the cost of this holding.";
+const UNITLESS_HISTORY_TEXT = "Your entries do not match this holding's cost or value date.";
 
 export function reasonText(reason: ReturnReason | null, unitless: boolean): string {
   if (reason === "HISTORY_INCOMPLETE" && unitless) {
@@ -53,6 +53,13 @@ const INVESTMENT_SUBTYPES: readonly UserAccountSubtype[] = ["INVESTMENT_DEMAT", 
 export function openInvestmentAccounts(accounts: readonly Account[]): Account[] {
   return accounts.filter(
     (account) => account.is_active && account.account_class === "ASSET" && INVESTMENT_SUBTYPES.includes(account.account_subtype),
+  );
+}
+
+// A CAS lists mutual fund holdings, so it goes into a mutual fund or demat account.
+export function casAccounts(accounts: readonly Account[]): Account[] {
+  return openInvestmentAccounts(accounts).filter(
+    (account) => account.account_subtype === "INVESTMENT_MF" || account.account_subtype === "INVESTMENT_DEMAT",
   );
 }
 

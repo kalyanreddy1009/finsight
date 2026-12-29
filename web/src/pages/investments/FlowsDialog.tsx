@@ -5,10 +5,10 @@ import { LoadError } from "../../components/LoadError";
 import { useLoader, type LoadState } from "../../hooks/useLoader";
 import { useReportBusy } from "../../hooks/useReportBusy";
 import { hasErrorCode } from "../transactions/transactionErrors";
-import { messageFor } from "../accounts/format";
 import { FlowForm } from "./FlowForm";
 import { FlowRow } from "./FlowRow";
 import { isUnitless } from "./labels";
+import { mayHaveChanged, writeFailureMessage } from "./writeFailure";
 
 const CHANGED_MESSAGE = "This holding was changed somewhere else. The list is refreshed. Check it and try again.";
 
@@ -19,6 +19,8 @@ interface FlowsDialogProps {
   onClose: () => void;
   // Called after an entry is added or deleted, with the holding's new version.
   onChanged: (holdingId: string, version: number) => void;
+  // Reloads the page's figures after a write that may have changed them.
+  onRefresh: () => void;
 }
 
 export function FlowsDialog({ holding, ...rest }: FlowsDialogProps) {
@@ -33,12 +35,17 @@ export function FlowsDialog({ holding, ...rest }: FlowsDialogProps) {
 type BodyProps = Omit<FlowsDialogProps, "holding"> & { holding: Holding; onBusyChange: (busy: boolean) => void };
 
 // The entries and the holding version that goes with them.
-function useFlows({ holding, onChanged }: BodyProps) {
+function useFlows({ holding, onChanged, onRefresh }: BodyProps) {
   const load = useCallback(() => listCashflows(holding.id), [holding.id]);
   const loader = useLoader(load);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+
+  function refresh() {
+    loader.reload();
+    onRefresh();
+  }
 
   function apply(change: (flows: Cashflow[]) => Cashflow[], version: number, message: string) {
     loader.update((current) => ({ flows: change(current.flows), holdingVersion: version }));
@@ -64,9 +71,9 @@ function useFlows({ holding, onChanged }: BodyProps) {
       return true;
     } catch (failure) {
       const changed = hasErrorCode(failure, "VERSION_CONFLICT");
-      setError(changed ? CHANGED_MESSAGE : messageFor(failure));
-      if (changed) {
-        loader.reload();
+      setError(changed ? CHANGED_MESSAGE : writeFailureMessage(failure));
+      if (mayHaveChanged(failure)) {
+        refresh();
       }
       return false;
     } finally {
@@ -74,7 +81,7 @@ function useFlows({ holding, onChanged }: BodyProps) {
     }
   }
 
-  return { loader, busyId, error, status, added, remove };
+  return { loader, busyId, error, status, added, remove, refresh };
 }
 
 interface FlowListProps {
@@ -120,7 +127,7 @@ function FlowList({ state, busyId, onRetry, onDelete }: FlowListProps) {
 
 function FlowsBody(props: BodyProps) {
   const { holding } = props;
-  const { loader, busyId, error, status, added, remove } = useFlows(props);
+  const { loader, busyId, error, status, added, remove, refresh } = useFlows(props);
   const [adding, setAdding] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   useReportBusy(adding || busyId !== null, props.onBusyChange);
@@ -145,7 +152,8 @@ function FlowsBody(props: BodyProps) {
           holdingId={holding.id}
           unitless={isUnitless(holding.asset_class)}
           onAdded={added}
-          onRefresh={loader.reload}
+          loaded={loader.state.status === "ready" ? loader.state.data : null}
+          onRefresh={refresh}
           onBusyChange={setAdding}
         />
       )}

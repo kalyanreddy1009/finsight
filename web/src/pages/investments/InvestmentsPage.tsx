@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { listAccounts } from "../../api/accounts";
 import { getPortfolio } from "../../api/wealth";
@@ -12,20 +12,40 @@ import "../../styles/plan.css";
 import "../../styles/investments.css";
 import { Content } from "./Content";
 import { InvestmentDialogs } from "./InvestmentDialogs";
-import { openInvestmentAccounts } from "./labels";
-import { useInvestmentActions } from "./useInvestmentActions";
+import { casAccounts, openInvestmentAccounts } from "./labels";
+import { useInvestmentActions, type InvestmentActions } from "./useInvestmentActions";
+import { useTitleFocus } from "./useTitleFocus";
+
+function HeaderActions({ canImport, actions }: { canImport: boolean; actions: InvestmentActions }) {
+  return (
+    <>
+      {canImport ? <Button onClick={() => actions.open({ cas: true })}>Import a statement</Button> : null}
+      <Button variant="primary" onClick={() => actions.open({ edit: { holding: null } })}>
+        Add holding
+      </Button>
+    </>
+  );
+}
 
 export function InvestmentsPage() {
   useDocumentTitle("Investments");
   const portfolio = useLoader(getPortfolio);
   const accounts = useLoader(listAccounts, "accounts");
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const actions = useInvestmentActions(portfolio, () => titleRef.current?.focus());
+  const { titleRef, focusTitle } = useTitleFocus();
+  const actions = useInvestmentActions(portfolio, focusTitle);
   const state = portfolio.state;
   const accountList = accounts.state.status === "ready" ? accounts.state.data : null;
   const open = openInvestmentAccounts(accountList ?? []);
   const failed = state.status === "error" || accounts.state.status === "error";
   const ready = !failed && state.status === "ready" && accountList !== null;
+  const deleteError = actions.deletion.error;
+
+  // A delete that failed may still have removed the row, and with it the focused button.
+  useEffect(() => {
+    if (deleteError !== null && document.activeElement === document.body) {
+      titleRef.current?.focus();
+    }
+  }, [deleteError, state, titleRef]);
 
   function retry() {
     portfolio.reload();
@@ -42,20 +62,22 @@ export function InvestmentsPage() {
         titleRef={titleRef}
         actions={
           ready && open.length > 0 ? (
-            <Button variant="primary" onClick={() => actions.open({ edit: { holding: null } })}>
-              Add holding
-            </Button>
+            <HeaderActions canImport={casAccounts(open).length > 0} actions={actions} />
           ) : undefined
         }
       />
       <p className="visually-hidden" role="status">
         {actions.status}
       </p>
-      {actions.notice === "" ? null : (
-        <div className="card notice" role="status">
-          {actions.notice}
-        </div>
-      )}
+      {/* Always mounted, so a screen reader hears the text when it arrives. */}
+      <div className={actions.notice === "" ? "visually-hidden" : "card notice"} role="status">
+        {actions.notice}
+      </div>
+      {deleteError ? (
+        <p className="field-error" role="alert">
+          {deleteError}
+        </p>
+      ) : null}
       {failed ? (
         <LoadError message="Could not load your investments. Check your connection and try again." onRetry={retry} />
       ) : null}
