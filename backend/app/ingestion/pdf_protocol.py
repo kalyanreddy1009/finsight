@@ -30,6 +30,7 @@ MAX_NAV_MICRO = 10**15
 
 _ERROR = re.compile(r"(PDF_[A-Z_]+|CAS_[A-Z_]+|NO_PARSER): [^\r\n]*")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_FOLIO = re.compile(r"[0-9A-Za-z]+(/[0-9A-Za-z]+)?")
 
 
 class BadReplyError(StatementParseError):
@@ -208,6 +209,18 @@ def _cas_kind(value: Any) -> str:
     return value
 
 
+def _cas_name(value: Any) -> str:
+    name = _text(value, MAX_NAME_CHARS)
+    _require(bool(name.strip()))
+    return name
+
+
+def _folio(value: Any) -> str:
+    folio = _text(value, 64)
+    _require(_FOLIO.fullmatch(folio) is not None)
+    return folio
+
+
 _FLOW_CHECKS: dict[str, Callable[[Any], Any]] = {
     "flow_date": _date,
     "kind": _cas_kind,
@@ -216,9 +229,9 @@ _FLOW_CHECKS: dict[str, Callable[[Any], Any]] = {
     "balance_micro": lambda v: _integer(v, -MAX_UNITS_MICRO, MAX_UNITS_MICRO),
 }
 _SCHEME_CHECKS: dict[str, Callable[[Any], Any]] = {
-    "name": lambda v: _text(v, MAX_NAME_CHARS),
+    "name": _cas_name,
     "isin": _optional_text,
-    "folio": lambda v: _text(v, 64),
+    "folio": _folio,
     "opening_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
     "closing_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
     "nav_micro": lambda v: _integer(v, 0, MAX_NAV_MICRO),
@@ -239,4 +252,7 @@ def encode_cas_result(statement: CasStatement) -> bytes:
 
 
 def decode_cas_reply(data: bytes) -> CasStatement:
-    return CasStatement(**_object(_result_of(data), _CAS_CHECKS))
+    statement = CasStatement(**_object(_result_of(data), _CAS_CHECKS))
+    rows = sum(len(scheme.flows) + len(scheme.reversed_flows) for scheme in statement.schemes)
+    _require(rows <= MAX_ROWS)
+    return statement

@@ -39,6 +39,11 @@ def test_result_survives_the_round_trip() -> None:
         (("schemes", 0, "flows", 0, "kind"), "GIFT"),
         (("schemes", 0, "flows", 0, "flow_date"), "01-04-2025"),
         (("schemes", 0, "pan"), "AAAPZ0000Z"),
+        (("schemes", 0, "name"), ""),
+        (("schemes", 0, "folio"), ""),
+        (("schemes", 0, "folio"), "12 34"),
+        (("schemes", 0, "folio"), "12/34/5"),
+        (("schemes", 0, "folio"), "AAAPZ0000Z, ASHA"),
         (("period_start",), None),
     ],
 )
@@ -51,6 +56,20 @@ def test_a_reply_a_healthy_worker_cannot_send_is_refused(path: tuple, value: obj
 
     with pytest.raises(BadReplyError):
         decode_cas_reply(json.dumps(message).encode())
+
+
+@pytest.mark.parametrize("flows_key", ["flows", "reversed_flows"])
+def test_the_row_limit_covers_the_whole_statement(monkeypatch: pytest.MonkeyPatch, flows_key: str) -> None:
+    message = json.loads(encode_cas_result(_statement()))
+    (scheme,) = message["result"]["schemes"]
+    other = {**scheme, "flows": [], flows_key: scheme["flows"]}
+    message["result"]["schemes"] = [scheme, other]
+    reply = json.dumps(message).encode()
+    assert decode_cas_reply(reply)
+    monkeypatch.setattr("app.ingestion.pdf_protocol.MAX_ROWS", 1)
+
+    with pytest.raises(BadReplyError):
+        decode_cas_reply(reply)
 
 
 def test_the_worker_reads_the_same_as_in_process_and_returns_nothing_personal() -> None:

@@ -21,6 +21,11 @@ A transaction line starts with its date and ends with four numbers (amount, unit
 one number (money without units) or none (a note). Negative numbers are in brackets. A description may
 wrap onto the next line, under the description column.
 
+ASSUMPTION, UNCONFIRMED: the amount of a sale or of a dividend is printed before STT and TDS, so those
+lines are taken off it. A statement that prints the net amount would have them taken off twice.
+
+A line that could mean two things refuses the file.
+
 Only scheme names, ISINs, folio numbers, dates and figures leave this package. PAN, names, addresses,
 contact details and nominees are never taken from the text, so they cannot be returned or logged.
 
