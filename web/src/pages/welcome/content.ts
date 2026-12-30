@@ -18,7 +18,7 @@ export const ALSO_INSIDE: readonly Point[] = [
 export const PRIVACY_POINTS: readonly Point[] = [
   { title: "No cloud account", text: "There is nothing to sign up for. The app and its data live on your computer." },
   { title: "No bank login", text: "You bring the statements. FinSight never asks for your bank password." },
-  { title: "Locked to you", text: "Your own password opens the app, and the statement files it keeps are encrypted." },
+  { title: "Locked to you", text: "Your own password opens the app, and the statement files it keeps are encrypted. Add disk encryption for the rest." },
   {
     title: "Sending is your choice",
     text: "One optional review can go to a cloud AI. It is off, uses monthly totals only, and asks you every time.",
@@ -28,7 +28,7 @@ export const PRIVACY_POINTS: readonly Point[] = [
 export const QUESTIONS: readonly Point[] = [
   {
     title: "Why is there a password if it runs on my computer?",
-    text: "Because this is your money. The password keeps out anyone else who uses this computer, and protects FinSight if you open it from your phone. It is not an online account.",
+    text: "Because this is your money. The password keeps other people out of the app, here and on your phone. It is not an online account. It does not encrypt the database, so also turn on disk encryption such as BitLocker.",
   },
   {
     title: "Can FinSight move my money?",

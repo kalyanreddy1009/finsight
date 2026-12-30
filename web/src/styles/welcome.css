@@ -118,7 +118,7 @@
   inset: 0 var(--wl-gutter) 0 48%;
 }
 
-/* The mist behind the slabs, and the plain they stand on. Both run past the column to the edges of the window. */
+/* Masks use an opaque token: only its alpha matters. The mist behind the slabs, and the plain they stand on. Both run past the column to the edges of the window. */
 .wl-scene-art::before,
 .wl-scene-art::after {
   content: "";
@@ -130,10 +130,10 @@
 .wl-scene-art::before {
   inset-block: 0 var(--ground);
   background:
-    linear-gradient(to top, color-mix(in srgb, var(--accent) 26%, transparent), transparent 30%),
-    radial-gradient(ellipse 46vw 88% at 50% 100%, color-mix(in srgb, var(--accent) 50%, transparent), transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent 18%, #000 52%);
-  mask-image: linear-gradient(90deg, transparent 18%, #000 52%);
+    linear-gradient(to top, color-mix(in srgb, var(--accent) 16%, transparent), transparent 26%),
+    radial-gradient(ellipse 46vw 88% at 50% 100%, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent 18%, var(--bg) 52%);
+  mask-image: linear-gradient(90deg, transparent 18%, var(--bg) 52%);
 }
 
 .wl-scene-art::after {
@@ -152,8 +152,8 @@
   width: min(118%, 44rem);
   color: color-mix(in srgb, var(--accent-strong) 70%, transparent);
   transform: translateX(-50%);
-  -webkit-mask-image: linear-gradient(200deg, #000 20%, transparent 78%);
-  mask-image: linear-gradient(200deg, #000 20%, transparent 78%);
+  -webkit-mask-image: linear-gradient(200deg, var(--bg) 20%, transparent 78%);
+  mask-image: linear-gradient(200deg, var(--bg) 20%, transparent 78%);
 }
 
 .wl-ring .brand-mark-ring,
@@ -189,6 +189,7 @@
   display: flex;
   flex-direction: column;
   margin-bottom: var(--s-2);
+  color: var(--text);
   font-size: 0.8125rem;
   line-height: 1.25;
   animation: wl-appear 500ms var(--ease-out) calc(300ms + var(--slab-index) * 90ms) backwards;
@@ -238,8 +239,8 @@
   height: min(100%, 7rem);
   background: linear-gradient(color-mix(in srgb, var(--face) 34%, transparent), transparent);
   border-inline-start: 2px solid color-mix(in srgb, var(--accent-strong) 30%, transparent);
-  -webkit-mask-image: linear-gradient(#000, transparent);
-  mask-image: linear-gradient(#000, transparent);
+  -webkit-mask-image: linear-gradient(var(--bg), transparent);
+  mask-image: linear-gradient(var(--bg), transparent);
 }
 
 .wl-slab.is-result .wl-slab-glass {
@@ -512,10 +513,21 @@
 }
 
 @media (max-width: 40rem) {
-  /* It scrolls away with the page here, so it may wrap when text is very large. */
+  /* Part of the page here, so it can wrap and push the title down when text is very large. */
   .wl-header {
-    position: absolute;
+    position: relative;
+    inset: auto;
     flex-wrap: wrap;
+    margin: calc(0.75rem + env(safe-area-inset-top)) var(--wl-gutter) 0;
+  }
+
+  .wl-hero {
+    padding-top: var(--s-6);
+  }
+
+  /* The labels sit closer to the lit slab here, so its glow stays tighter. */
+  .wl-slab.is-result .wl-slab-glass {
+    box-shadow: 0 1rem 2rem color-mix(in srgb, var(--brand-accent) 28%, transparent);
   }
 
   .wl-header nav {
@@ -549,5 +561,12 @@
 
   .wl-slab-glass {
     border: 2px solid var(--text);
+  }
+}
+
+/* On the narrowest phones the ring passes behind a label, so it steps back. */
+@media (max-width: 24rem) {
+  .wl-ring path {
+    opacity: 0.45;
   }
 }

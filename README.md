@@ -64,7 +64,7 @@ Your data stays on your own computer.
 | **Private** | No cloud account, no tracking and no bank login. The AI assistant runs on your computer. An optional cloud review is off by default, and sends only rounded monthly totals after you approve the exact request. |
 | **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
 | **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
-| **Careful** | A statement is imported only after you have approved its rows. They must add up to its closing balance, and a file that states none is marked "Not checked". |
+| **Careful** | Nothing from a statement reaches your books until you commit it. Rows that FinSight is sure of are approved for you, and the rest wait for you. The rows must add up to its closing balance, and a file that states none is marked "Not checked". |
 
 ## Quick start
 

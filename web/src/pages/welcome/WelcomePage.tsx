@@ -19,9 +19,9 @@ const SCREENS = [
   },
   {
     src: reviewShot,
-    title: "Nothing goes in unchecked",
-    text: "Upload a CSV file, or a PDF statement from SBI, HDFC, ICICI or Axis. FinSight checks the balances and waits for you to approve each row.",
-    alt: "Statement review: the rows of an uploaded statement waiting for approval.",
+    title: "You have the last word",
+    text: "Upload a CSV file, or a PDF statement from SBI, HDFC, ICICI or Axis. FinSight checks the balances and marks the rows that need a look. Nothing reaches your books until you say so.",
+    alt: "Statement review: the rows of an uploaded statement, each with its category and an approve button.",
   },
   {
     src: planShot,

@@ -25,8 +25,9 @@ The first thing you see is the home page, which explains what FinSight does. Cho
 
 ![The home page](media/welcome.webp)
 
-FinSight has a password even though it runs on your own computer: it keeps out anyone else who uses the computer, and
-protects your data if you open FinSight from your phone. It is not an online account.
+FinSight has a password even though it runs on your own computer: it keeps other people out of
+the app, on the computer and on your phone. It is not an online account. It does not encrypt the database, so also turn
+on disk encryption such as BitLocker.
 
 ![The first-run setup screen](media/setup.webp)
 
