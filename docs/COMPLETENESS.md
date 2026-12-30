@@ -13,7 +13,7 @@ Audit status: the spec sections SPEC-1 to SPEC-13 and the UI v3 sections are aud
 | Source | Done | Partial | Not done | Out of scope |
 |---|---|---|---|---|
 | SPEC (architecture spec §1-§13) | 133 | 35 | 0 | 14 |
-| UIV3 (ui-v3-spec §2-§9) | 29 | 0 | 0 | 6 |
+| UIV3 (ui-v3-spec §2-§9) | 28 | 0 | 0 | 7 |
 | UIV2 (ui-v2-spec) | history, not audited | | | |
 | RULES (web-design-rules) | rewritten from the code | | | |
 
@@ -270,7 +270,7 @@ Total audited rows: 217 (SPEC 182, UIV3 35). The counts match the row counts in 
 
 | ID | Requirement | Status | Evidence | Notes |
 |---|---|---|---|---|
-| UIV3-2.1 | Accent, on-accent, accent wash, positive and warning token values | Done | web/src/styles/tokens.css:46; web/src/styles/tokens.css:48; web/src/styles/tokens.css:50; web/src/styles/tokens.css:53; web/src/styles/tokens.css:55 | |
+| UIV3-2.1 | Accent, on-accent, accent wash, positive and warning token values | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose on 2026-12-30: the owner chose the steel look of k8scnvs. The contrast test checks the shipped values. |
 | UIV3-2.2 | Negative token #FF8A80 | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
 | UIV3-2.3 | Page, surface and line tokens with solid surfaces | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |
 | UIV3-2.4 | Text tokens #F2F4F7, #A3ABB8, #808998 | Out of scope | web/src/styles/tokens.css; web/src/styles/contrast.test.ts | Replaced on purpose: the app moved to a glass look after the spec was written. ui-v3-spec.md: "the token values and radii shipped differently on purpose". contrast.test.ts checks the shipped values. |

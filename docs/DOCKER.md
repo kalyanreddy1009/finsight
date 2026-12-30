@@ -50,7 +50,7 @@ The app reads its settings from a file named `.env`, which you create from `.env
    docker compose up -d --build
    ```
 
-4. Open http://localhost:8080. The Setup screen appears. Enter a password of at least 12 characters, the
+4. Open http://localhost:8080 and choose **Set up FinSight**. Enter a password of at least 12 characters, the
    setup code from `FINSIGHT_SETUP_TOKEN`, and a name for this browser.
 
 5. Remove the `FINSIGHT_SETUP_TOKEN` line from `.env`, or leave it empty. After the owner exists, setup

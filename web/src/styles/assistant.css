@@ -452,7 +452,7 @@
   gap: var(--s-1);
   padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
   border: 1px solid var(--chrome-edge);
-  border-radius: 28px;
+  border-radius: var(--r-float);
   background-color: var(--chrome-fill);
   background-image: var(--chrome-sheen);
   box-shadow:

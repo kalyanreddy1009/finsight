@@ -25,6 +25,8 @@ Your data stays on your own computer.
 <a href="#limits"><b>Limits</b></a>
 </p>
 
+<img src="docs/media/welcome.webp" width="100%" alt="The home page: Know what you can spend today, beside glass slabs for cash, card dues, bills, goals and what is safe to spend.">
+
 <img src="docs/media/home.webp" width="100%" alt="The Home screen: safe to spend per day, this month's spending and income, net worth, bills coming up and where the money went.">
 
 <sub>A real screenshot with made-up data, like every picture here.</sub>
@@ -32,7 +34,7 @@ Your data stays on your own computer.
 </div>
 
 > [!NOTE]
-> FinSight 1.0.0 is the first release. The bank statement readers and the CAS reader were built from made-up
+> The bank statement readers and the CAS reader were built from made-up
 > statements and have not been checked against real ones. Compare your first imports with the original.
 
 ## Contents
@@ -89,7 +91,7 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). Test
    docker compose up -d --build
    ```
 
-4. Open <http://localhost:8080>, choose a password and enter your setup code.
+4. Open <http://localhost:8080>, choose **Set up FinSight**, pick a password and enter your setup code.
 
 Then follow the [tutorial](docs/TUTORIAL.md), and turn on [backups](docs/BACKUPS.md) before you rely on it.
 Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER.md).
@@ -517,7 +519,7 @@ still reads no `.env` file.
 
 1. Start the backend with `FINSIGHT_JWT_SECRET`, `FINSIGHT_SETUP_TOKEN` and `FINSIGHT_MASTER_KEY` set, then the web
    client.
-2. Open `http://localhost:5173`. The setup screen appears because no owner exists yet.
+2. Open `http://localhost:5173` and choose **Set up FinSight**.
 3. Choose a password of at least 12 characters and enter your setup code.
 4. Continue with lesson 2 of the [tutorial](docs/TUTORIAL.md).
 

@@ -3,7 +3,7 @@
 All notable changes to FinSight are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.1.0] - not released yet
+## [1.1.0] - 2026-12-30
 
 ### Added
 
@@ -32,8 +32,13 @@ All notable changes to FinSight are listed here. The format follows
 - A phone access guide in `docs/DOCKER.md`, using Tailscale for a private HTTPS address. No app change is needed. It
   has not been tried with FinSight or on a real phone.
 
+- A home page that explains what FinSight does, shown until you sign in and always at `/welcome`. It loads nothing from
+  other sites.
+
 ### Changed
 
+- A new look, shared with k8scnvs: near-black, pale steel and mist, with the Geist font, which is bundled with the app.
+  The FinSight logo keeps its shape and takes the new colours. Setup and sign-in match it.
 - An account with holdings must stay an investment account, and it cannot be closed while a holding has value.
 
 ### Fixed

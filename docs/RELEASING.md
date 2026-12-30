@@ -6,7 +6,7 @@ Current state:
 
 - There is no automated release. GitHub Actions runs the tests on every push and pull request
   (`.github/workflows/tests.yml`), but it does not tag, publish or merge anything.
-- 1.0.0 is the first release. It is a tag in this repository, not a published package.
+- 1.1.0 is the current release, after 1.0.0. Releases are tags in this repository, not published packages.
 - Docker images are built on the local PC only. They are not published to any registry.
 - Every step marked **Owner decision** needs the owner's go-ahead first: merging into `main`,
   creating a tag, pushing anything, and publishing images. Do not do these steps on your own.

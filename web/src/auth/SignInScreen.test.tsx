@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import { AuthContext, type AuthContextValue } from "./AuthProvider";
@@ -16,7 +17,9 @@ function renderSignIn(signIn: AuthContextValue["signIn"]) {
   };
   return render(
     <AuthContext.Provider value={value}>
-      <SignInScreen />
+      <MemoryRouter>
+        <SignInScreen />
+      </MemoryRouter>
     </AuthContext.Provider>,
   );
 }
@@ -67,7 +70,7 @@ describe("SignInScreen", () => {
     expect(screen.getByText(/Forgot your password/).textContent).toBe(
       'Forgot your password? You can reset it on the computer that runs FinSight. See "Forgotten password" in the troubleshooting guide.',
     );
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(within(screen.getByText(/Forgot your password/)).queryByRole("link")).toBeNull();
   });
 
   it("does not prefill the password field", () => {

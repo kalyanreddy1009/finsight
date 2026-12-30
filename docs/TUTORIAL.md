@@ -19,7 +19,7 @@ You will learn how to start the app, create the owner account, and sign in.
    docker compose up -d --build
    ```
 
-2. Open http://localhost:8080 in your browser. The Setup screen appears, because no owner exists yet.
+2. Open http://localhost:8080 in your browser. On the home page, choose **Set up FinSight**.
 
 3. Fill in the Setup screen:
    - **Password**: at least 12 characters. Use a password you can remember.

@@ -1,6 +1,6 @@
 /* Buttons, chips, fields, the auth screens and dialogs (UI v3, docs/ui-v3-spec.md §2, §3).
-   Pill buttons 40px tall (44px on coarse pointers). Content surfaces are solid; only dialogs are frosted glass.
-   Owner direction (heavy yet clean): the primary button is a white pill; blue is for selection, links, focus, data. */
+   Buttons are 40px tall (44px on coarse pointers). Content surfaces are solid; only dialogs are frosted glass.
+   Owner direction (heavy yet clean): the primary button is pale steel, and steel also marks selection, links and data. */
 
 .btn {
   display: inline-flex;
@@ -11,7 +11,7 @@
   min-width: 2.5rem;
   padding: 0 var(--s-5);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--r-button);
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.25rem;
@@ -178,7 +178,7 @@
   min-height: 2.5rem;
   padding: var(--s-2) var(--s-3);
   border: 1px solid var(--control-edge);
-  border-radius: 12px;
+  border-radius: var(--r-control);
   background-color: var(--surface-2);
   color: var(--text);
   font-size: 0.9375rem;
@@ -255,8 +255,11 @@ select.field-input:dir(rtl) {
   content: "Error: ";
 }
 
-/* Auth screens (sign in, set up): one calm panel on the page background. */
+/* Auth screens (sign in, set up): one panel in the mist, with the logo ring behind it. */
 .auth-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -267,11 +270,33 @@ select.field-input:dir(rtl) {
   padding: var(--s-4);
   padding-top: calc(var(--s-4) + env(safe-area-inset-top));
   padding-bottom: calc(var(--s-4) + env(safe-area-inset-bottom));
-  background: var(--bg);
+}
+
+.auth-ring {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: min(62rem, 150vw);
+  color: var(--accent);
+  opacity: 0.4;
+  transform: translate(-50%, -52%);
+  pointer-events: none;
+}
+
+.auth-ring .brand-mark-ring,
+.auth-ring .brand-mark-line {
+  stroke-width: 0.12;
+}
+
+.auth-ring .brand-mark-spark {
+  r: 0.5px;
 }
 
 .auth-brand {
   gap: var(--s-3);
+  border-radius: var(--r-control);
+  text-decoration: none;
 }
 
 .auth-brand .brand-mark {
@@ -293,6 +318,12 @@ select.field-input:dir(rtl) {
   width: 100%;
 }
 
+@media (prefers-contrast: more), (forced-colors: active) {
+  .auth-ring {
+    display: none;
+  }
+}
+
 /* Dialogs (components/Dialog.tsx): a frosted floating sheet over a scrim. Centred card from 48rem, bottom sheet
    below. The open and close transitions use @starting-style and discrete display and overlay transitions, so the
    dialog stays in the top layer until the exit ends; without allow-discrete support it opens and closes instantly. */
@@ -303,7 +334,7 @@ select.field-input:dir(rtl) {
   margin: auto;
   padding: 0;
   overflow-y: auto;
-  border-radius: 28px;
+  border-radius: var(--r-float);
   background-image: var(--chrome-sheen, none);
   box-shadow: inset 0 1px 0 var(--chrome-specular, transparent), var(--shadow-panel, var(--shadow-float));
   transform-origin: center top;
@@ -450,7 +481,7 @@ select.field-input:dir(rtl) {
     width: 100%;
     max-height: 90dvh;
     margin: 0;
-    border-radius: 28px 28px 0 0;
+    border-radius: var(--r-float) var(--r-float) 0 0;
     border-bottom: 0;
     --dialog-from: translateY(100%);
     transform-origin: center bottom;

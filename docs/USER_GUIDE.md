@@ -20,6 +20,14 @@ Amounts are in Indian rupees (₹). Where a label appears on screen, it is shown
 
 ## A tour of the screen
 
+The first thing you see is the home page, which explains what FinSight does. Choose **Set up FinSight** the first time, or
+**Sign in** after that. Once you are signed in, the same address opens the app. The home page stays at `/welcome`.
+
+![The home page](media/welcome.webp)
+
+FinSight has a password even though it runs on your own computer: it keeps out anyone else who uses the computer, and
+protects your data if you open FinSight from your phone. It is not an online account.
+
 ![The first-run setup screen](media/setup.webp)
 
 FinSight has five tabs: **Home**, **Transactions**, **Accounts**, **Plan** and **Assistant**. Each tab is a page.
