@@ -35,6 +35,8 @@ class _Row:
     balance: int
     description: list[str]
     description_x0: float
+    top: float
+    bottom: float
 
     def build(self) -> RawParsedRow:
         return RawParsedRow(
@@ -45,6 +47,7 @@ class _Row:
             debit_minor=self.debit,
             credit_minor=self.credit,
             stated_running_balance_minor=self.balance,
+            band=(self.top, self.bottom),
         )
 
 
@@ -102,7 +105,9 @@ def _start_row(state: _State, cells: LineCells) -> None:
     balance = parse_balance(cells.amounts["balance"], where)
     words = cells.description
     x0 = words[0].x0 if words else state.header.span("desc").x0
-    row = _Row(number, state.page, cells, debit, credit, balance, [w.text for w in words], x0)
+    top = min(word.y0 for word in cells.words)
+    bottom = max(word.y1 for word in cells.words)
+    row = _Row(number, state.page, cells, debit, credit, balance, [w.text for w in words], x0, top, bottom)
     state.rows.append(row)
 
 
@@ -159,6 +164,14 @@ def _require_inert(state: _State, cells: LineCells) -> None:
         raise _fail("PDF_BAD_ROW", state, "is followed by a date or figure that belongs to no row")
 
 
+def _widen_band(state: _State, cells: LineCells) -> None:
+    """Takes a wrapped line into the printed band; one on the next page stays out of it."""
+    row = state.rows[-1] if state.rows else None
+    if row is not None and row.page == state.page:
+        row.top = min(row.top, min(word.y0 for word in cells.words))
+        row.bottom = max(row.bottom, max(word.y1 for word in cells.words))
+
+
 def _stitch(state: _State, cells: LineCells) -> None:
     """Adds a wrapped description line to the row above; anything else here is refused."""
     aligned = (
@@ -172,6 +185,7 @@ def _stitch(state: _State, cells: LineCells) -> None:
     if any(holds_money(word.text) for word in cells.other):
         raise _fail("PDF_BAD_ROW", state, "is followed by amounts outside the description")
     state.rows[-1].description.extend(word.text for word in cells.description)
+    _widen_band(state, cells)
     state.gap_limit = CONTINUATION_GAP
 
 
@@ -190,6 +204,7 @@ def _take_text_line(state: _State, cells: LineCells) -> None:
         return
     if lone_reference:
         _require_inert(state, cells)
+        _widen_band(state, cells)
     elif cells.amounts:
         raise _fail("PDF_BAD_AMOUNT", state, "is followed by text in an amount column")
     else:

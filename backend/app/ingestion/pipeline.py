@@ -4,7 +4,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -17,7 +17,7 @@ from app.ingestion.normalizer import (
     NormalizationResult,
     NormalizedTransactionCandidate,
 )
-from app.ingestion.rule_categorizer import categorize, load_merchants
+from app.ingestion.rule_categorizer import categorize, load_merchants, uncategorized
 from app.ingestion.statement_accounts import account_for_statement, held_by_another_account
 from app.ingestion.transfer_matching import (
     RowMatch,
@@ -318,6 +318,7 @@ def _stage_rows(
     result: NormalizationResult,
     reconciled: bool,
     trust_total: bool = False,
+    suggestions: Mapping[str, str] | None = None,
 ) -> list[_StagedRow]:
     pairs = list(zip(parsed.rows, result.candidates, strict=True))
     duplicates = {
@@ -341,7 +342,7 @@ def _stage_rows(
         duplicate_of, row_emi, match = duplicates[c.row_index], emi.get(c.row_index), matches.get(c.row_index)
         cat = categorize(
             conn, clean_description=c.clean_description, extracted_vpa=c.extracted_vpa,
-            direction=c.direction, merchants=merchants,
+            direction=c.direction, merchants=merchants, suggestions=suggestions,
         )  # fmt: skip
         provisional = None
         if duplicate_of is None:
@@ -357,6 +358,8 @@ def _stage_rows(
         )
         if parsed.from_scan and status == "AUTO_APPROVED":
             status = "PENDING_REVIEW"
+        if status == "AUTO_APPROVED" and cat.stage == "SIMILAR":
+            cat = uncategorized(c.direction)  # approved as a transfer or EMI, so nobody would see the guess
         staged.append(
             _StagedRow(
                 c,
@@ -523,6 +526,7 @@ def store_parsed_statement(
     *,
     document_store: Any,
     verify_layout: Callable[[str | None, str], None],
+    suggestions: Mapping[str, str] | None = None,
 ) -> IngestResult:
     statement_id = str(uuid.uuid4())
     try:
@@ -532,7 +536,7 @@ def store_parsed_statement(
             resolved = replace(upload, account_id=account_id)
             result = _store_in_account(
                 conn, statement_id, resolved, parsed, created,
-                document_store=document_store, verify_layout=verify_layout,
+                document_store=document_store, verify_layout=verify_layout, suggestions=suggestions,
             )  # fmt: skip
     except sqlite3.IntegrityError:
         if (existing := _existing_statement_id(conn, upload.sha256_hex)) is not None:
@@ -577,6 +581,7 @@ def _store_in_account(
     *,
     document_store: Any,
     verify_layout: Callable[[str | None, str], None],
+    suggestions: Mapping[str, str] | None = None,
 ) -> IngestResult:
     _check(conn, upload)
     account_id, sha = upload.account_id, upload.sha256_hex
@@ -594,7 +599,9 @@ def _store_in_account(
     )
     diff = result.final_computed_balance_minor - parsed.closing_balance_minor
     reconciled = not result.mismatches and diff == 0
-    staged = _stage_rows(conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED")
+    staged = _stage_rows(
+        conn, account_id, parsed, result, reconciled, balance_source == "USER_SUPPLIED", suggestions
+    )
     path = document_store.save(upload.content, sha)
     _insert_statement(
         conn, (statement_id, account_id), upload.statement_kind, upload.filename, (sha, path), parsed,
@@ -633,15 +640,24 @@ def ingest_statement(
         opening_outstanding_minor=opening_outstanding_minor,
         closing_outstanding_minor=closing_outstanding_minor,
     )
-    # Only the readable copy is parsed; the original bytes are what gets stored.
-    readable = content if unlock is None else unlock(content)
-    parser = next((p for p in parsers if p.can_parse(readable, filename)), None)
-    if parser is None:
-        raise StatementRejectedError("NO_PARSER: no parser recognises this statement")
-    parsed = parser.parse(readable, filename)
+    parsed = parse_statement(upload, parsers, unlock)
     return store_parsed_statement(
         conn, upload, parsed, document_store=document_store, verify_layout=verify_layout
     )
+
+
+def parse_statement(
+    upload: CheckedUpload,
+    parsers: Sequence[StatementParser],
+    unlock: Callable[[bytes], bytes] | None = None,
+) -> ParsedStatement:
+    """Parse a checked upload with the first parser that recognises it; nothing is stored."""
+    # Only the readable copy is parsed; the original bytes are what gets stored.
+    readable = upload.content if unlock is None else unlock(upload.content)
+    parser = next((p for p in parsers if p.can_parse(readable, upload.filename)), None)
+    if parser is None:
+        raise StatementRejectedError("NO_PARSER: no parser recognises this statement")
+    return parser.parse(readable, upload.filename)
 
 
 # ------------------------------------------------------------------ review API

@@ -26,6 +26,7 @@ services:
       FINSIGHT_DOCS_DIR: /data/${FINSIGHT_DATA_SET:-live}/docs
       FINSIGHT_BACKUP_DIR: ${FINSIGHT_BACKUP_RECIPIENT:+/backups}
       FINSIGHT_BACKUP_COPY_DIR: ${FINSIGHT_BACKUP_COPY_FOLDER:+/backups-copy}
+      FINSIGHT_EMBEDDING_MODEL_DIR: ${FINSIGHT_CATEGORY_MODEL_FOLDER:+/models}
       FINSIGHT_BACKUP_RECIPIENT: ${FINSIGHT_BACKUP_RECIPIENT:-}
       FINSIGHT_BACKUP_KEEP: ${FINSIGHT_BACKUP_KEEP:-14}
       FINSIGHT_BACKUP_HOUR: ${FINSIGHT_BACKUP_HOUR:-2}
@@ -46,6 +47,12 @@ services:
       - type: bind
         source: ${FINSIGHT_BACKUP_COPY_FOLDER:-./backups}
         target: /backups-copy
+        bind: { create_host_path: false }
+      # Unused unless a category model folder is named; the API only reads it.
+      - type: bind
+        source: ${FINSIGHT_CATEGORY_MODEL_FOLDER:-./models}
+        target: /models
+        read_only: true
         bind: { create_host_path: false }
     tmpfs: ["/tmp:size=256M,noexec,nosuid,nodev,mode=1777"]
     networks: [internal]

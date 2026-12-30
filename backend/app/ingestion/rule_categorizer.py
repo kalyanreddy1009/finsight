@@ -1,8 +1,9 @@
 """Rule-based merchant and category matcher.
 
 Stages, in order: exact VPA, user descriptor alias, existing merchant regex/substring alias,
-library descriptor alias, fuzzy descriptor match. The user's own rules always outrank the bundled
-library. Only the first four can reach the auto-approve threshold.
+library descriptor alias, fuzzy descriptor match, then the category of a similar name (local model).
+The user's own rules always outrank the bundled library. Only the first four can reach the auto-approve
+threshold; a similar name only suggests a category for review and never sets the merchant.
 """
 
 import json
@@ -20,13 +21,14 @@ DESCRIPTOR_CONFIDENCE = 0.97
 ALIAS_CONFIDENCE = 0.96
 FUZZY_CONFIDENCE = 0.80
 FUZZY_MIN_RATIO = 0.85
+SIMILAR_CONFIDENCE = 0.75
 MAX_PATTERN_LENGTH = 200
 MAX_MATCH_TEXT_LENGTH = 200
 REGEX_PREFIX = "re:"
 # A quantified group such as (a+)+ can backtrack catastrophically; such patterns are never run.
 _QUANTIFIED_GROUP = re.compile(r"\)\s*[+*{]")
 
-Stage = Literal["VPA", "LIBRARY_ALIAS", "USER_ALIAS", "ALIAS", "FUZZY", "NONE"]
+Stage = Literal["VPA", "LIBRARY_ALIAS", "USER_ALIAS", "ALIAS", "FUZZY", "SIMILAR", "NONE"]
 
 
 @dataclass(frozen=True)
@@ -152,8 +154,13 @@ def categorize(
     extracted_vpa: str | None,
     direction: str,
     merchants: MerchantIndex | None = None,
+    suggestions: Mapping[str, str] | None = None,
 ) -> CategoryMatch:
-    """Match a row to a merchant/category; fall back to Uncategorized with confidence 0.0."""
+    """Match a row to a merchant/category; fall back to Uncategorized with confidence 0.0.
+
+    ``suggestions`` maps descriptor keys to merchant ids from the similarity model; it is used only
+    when every rule stage failed.
+    """
     index = load_merchants(conn) if merchants is None else merchants
     if extracted_vpa:
         vpa = extracted_vpa.lower()
@@ -174,4 +181,14 @@ def categorize(
     fuzzy = _fuzzy_alias(index, key) if key else None
     if fuzzy is not None:
         return _result(conn, index.by_id[fuzzy.merchant_id], direction, FUZZY_CONFIDENCE, "FUZZY")
+    suggested_id = suggestions.get(key) if suggestions and key else None
+    suggested = index.by_id.get(suggested_id) if suggested_id else None
+    category_id = _usable_category(conn, suggested["default_category_id"], direction) if suggested else None
+    if category_id is not None:
+        # The guessed merchant is not named: nobody can check it, and a later correction would teach it.
+        return CategoryMatch(None, category_id, SIMILAR_CONFIDENCE, "SIMILAR")
+    return uncategorized(direction)
+
+
+def uncategorized(direction: str) -> CategoryMatch:
     return CategoryMatch(None, _uncategorized_id(direction), 0.0, "NONE")

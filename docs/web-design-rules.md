@@ -16,8 +16,9 @@ These are deliberate. Each one overrides the HIG default for its topic.
   title-style capitals.
 - Dark only. There is one dark theme, set by `color-scheme: dark` in `tokens.css`. There is no light theme and no
   in-app switch.
-- The accent is not the primary button colour. FinSight blue marks selection, focus, links, today and data. The
-  primary button is a white pill.
+- The look is shared with k8scnvs, by owner decision (2026-12-30): cool near-black, faint mist, hairline edges, and pale
+  steel for the primary button, selection, links, today and data. The bright cyan (`--brand-accent`) belongs to the
+  logo and the home page scene only.
 - Glass is for the floating layer only. Content panels are translucent frames with no blur. Only chrome (the rail,
   the mobile tab bar, the wide-screen header, dialogs and menus) blurs what is behind it.
 - Privacy is not a tab. It is a quiet link beside Sign out. The app has five tabs.
@@ -31,15 +32,24 @@ These are deliberate. Each one overrides the HIG default for its topic.
 - In a deficit month the headline reads "short this month" with the amount, and no day is lit.
 - The runway is the one bold element. Everything around it stays quiet.
 
+## Home page and sign-in
+
+- The home page (`pages/welcome/`) is the front door: `/` until someone signs in, and always `/welcome`. Every line in
+  `content.ts` must stay true of the shipped app.
+- Its one bold element is the scene: glass slabs whose heights are the amounts of a made-up month (`example.ts`), with
+  the logo ring behind them. It is HTML, CSS and SVG only, and it moves once, on arrival.
+- Any other address asks for the password straight away. The logo on that screen leads to the home page.
+- Its pictures are real screens with made-up data. Retake them when the look changes.
+
 ## Colour and surfaces
 
 - Colours are custom properties named by role, defined only in `web/src/styles/tokens.css`. Components use token
   names. No raw hex, no `rgb()` and no colour without a token. One colour means one thing.
   `color.md › System colors`, `color.md › Best practices`
 - Do not copy the token table into components or docs. Look the value up in `tokens.css`.
-- Page: `--bg`, with a fixed, static ambient plane (`ambient.css`) of five colour fields under a scrim. It never
+- Page: `--bg`, with a fixed, static ambient plane (`ambient.css`) of five faint mist fields under a scrim. It never
   animates and takes no pointer events.
-- Glass frames: `--surface` is the panel fill. `--surface-2` is an inner well (`.inset`) or a row hover. `--surface-3`
+- Panels: `--surface` is the near-solid panel fill. `--surface-2` is an inner well (`.inset`) or a row hover. `--surface-3`
   is a track, a pressed row or a selected row. Edges use `--frame-edge`; the shadow is `--frame-shadow`.
 - Chrome: `--chrome-fill` with `--chrome-sheen`, `--chrome-edge`, `--chrome-specular` and `--chrome-filter`. Shadows:
   `--shadow-float` for chrome and `--shadow-panel` for dialogs.
@@ -48,20 +58,21 @@ These are deliberate. Each one overrides the HIG default for its topic.
 - Accent: `--accent` for selection, focus, links, today and the spending series. `--accent-strong` is the hover tint.
   `--accent-wash` is the selected fill. `--on-accent` is the text on an accent fill.
 - Primary button: `--primary-fill` with `--on-primary` text. Hover uses `--primary-hover`; press uses `--primary-pressed`.
-  The accent is not a button colour (`controls.css`).
+  It is the same steel as the accent (`controls.css`).
 - Status: `--positive` (income, saved), `--negative` (overspent, deficit, errors) and `--warning` (due soon). A status
   colour always comes with a word, a sign or an icon.
 - Spending is neutral (`--text`) with a minus sign. Income is `--positive` with a plus sign. Red means a problem only.
 - Category hues (`--cat-*`) tint chip glyphs and bar fills. Never body text.
 - Focus: a 2px `--text` outline with a 6px halo in `--surface-3`. Text fields use `--focus-ring`.
 - Spacing: `--s-1` (0.25rem) to `--s-8` (4rem). Component sizes (hit targets, icons, column widths) are rem literals.
-- Radius: panels `--r-panel` (20px). Controls `--r-control` (12px). Pills and chips `--r-chip`. Dialogs, the rail and
-  the runway use 28px.
+- Radius: panels `--r-panel` (12px). Fields `--r-control` (8px). Buttons `--r-button` (10px). Chips `--r-chip`. Dialogs,
+  the rail, the tab bar and the runway use `--r-float` (16px).
 - Padding: panels `--panel-pad` (1.5rem; 1.25rem below 48rem). Page gutter `--page-gutter` (2rem; 1rem below 48rem).
 
 ## Type
 
-- Faces: the platform stacks `--font-ui` and `--font-display` in `tokens.css`. No web font and no monospace face.
+- Faces: Geist, bundled in `web/src/assets/fonts` (SIL Open Font License) and never fetched from another site, with
+  the platform stacks behind it (`--font-ui`, `--font-display`). No monospace face.
   `typography.md › Specifications`
 - Figures (money, counts, dates in columns) use tabular, lining numerals: `.money`, `.num`, `.tabular` and `.amount`
   in `base.css`.
@@ -126,7 +137,7 @@ These are deliberate. Each one overrides the HIG default for its topic.
 
 ### Buttons
 
-- One primary button per view. `.btn-primary` is the white pill: `--primary-fill` with `--on-primary` text.
+- One primary button per view. `.btn-primary` is pale steel: `--primary-fill` with `--on-primary` text.
 - `.btn-secondary`: `--surface-3` with a `--control-edge` border. For a second action.
 - `.btn-plain`: no fill, accent text. For Close, Cancel, Clear conversation and Sign out.
 - `.btn-destructive`: quiet, `--negative` text. `.btn-destructive-primary` has the `--negative` fill and is for a
@@ -234,6 +245,16 @@ The Assistant tab (`pages/AssistantPage.tsx`, `pages/assistant/`) has a status c
   button and "Clear conversation" are disabled. The page is busy while either a chat or a summary runs.
 - When the AI is not ready, the chips and the question box are disabled.
 - A failed answer shows its message with "Try again".
+- The cloud review (`pages/assistant/CloudReviewCard.tsx`) is a card on the Assistant tab. It appears in one of two
+  states. Without a key it says how to set `FINSIGHT_CLOUD_AI_KEY` and has no button. With a key it has the line "Ask
+  <provider> to comment on rounded monthly totals. You see exactly what would be sent first." and a secondary button
+  "Review what would be sent".
+- The dialog (`CloudReviewDialog.tsx`, title "Review before sending") is a native dialog. Its focus starts on the
+  explanation, never on the send button. It names the provider and host and says nothing is sent until the owner presses
+  send. Its second privacy line says the totals are rounded to the nearest Rs 500, names what is left out, and carries
+  the provider's data note. "Show the exact request" reveals the body text exactly as the server sent it.
+- The send button reads "Send to <provider>" and is the only primary action. A failed or uncertain send says whether it
+  may already have been sent. Cancel stays available until a send starts.
 
 ## Brand
 

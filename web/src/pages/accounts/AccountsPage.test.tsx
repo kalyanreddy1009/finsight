@@ -17,6 +17,7 @@ vi.mock("../../api/accounts", () => ({
   listAccounts: vi.fn(),
   createAccount: vi.fn(),
   updateAccount: vi.fn(),
+  getOpeningBalance: vi.fn(() => Promise.resolve({ opening_balance_minor: 0, opening_date: null, editable: true })),
   getPdfPasswordStatus: vi.fn(),
   forgetPdfPassword: vi.fn(),
 }));
@@ -53,6 +54,7 @@ function account(
 ): Account {
   return {
     institution: null,
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     credit_limit_minor: null,
@@ -610,5 +612,18 @@ describe("edit, close and reopen", () => {
     await act(async () => finish.get("d2")?.({ ...second, is_active: true, version: 2 }));
 
     expect([isDisabled("Dormant Savings"), isDisabled("Spare Savings")]).toEqual([true, false]);
+  });
+});
+
+describe("investments link", () => {
+  it("leads from the accounts page to the investments screen", async () => {
+    vi.mocked(listAccounts).mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <AccountsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Investments" }).getAttribute("href")).toBe("/accounts/investments");
+    await screen.findByText("No accounts yet");
   });
 });

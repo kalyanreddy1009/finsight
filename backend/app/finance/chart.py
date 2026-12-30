@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 
 from app.database.session import transaction
+from app.ingestion.merchant_library import link_new_category
 
 _CATEGORY_LEDGER_CLASS = {"EXPENSE": "EXPENSE", "INCOME": "INCOME"}
 
@@ -83,7 +84,10 @@ def create_category(
     is_discretionary: bool = True,
     is_sensitive_private: bool = False,
 ) -> tuple[str, str]:
-    """Insert a category plus its backing ledger account; return (category_id, ledger_account_id)."""
+    """Insert a category plus its backing ledger account; return (category_id, ledger_account_id).
+
+    Bundled merchants meant for an EXPENSE category of this name take it as their default.
+    """
     ledger_class = _CATEGORY_LEDGER_CLASS.get(category_type)
     if ledger_class is None:
         raise ValueError("Only EXPENSE and INCOME categories are backed by a ledger account.")
@@ -113,6 +117,8 @@ def create_category(
                 int(is_sensitive_private),
             ),
         )
+        if category_type == "EXPENSE":
+            link_new_category(conn, category_id, name)
     return category_id, ledger_account_id
 
 

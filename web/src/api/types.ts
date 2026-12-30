@@ -54,6 +54,7 @@ export interface Account {
   account_class: AccountClass;
   account_subtype: UserAccountSubtype;
   institution: string | null;
+  account_last4: string | null;
   currency: string;
   opening_balance_minor: number | null;
   current_balance_minor: number;
@@ -230,6 +231,50 @@ export interface AiInsight {
 
 export interface AiInsightReply {
   insight: AiInsight;
+  model: string;
+  latency_ms: number;
+}
+
+// GET /ai/cloud/status
+export type CloudProvider = "gemini" | "openai";
+
+export interface CloudStatus {
+  enabled: boolean;
+  configured: boolean;
+  provider: CloudProvider;
+  provider_name: string;
+  model: string;
+  host: string;
+}
+
+// One month of what a cloud review would send. Amounts are whole rupees, not paise.
+export interface CloudMonth {
+  // "YYYY-MM"
+  period: string;
+  currency: "INR";
+  bucket_resolution_inr: number;
+  approximate_monthly_income_inr: number;
+  category_expenses_inr: Record<string, number>;
+}
+
+// POST /ai/cloud/preview-payload
+export interface CloudPreview {
+  provider: CloudProvider;
+  provider_name: string;
+  host: string;
+  model: string;
+  months: CloudMonth[];
+  // The exact JSON text that would be sent.
+  request_body: string;
+  payload_hash: string;
+  consent_token: string;
+  expires_at: string;
+}
+
+// POST /ai/cloud/analyze
+export interface CloudReviewReply {
+  insight: AiInsight;
+  provider_name: string;
   model: string;
   latency_ms: number;
 }

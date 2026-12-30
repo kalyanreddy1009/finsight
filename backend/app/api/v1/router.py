@@ -4,6 +4,7 @@ from app.api.deps import enforce_rate_limit
 from app.api.v1 import (
     accounts,
     ai,
+    ai_cloud,
     auth,
     backups,
     budgets,
@@ -19,6 +20,7 @@ from app.api.v1 import (
     statements,
     tax,
     transactions,
+    wealth,
 )
 
 api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(enforce_rate_limit)])
@@ -39,6 +41,8 @@ for module in (
     tax,
     insights,
     ai,
+    ai_cloud,
     backups,
+    wealth,
 ):
     api_router.include_router(module.router)

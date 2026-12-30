@@ -24,6 +24,7 @@ function account(overrides: Partial<Account>): Account {
     account_class: "ASSET",
     account_subtype: "BANK_SAVINGS",
     institution: "HDFC",
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     current_balance_minor: 0,

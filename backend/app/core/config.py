@@ -1,10 +1,14 @@
 """Application settings, read from FINSIGHT_* environment variables."""
 
+import re
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The model name goes into a request URL.
+_CLOUD_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
 class Settings(BaseSettings):
@@ -13,7 +17,11 @@ class Settings(BaseSettings):
     db_path: str = "finsight.db"
     db_driver: Literal["sqlite", "sqlcipher"] = "sqlite"
     db_key: SecretStr | None = None
+    # Optional cloud AI monthly review. Off unless enabled here, and each send needs the owner's approval.
     cloud_ai_enabled: bool = False
+    cloud_ai_provider: Literal["gemini", "openai"] = "gemini"
+    cloud_ai_model: str | None = None
+    cloud_ai_key: SecretStr | None = None
     # Local-only AI assistant (Ollama). The host must be loopback; anything else is refused.
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "finsight-sft:2b"
@@ -39,6 +47,23 @@ class Settings(BaseSettings):
     backup_keep: int = Field(default=14, ge=1)
     # Local hour after which the nightly backup is due.
     backup_hour: int = Field(default=2, ge=0, le=23)
+    # Folder with the all-MiniLM-L6-v2 files for merchant suggestions. Empty = off.
+    embedding_model_dir: str = ""
+
+    @field_validator("cloud_ai_model")
+    @classmethod
+    def _model_is_safe_in_a_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not _CLOUD_MODEL.fullmatch(value):
+            raise ValueError("must be 1 to 100 letters, digits, dots, dashes or underscores")
+        return value
+
+    @field_validator("cloud_ai_key")
+    @classmethod
+    def _blank_key_is_no_key(cls, value: SecretStr | None) -> SecretStr | None:
+        key = value.get_secret_value().strip() if value else ""
+        return SecretStr(key) if key else None
 
 
 @lru_cache

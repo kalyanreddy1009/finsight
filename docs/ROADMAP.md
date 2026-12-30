@@ -78,6 +78,32 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   of the same bank already has is refused at upload and at commit.
   An uploaded statement can be discarded until it is committed.
 
+## M4: wealth (in progress)
+
+- M4.1 Account edits: type within its family, last four digits and opening balance, with the locks described in
+  `docs/USER_GUIDE.md`. Done.
+- M4.2 Holdings and cash flows (`investment_holdings`, `holding_cashflows`, migration 0020), the `/wealth` routes and the
+  investments screen. Done. Prices are typed in or come from a statement.
+- M4.3 Portfolio: totals, allocation, gain where a cost is added, yearly return (XIRR) with the reason when it is not
+  shown, and "Use the holdings value" to post one value update. Done.
+- M4.4 CAS import of detailed CAMS or KFintech statements with selectable text, with a check step before the import.
+  Done, written from an assumed layout. Not confirmed against a real file.
+
+Left: a real CAS to test the reader against (SPEC-5.4.2, SPEC-13.3.7); NSDL and CDSL statements (SPEC-2.1.7); the
+net-worth history in the `/wealth/portfolio` response (it is served by `/net-worth`); and the sale and dividend
+assumption in the CAS reader, which is unconfirmed (see `docs/USER_GUIDE.md`, Limits).
+
+## M5: AI expansion (in progress)
+
+- M5.1 Optional cloud review with consent: built and off by default. Gemini and OpenAI, a preview of the exact request,
+  a ten-minute approval for that request and device, audit rows, and a saved result (SPEC-1.3.1, SPEC-1.3.2, SPEC-5.12.3,
+  SPEC-9.2.2 to SPEC-9.2.4, SPEC-10.1.14, SPEC-11.13). Partial: never tried with a real key or provider; chat does not use
+  it; private income is left out; no coaching (SPEC-3.1.11, SPEC-9.1.3).
+- M5.2 Built, off by default: similar shop names from a local all-MiniLM-L6-v2 copy at 0.82 similarity. It suggests only
+  the category, for rows no rule matched, and a person confirms it. The model files are fetched by hand and checked by
+  SHA-256 (SPEC-3.1.7, SPEC-5.6.2, SPEC-7.1.13). Partial: not checked with real statements; the real-model test runs only
+  when `FINSIGHT_TEST_EMBEDDING_MODEL_DIR` is set.
+
 ## M6: web completeness and design polish (done)
 
 - M6.1 Sentence case for every button, title and label.
@@ -89,7 +115,10 @@ Acceptance: the backend suite passes; the hash tests pin the prompt and specs; t
   exist (SPEC-10.1.15). The assistant refuses models with Ollama's cloud names.
 - M6.5 `docs/web-design-rules.md` rewritten from the shipped design. The colours that differ from ui-v3-spec.md stay.
 
-Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5) and receipts (SPEC-10.1.7).
+Done after 1.0.0: a picture of a text PDF row that does not balance (SPEC-10.1.5, SPEC-2.2.3), with its own reader queue.
+It is not checked with real bank statements.
+
+Still open: receipts (SPEC-10.1.7).
 
 ## M7: operations and security (in progress)
 
@@ -109,9 +138,9 @@ Still open: a cropped picture of a PDF row that does not balance (SPEC-10.1.5) a
   Resource caps are set per container (SPEC-3.2.1 partial: no `.wslconfig`).
 
 Still open:
-- Caddy with Tailscale HTTPS (SPEC-3.1.12, SPEC-4.2.1). Caddy serves the web build over plain HTTP on this PC. Sign-in
-  cookies need HTTPS on any address other than localhost, so other devices cannot be used yet.
-- CI: the test and lint suites run on every change.
+- Tailscale HTTPS for phones and other devices (SPEC-3.1.12, SPEC-4.2.1). The steps are in `docs/DOCKER.md` and use
+  `tailscale serve`. They have not been tried with FinSight or on a real phone. Caddy itself serves plain HTTP on this PC.
+- Done after 1.0.0: CI. The test and lint suites run on every push (`.github/workflows/tests.yml`).
 - The release workflow: building and publishing the images (RELEASING in M8).
 - The PDF reader in its own container, without network or file access (SPEC-12.1.3, SPEC-4.1.3).
 - Running the PDF tests on Linux, where the memory limit is address space.
@@ -129,8 +158,8 @@ a screen, a reversal counts in the month of the mistake, and both version files 
 
 ## 1.0.0 (2026-12-27)
 
-The first release holds M1 to M3, M6 and M8, and the finished parts of M7. Left for later versions: investments (M4),
-the wider AI features (M5), and the items marked still open under M6 and M7.
+The first release holds M1 to M3, M6 and M8, and the finished parts of M7. Left for later versions: investments (M4,
+in progress, see above), the wider AI features (M5), and the items marked still open under M6 and M7.
 
 ## M2 to M8
 

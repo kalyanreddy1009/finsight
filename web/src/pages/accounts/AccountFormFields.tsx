@@ -1,22 +1,34 @@
 import type { UserAccountSubtype } from "../../api/types";
 import { Field } from "../../components/Field";
-import { ACCOUNT_SUBTYPES, SUBTYPE_LABELS, isCardSubtype, isLiabilitySubtype, isUserAccountSubtype } from "./accountOptions";
+import {
+  ACCOUNT_SUBTYPES,
+  SUBTYPE_LABELS,
+  editableSubtypeOptions,
+  isBankSubtype,
+  isCardSubtype,
+  isLiabilitySubtype,
+  isUserAccountSubtype,
+} from "./accountOptions";
 import type { AccountFormErrors, AccountFormValues, AccountTextField } from "./accountForm";
 import { SelectField } from "../../components/SelectField";
+import { OpeningBalanceFields, type OpeningBalanceView } from "./OpeningBalanceFields";
 
 interface AccountFormFieldsProps {
   values: AccountFormValues;
   errors: AccountFormErrors;
   saving: boolean;
-  // Edit mode hides the type and opening balance, which cannot change after an account is added.
+  // Edit mode shows the type where it can change, the last four digits and the opening balance.
   editing?: boolean;
+  // The edit form's opening balance. Not given in the add form, which takes the balance as an opening entry.
+  opening?: { view: OpeningBalanceView; onRetry: () => void };
   onText: (key: AccountTextField, value: string) => void;
   onSubtype: (subtype: UserAccountSubtype) => void;
 }
 
-export function AccountFormFields({ values, errors, saving, editing = false, onText, onSubtype }: AccountFormFieldsProps) {
+export function AccountFormFields({ values, errors, saving, editing = false, opening, onText, onSubtype }: AccountFormFieldsProps) {
   const isCard = isCardSubtype(values.subtype);
   const owedLabel = isLiabilitySubtype(values.subtype) ? "Amount currently owed" : "Opening balance";
+  const typeOptions = editing ? editableSubtypeOptions(values.subtype) : ACCOUNT_SUBTYPES;
   return (
     <>
       <Field
@@ -29,7 +41,9 @@ export function AccountFormFields({ values, errors, saving, editing = false, onT
         error={errors.name}
         onChange={(event) => onText("name", event.target.value)}
       />
-      {editing ? null : (
+      {editing && isCard ? (
+        <p className="field-hint">A credit card's type cannot be changed.</p>
+      ) : (
         <SelectField
           id="account-type"
           label="Account type"
@@ -42,7 +56,7 @@ export function AccountFormFields({ values, errors, saving, editing = false, onT
             }
           }}
         >
-          {ACCOUNT_SUBTYPES.map((subtype) => (
+          {typeOptions.map((subtype) => (
             <option key={subtype} value={subtype}>
               {SUBTYPE_LABELS[subtype]}
             </option>
@@ -59,6 +73,19 @@ export function AccountFormFields({ values, errors, saving, editing = false, onT
         error={errors.institution}
         onChange={(event) => onText("institution", event.target.value)}
       />
+      {editing && isBankSubtype(values.subtype) ? (
+        <Field
+          id="account-last4"
+          label="Last four digits"
+          hint="Optional. Used to match your statements."
+          inputMode="numeric"
+          maxLength={4}
+          value={values.last4}
+          disabled={saving}
+          error={errors.last4}
+          onChange={(event) => onText("last4", event.target.value)}
+        />
+      ) : null}
       {isCard ? (
         <>
           <Field
@@ -93,7 +120,19 @@ export function AccountFormFields({ values, errors, saving, editing = false, onT
           />
         </>
       ) : null}
-      {editing ? null : (
+      {editing ? (
+        opening ? (
+          <OpeningBalanceFields
+            view={opening.view}
+            values={values}
+            errors={errors}
+            saving={saving}
+            owedLabel={owedLabel}
+            onText={onText}
+            onRetry={opening.onRetry}
+          />
+        ) : null
+      ) : (
         <>
           <Field
             id="account-opening-balance"
@@ -117,9 +156,6 @@ export function AccountFormFields({ values, errors, saving, editing = false, onT
           />
         </>
       )}
-      {editing ? (
-        <p className="field-hint">The account type and opening balance cannot be changed after an account is added.</p>
-      ) : null}
     </>
   );
 }

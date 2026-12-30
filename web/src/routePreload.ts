@@ -1,6 +1,7 @@
 // Route chunks for the lazy pages. App.tsx uses these same functions, so a preload and the real navigation share one import.
 export const loadTransactionsPage = () => import("./pages/transactions/TransactionsPage");
 export const loadAccountsPage = () => import("./pages/accounts/AccountsPage");
+export const loadInvestmentsPage = () => import("./pages/investments/InvestmentsPage");
 export const loadPlanPage = () => import("./pages/plan/PlanPage");
 export const loadAssistantPage = () => import("./pages/AssistantPage");
 export const loadPrivacyPage = () => import("./pages/privacy/PrivacyPage");
@@ -8,6 +9,7 @@ export const loadPrivacyPage = () => import("./pages/privacy/PrivacyPage");
 const preloaders = new Map<string, () => Promise<unknown>>([
   ["/transactions", loadTransactionsPage],
   ["/accounts", loadAccountsPage],
+  ["/accounts/investments", loadInvestmentsPage],
   ["/plan", loadPlanPage],
   ["/assistant", loadAssistantPage],
   ["/privacy", loadPrivacyPage],

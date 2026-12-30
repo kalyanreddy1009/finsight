@@ -6,7 +6,7 @@ Pure logic: no database access and no PDF library imports.
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 CLEAN_DESCRIPTION_KEY_LENGTH = 24
@@ -24,6 +24,8 @@ class RawParsedRow:
     debit_minor: int
     credit_minor: int
     stated_running_balance_minor: int | None
+    # Top and bottom of the printed row in points; known only inside the PDF worker.
+    band: tuple[float, float] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

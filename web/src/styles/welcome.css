@@ -1,0 +1,572 @@
+/* The home page (pages/welcome). The same steel, mist and type as the app. One bold thing, the slabs; the rest is quiet. */
+
+.wl {
+  --wl-page: 76rem;
+  --wl-gutter: clamp(1.25rem, 5vw, 4rem);
+  overflow-x: clip;
+}
+
+.wl h1,
+.wl h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 560;
+  letter-spacing: -0.038em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+
+.wl h1 {
+  font-size: clamp(2.75rem, 5.6vw, 5rem);
+}
+
+.wl h2 {
+  max-width: 18ch;
+  font-size: clamp(2rem, 3.8vw, 3.25rem);
+}
+
+.wl h3,
+.wl dt {
+  margin: 0;
+  font-size: 1.1875rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.wl p,
+.wl dd {
+  color: var(--text-2);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* Header: floating glass, like the app's own navigation. */
+.wl-header {
+  position: fixed;
+  z-index: 30;
+  inset: calc(0.75rem + env(safe-area-inset-top)) var(--wl-gutter) auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  max-width: var(--wl-page);
+  margin-inline: auto;
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  border-radius: var(--r-float);
+}
+
+.wl-header nav {
+  display: flex;
+  gap: var(--s-1);
+  margin-inline-start: auto;
+}
+
+.wl-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: var(--s-3);
+  border-radius: var(--r-control);
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+/* Opening scene. */
+.wl-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  max-width: calc(var(--wl-page) + 2 * var(--wl-gutter));
+  min-height: max(40rem, 100vh);
+  min-height: max(40rem, 100svh);
+  margin-inline: auto;
+  padding: 6.5rem var(--wl-gutter) 5rem;
+}
+
+.wl-hero-copy {
+  width: min(33rem, 42%);
+}
+
+.wl-hero-copy p {
+  margin-top: var(--s-5);
+  font-size: 1.1875rem;
+}
+
+.wl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-6);
+}
+
+.wl-actions .btn,
+.wl-closing .btn {
+  min-height: 3rem;
+}
+
+.wl-scene {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  margin: 0;
+}
+
+.wl-scene-art {
+  --ground: 23%;
+  position: absolute;
+  inset: 0 var(--wl-gutter) 0 48%;
+}
+
+/* Masks use an opaque token: only its alpha matters. The mist behind the slabs, and the plain they stand on. Both run past the column to the edges of the window. */
+.wl-scene-art::before,
+.wl-scene-art::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset-inline: -100vw;
+}
+
+.wl-scene-art::before {
+  inset-block: 0 var(--ground);
+  background:
+    linear-gradient(to top, color-mix(in srgb, var(--accent) 16%, transparent), transparent 26%),
+    radial-gradient(ellipse 46vw 88% at 50% 100%, color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent 18%, var(--bg) 52%);
+  mask-image: linear-gradient(90deg, transparent 18%, var(--bg) 52%);
+}
+
+.wl-scene-art::after {
+  height: var(--ground);
+  bottom: 0;
+  background:
+    radial-gradient(ellipse 40vw 85% at 50% 0%, color-mix(in srgb, var(--accent) 26%, transparent), transparent),
+    linear-gradient(color-mix(in srgb, var(--bg) 60%, transparent), transparent);
+}
+
+.wl-ring {
+  position: absolute;
+  z-index: -1;
+  bottom: calc(var(--ground) - 4%);
+  left: 50%;
+  width: min(118%, 44rem);
+  color: color-mix(in srgb, var(--accent-strong) 70%, transparent);
+  transform: translateX(-50%);
+  -webkit-mask-image: linear-gradient(200deg, var(--bg) 20%, transparent 78%);
+  mask-image: linear-gradient(200deg, var(--bg) 20%, transparent 78%);
+}
+
+.wl-ring .brand-mark-ring,
+.wl-ring .brand-mark-line {
+  fill: none;
+  stroke-width: 0.16;
+}
+
+.wl-ring .brand-mark-spark {
+  r: 0.62px;
+  filter: drop-shadow(0 0 0.8px var(--brand-accent)) drop-shadow(0 0 2.6px var(--brand-accent));
+}
+
+.wl-slabs {
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--ground);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+  gap: clamp(0.375rem, 1.1vw, 1.125rem);
+  height: 48%;
+}
+
+.wl-slab {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+}
+
+.wl .wl-slab-label {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--s-2);
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  animation: wl-appear 500ms var(--ease-out) calc(300ms + var(--slab-index) * 90ms) backwards;
+}
+
+.wl-slab-label strong {
+  color: var(--text);
+  font-size: clamp(0.8125rem, 1.25vw, 1.0625rem);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A slab of dark glass: a lit left edge, rows of a statement etched into the face, a side turned away from the light
+   (::before) and a reflection on the wet ground (::after). */
+.wl-slab-glass {
+  --face: var(--accent);
+  --depth: clamp(0.375rem, 1vw, 0.875rem);
+  position: relative;
+  flex: none;
+  height: calc(var(--slab-height) * 82%);
+  margin-inline-end: var(--depth);
+  background:
+    linear-gradient(to top, color-mix(in srgb, var(--face) 30%, transparent), transparent 9rem),
+    repeating-linear-gradient(transparent 0 0.6875rem, color-mix(in srgb, var(--face) 26%, transparent) 0.6875rem 0.75rem) 0.875rem 0.625rem / 56% calc(100% - 1.25rem) no-repeat,
+    linear-gradient(104deg, color-mix(in srgb, var(--face) 34%, var(--bg)), color-mix(in srgb, var(--face) 12%, var(--bg)) 70%);
+  border-inline-start: 2px solid var(--accent-strong);
+  box-shadow: -0.375rem 0 1.5rem -0.25rem color-mix(in srgb, var(--accent-strong) 45%, transparent);
+  transform-origin: bottom;
+  animation: wl-rise 700ms var(--ease-out) calc(var(--slab-index) * 90ms) backwards;
+}
+
+.wl-slab-glass::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  width: var(--depth);
+  background: linear-gradient(color-mix(in srgb, var(--face) 42%, var(--bg)), color-mix(in srgb, var(--face) 24%, var(--bg)));
+  clip-path: polygon(0 0, 100% 0.5rem, 100% 100%, 0 100%);
+}
+
+.wl-slab-glass::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  inset-inline: -2px calc(-1 * var(--depth));
+  height: min(100%, 7rem);
+  background: linear-gradient(color-mix(in srgb, var(--face) 34%, transparent), transparent);
+  border-inline-start: 2px solid color-mix(in srgb, var(--accent-strong) 30%, transparent);
+  -webkit-mask-image: linear-gradient(var(--bg), transparent);
+  mask-image: linear-gradient(var(--bg), transparent);
+}
+
+.wl-slab.is-result .wl-slab-glass {
+  --face: var(--brand-accent);
+  background: linear-gradient(104deg, var(--brand-accent), color-mix(in srgb, var(--brand-accent) 58%, var(--bg)));
+  border-color: var(--text);
+  box-shadow: 0 0 5rem color-mix(in srgb, var(--brand-accent) 50%, transparent);
+}
+
+.wl-slab.is-result .wl-slab-label strong {
+  color: var(--brand-accent);
+}
+
+.wl .wl-scene-note {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% - var(--ground) + 4.75rem);
+  font-size: 0.875rem;
+  text-align: end;
+}
+
+.wl-scene-note strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@keyframes wl-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes wl-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Sections. */
+.wl-section {
+  max-width: calc(var(--wl-page) + 2 * var(--wl-gutter));
+  margin-inline: auto;
+  padding: clamp(4rem, 9vw, 8rem) var(--wl-gutter) 0;
+  scroll-margin-top: 1rem;
+}
+
+.wl-screen {
+  display: grid;
+  grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  margin: clamp(2.5rem, 5vw, 4.5rem) 0 0;
+}
+
+.wl-screen:nth-of-type(even) {
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+}
+
+.wl-screen:nth-of-type(even) .wl-window {
+  order: 1;
+}
+
+.wl-window {
+  padding: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--frame-edge);
+  border-radius: var(--r-float);
+  box-shadow: var(--shadow-panel);
+}
+
+.wl-window img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--r-control);
+}
+
+.wl-screen figcaption p {
+  margin-top: var(--s-2);
+  font-size: 1.0625rem;
+}
+
+.wl-section > .caption {
+  margin-top: var(--s-5);
+}
+
+.wl-also,
+.wl-privacy {
+  display: grid;
+  margin: clamp(2rem, 4vw, 3.5rem) 0 0;
+}
+
+.wl-also {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-6) clamp(1.5rem, 4vw, 4rem);
+}
+
+.wl-also > div {
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--frame-edge);
+}
+
+.wl dd {
+  margin-top: var(--s-2);
+}
+
+/* Four panes side by side, standing like the slabs. */
+.wl-privacy {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+
+.wl-privacy > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--s-7);
+  min-height: 17rem;
+  padding: var(--s-5);
+  background: linear-gradient(104deg, color-mix(in srgb, var(--accent) 17%, var(--bg)), color-mix(in srgb, var(--accent) 6%, var(--bg)) 70%);
+  border: 1px solid var(--frame-edge);
+  border-inline-start: 2px solid var(--accent);
+}
+
+.wl-questions {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: var(--s-6) clamp(1.5rem, 4vw, 4rem);
+}
+
+.wl-questions .panel {
+  gap: 0;
+  padding-block: var(--s-2);
+}
+
+.wl-questions details + details {
+  border-top: 1px solid var(--line);
+}
+
+.wl-questions summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  min-height: 3.5rem;
+  padding: var(--s-3) 0;
+  font-size: 1rem;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.wl-questions summary::-webkit-details-marker {
+  display: none;
+}
+
+.wl-questions summary::after {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: var(--s-1);
+  border: solid var(--text-3);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.wl-questions details[open] summary::after {
+  transform: rotate(-135deg);
+}
+
+.wl-questions details p {
+  max-width: 60ch;
+  padding-bottom: var(--s-5);
+}
+
+.wl-closing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-4);
+  padding-block: clamp(6rem, 13vw, 11rem);
+  text-align: center;
+}
+
+.wl-closing p {
+  font-size: 1.1875rem;
+}
+
+.wl-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-6);
+  padding: var(--s-4) max(var(--wl-gutter), (100% - var(--wl-page)) / 2) calc(var(--s-5) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+
+.wl-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-5);
+}
+
+.wl-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+@media (hover: hover) {
+  .wl-header nav a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+/* Words above, slabs below. */
+@media (max-width: 60rem) {
+  .wl-hero {
+    align-items: flex-start;
+    min-height: 0;
+    padding-bottom: 31rem;
+  }
+
+  .wl-hero-copy {
+    width: min(36rem, 100%);
+  }
+
+  .wl-scene-art {
+    --ground: 7.5rem;
+    inset: auto var(--wl-gutter) 0;
+    height: 30rem;
+  }
+
+  .wl-slabs {
+    height: 17rem;
+  }
+
+  .wl-ring {
+    bottom: 5rem;
+    width: min(108%, 26rem);
+  }
+
+  .wl-scene-art::before,
+  .wl-scene-art::after {
+    background-size: 100% 100%;
+  }
+
+  .wl-screen,
+  .wl-screen:nth-of-type(even),
+  .wl-questions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wl-screen:nth-of-type(even) .wl-window {
+    order: 0;
+  }
+
+  .wl-also,
+  .wl-privacy {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wl-privacy > div {
+    min-height: 0;
+    gap: var(--s-5);
+  }
+}
+
+@media (max-width: 40rem) {
+  /* Part of the page here, so it can wrap and push the title down when text is very large. */
+  .wl-header {
+    position: relative;
+    inset: auto;
+    flex-wrap: wrap;
+    margin: calc(0.75rem + env(safe-area-inset-top)) var(--wl-gutter) 0;
+  }
+
+  .wl-hero {
+    padding-top: var(--s-6);
+  }
+
+  /* The labels sit closer to the lit slab here, so its glow stays tighter. */
+  .wl-slab.is-result .wl-slab-glass {
+    box-shadow: 0 1rem 2rem color-mix(in srgb, var(--brand-accent) 28%, transparent);
+  }
+
+  .wl-header nav {
+    display: none;
+  }
+
+  .wl-header .btn {
+    margin-inline-start: auto;
+    padding-inline: var(--s-4);
+  }
+
+  .wl-also,
+  .wl-privacy {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wl .wl-slab-label,
+  .wl-slab-label strong {
+    font-size: min(0.75rem, 3.1vw);
+  }
+
+  .wl .wl-scene-note {
+    text-align: start;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .wl-ring {
+    display: none;
+  }
+
+  .wl-slab-glass {
+    border: 2px solid var(--text);
+  }
+}
+
+/* On the narrowest phones the ring passes behind a label, so it steps back. */
+@media (max-width: 24rem) {
+  .wl-ring path {
+    opacity: 0.45;
+  }
+}

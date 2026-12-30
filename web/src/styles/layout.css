@@ -67,7 +67,7 @@
 }
 
 .brand-mark-spark {
-  fill: var(--accent);
+  fill: var(--brand-accent);
 }
 
 .brand-word {
@@ -79,7 +79,7 @@
 }
 
 .brand-word-accent {
-  color: var(--accent);
+  color: var(--brand-accent);
 }
 
 /* ---- Below 48rem: slim static header (brand and Sign Out), frosted tab bar at the bottom. ---- */
@@ -143,7 +143,7 @@
 }
 
 .privacy-link[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--accent-wash);
   color: var(--accent);
   font-weight: 600;
 }
@@ -171,7 +171,7 @@
   min-height: 4rem;
   padding: var(--s-1);
   border: 1px solid var(--chrome-edge);
-  border-radius: 999px;
+  border-radius: var(--r-float);
   background-image: var(--chrome-sheen, none);
   box-shadow: inset 0 1px 0 var(--chrome-specular, transparent), var(--shadow-float);
 }
@@ -196,7 +196,7 @@
   min-height: 3.25rem;
   min-width: 2.75rem;
   padding: var(--s-1) 0;
-  border-radius: 999px;
+  border-radius: var(--r-button);
   color: var(--text-2);
   font-size: 0.6875rem;
   line-height: 0.875rem;
@@ -222,7 +222,7 @@
 }
 
 .primary-nav-link[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--accent-wash);
   color: var(--accent);
   font-weight: 600;
 }
@@ -313,7 +313,7 @@
     gap: var(--s-4);
     padding: var(--s-5) var(--s-3) var(--s-4);
     border: 1px solid var(--chrome-edge);
-    border-radius: 28px;
+    border-radius: var(--r-float);
     background-color: var(--chrome-fill);
     background-image: var(--chrome-sheen, none);
     box-shadow: inset 0 1px 0 var(--chrome-specular, transparent), var(--shadow-float);
@@ -366,16 +366,27 @@
   }
 
   .primary-nav-link {
-    border-radius: 14px;
+    border-radius: var(--r-button);
   }
 
   .primary-nav-link[aria-current="page"] {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--accent-wash);
     color: var(--text);
   }
 
   .primary-nav-link[aria-current="page"] .primary-nav-icon {
     color: var(--accent);
+  }
+
+  /* The lit edge of the current page, like the edge of a glass slab. */
+  .primary-nav-link[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0.625rem;
+    inset-inline-start: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
   }
 
   .header-foot {
@@ -392,11 +403,11 @@
 
   .privacy-link {
     width: 100%;
-    border-radius: 14px;
+    border-radius: var(--r-button);
   }
 
   .privacy-link[aria-current="page"] {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--accent-wash);
     color: var(--text);
   }
 

@@ -3,6 +3,8 @@
 The reply comes from a process that has just read an untrusted file, so it is checked field by field.
 """
 
+import base64
+import binascii
 import json
 import re
 from collections.abc import Callable
@@ -11,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from app.ingestion.base_parser import ParsedStatement, StatementParseError
+from app.ingestion.cas.models import CasFlow, CasScheme, CasStatement
 from app.ingestion.csv_parser import MAX_DATA_ROWS
 from app.ingestion.normalizer import RawParsedRow
 
@@ -21,9 +24,18 @@ MAX_MINOR = 10**15
 MAX_DESCRIPTION_CHARS = 20_000
 MAX_FIELD_CHARS = 128
 MAX_ERROR_CHARS = 300
+MAX_SCHEMES = 500
+MAX_NAME_CHARS = 200
+CAS_KINDS = frozenset({"BUY", "SELL", "DIVIDEND_PAYOUT", "DIVIDEND_REINVEST"})
+MAX_UNITS_MICRO = 10**17
+MAX_NAV_MICRO = 10**15
+MAX_PICTURE_BYTES = 2 * 1024 * 1024
+MAX_PICTURE_SIDE = 1600
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
-_ERROR = re.compile(r"(PDF_[A-Z_]+|NO_PARSER): [^\r\n]*")
+_ERROR = re.compile(r"(PDF_[A-Z_]+|CAS_[A-Z_]+|NO_PARSER): [^\r\n]*")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_FOLIO = re.compile(r"[0-9A-Za-z]+(/[0-9A-Za-z]+)?")
 
 
 class BadReplyError(StatementParseError):
@@ -34,6 +46,15 @@ class BadReplyError(StatementParseError):
 
 
 @dataclass(frozen=True)
+class RowSpot:
+    """The printed row a picture is drawn of: its index, page and the balance the statement prints for it."""
+
+    row_index: int
+    page_number: int
+    stated_balance_minor: int
+
+
+@dataclass(frozen=True)
 class ReadRequest:
     """``password_is_saved`` without a password means the saved one could not be decrypted."""
 
@@ -41,6 +62,7 @@ class ReadRequest:
     filename: str
     password: str | None = field(repr=False)
     password_is_saved: bool
+    row: RowSpot | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +77,7 @@ def encode_request(request: ReadRequest) -> bytes:
         "filename": request.filename,
         "password": request.password,
         "password_is_saved": request.password_is_saved,
+        "row": None if request.row is None else asdict(request.row),
     }
     return json.dumps(header).encode("ascii") + b"\n" + request.content
 
@@ -62,12 +85,21 @@ def encode_request(request: ReadRequest) -> bytes:
 def decode_request(data: bytes) -> ReadRequest:
     line, _, content = data.partition(b"\n")
     header = json.loads(line)
-    return ReadRequest(content, header["filename"], header["password"], header["password_is_saved"])
+    row = None if header["row"] is None else RowSpot(**header["row"])
+    return ReadRequest(content, header["filename"], header["password"], header["password_is_saved"], row)
 
 
 def encode_result(result: ReadResult) -> bytes:
-    body = {"parsed": asdict(result.parsed), "was_locked": result.was_locked}
+    parsed = asdict(result.parsed)
+    # The printed band is for drawing pictures only; the text reply keeps its format.
+    parsed["rows"] = [{key: value for key, value in row.items() if key != "band"} for row in parsed["rows"]]
+    body = {"parsed": parsed, "was_locked": result.was_locked}
     return json.dumps({"result": body}, default=date.isoformat).encode("ascii")
+
+
+def encode_picture_result(png: bytes) -> bytes:
+    body = {"png": base64.b64encode(png).decode("ascii")}
+    return json.dumps({"result": body}).encode("ascii")
 
 
 def encode_error(detail: str) -> bytes:
@@ -173,8 +205,8 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def decode_reply(data: bytes) -> ReadResult:
-    """The result, or StatementParseError: the worker's refusal, or BadReplyError."""
+def _result_of(data: bytes) -> Any:
+    """The result object, or StatementParseError: the worker's refusal, or BadReplyError."""
     try:
         message = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError):
@@ -185,4 +217,84 @@ def decode_reply(data: bytes) -> ReadResult:
         _require(_ERROR.fullmatch(detail) is not None)
         raise StatementParseError(detail)
     _require("result" in message)
-    return ReadResult(**_object(message["result"], _RESULT_CHECKS))
+    return message["result"]
+
+
+def decode_reply(data: bytes) -> ReadResult:
+    return ReadResult(**_object(_result_of(data), _RESULT_CHECKS))
+
+
+def _png(value: Any) -> bytes:
+    _require(isinstance(value, str) and len(value) <= (MAX_PICTURE_BYTES + 2) // 3 * 4)
+    try:
+        png = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise BadReplyError() from None
+    _require(len(png) <= MAX_PICTURE_BYTES and png.startswith(_PNG_SIGNATURE) and len(png) >= 24)
+    _require(png[12:16] == b"IHDR")
+    for start in (16, 20):
+        _require(1 <= int.from_bytes(png[start : start + 4], "big") <= MAX_PICTURE_SIDE)
+    return png
+
+
+def decode_picture_reply(data: bytes) -> bytes:
+    return _object(_result_of(data), {"png": _png})["png"]
+
+
+def _list(value: Any, limit: int, checks: dict[str, Callable[[Any], Any]], build: Callable) -> tuple:
+    _require(isinstance(value, list) and len(value) <= limit)
+    return tuple(build(**_object(item, checks)) for item in value)
+
+
+def _cas_kind(value: Any) -> str:
+    _require(isinstance(value, str) and value in CAS_KINDS)
+    return value
+
+
+def _cas_name(value: Any) -> str:
+    name = _text(value, MAX_NAME_CHARS)
+    _require(bool(name.strip()))
+    return name
+
+
+def _folio(value: Any) -> str:
+    folio = _text(value, 64)
+    _require(_FOLIO.fullmatch(folio) is not None)
+    return folio
+
+
+_FLOW_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "flow_date": _date,
+    "kind": _cas_kind,
+    "amount_minor": lambda v: _integer(v, 1),
+    "units_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "balance_micro": lambda v: _integer(v, -MAX_UNITS_MICRO, MAX_UNITS_MICRO),
+}
+_SCHEME_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "name": _cas_name,
+    "isin": _optional_text,
+    "folio": _folio,
+    "opening_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "closing_micro": lambda v: _integer(v, 0, MAX_UNITS_MICRO),
+    "nav_micro": lambda v: _integer(v, 0, MAX_NAV_MICRO),
+    "nav_date": _date,
+    "cost_minor": lambda v: _integer(v, 0),
+    "flows": lambda v: _list(v, MAX_ROWS, _FLOW_CHECKS, CasFlow),
+    "reversed_flows": lambda v: _list(v, MAX_ROWS, _FLOW_CHECKS, CasFlow),
+}
+_CAS_CHECKS: dict[str, Callable[[Any], Any]] = {
+    "period_start": _date,
+    "period_end": _date,
+    "schemes": lambda v: _list(v, MAX_SCHEMES, _SCHEME_CHECKS, CasScheme),
+}
+
+
+def encode_cas_result(statement: CasStatement) -> bytes:
+    return json.dumps({"result": asdict(statement)}, default=date.isoformat).encode("ascii")
+
+
+def decode_cas_reply(data: bytes) -> CasStatement:
+    statement = CasStatement(**_object(_result_of(data), _CAS_CHECKS))
+    rows = sum(len(scheme.flows) + len(scheme.reversed_flows) for scheme in statement.schemes)
+    _require(rows <= MAX_ROWS)
+    return statement

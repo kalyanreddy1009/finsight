@@ -93,13 +93,13 @@
   pointer-events: none;
 }
 
-/* Search, selects and chips share one glass pill material, 44px tall. */
+/* Search, selects and chips share one glass material, 44px tall. */
 .tx-toolbar .field-input {
   min-height: 2.75rem;
   height: 2.75rem;
   padding: 0 var(--s-4);
   border: 1px solid var(--control-edge);
-  border-radius: 999px;
+  border-radius: var(--r-button);
   background-color: rgba(255, 255, 255, 0.08);
   color: var(--text);
   font-size: 0.875rem;
@@ -133,7 +133,7 @@
   min-height: 2.75rem;
   padding: 0 var(--s-4);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
+  border-radius: var(--r-button);
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
   font: inherit;

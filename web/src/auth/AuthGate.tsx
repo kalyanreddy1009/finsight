@@ -5,8 +5,12 @@ import { SignInScreen } from "./SignInScreen";
 import { useAuth } from "./useAuth";
 
 // Shows the app only when signed in. Everything else is a full-page auth or status screen.
-export function AuthGate({ children }: { children: ReactNode }) {
-  const { status, retry } = useAuth();
+// `landing` stands in for the password screens at the front door, unless there is a sign-out problem to report.
+export function AuthGate({ children, landing }: { children: ReactNode; landing?: ReactNode }) {
+  const { status, retry, signOutNotice } = useAuth();
+  if (landing !== undefined && signOutNotice === null && (status === "setup" || status === "signedOut")) {
+    return <>{landing}</>;
+  }
   switch (status) {
     case "signedIn":
       return <>{children}</>;

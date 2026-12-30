@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -61,6 +62,40 @@ describe("App", () => {
 
     expect(within(nav).getByRole("link", { name: "Assistant" }).getAttribute("aria-current")).toBe("page");
     expect(await screen.findByRole("heading", { name: "Assistant" })).toBeTruthy();
+  });
+
+  it("opens the home page at / when signed out, and its button leads to the password", async () => {
+    const auth = await import("./api/auth");
+    vi.mocked(auth.restoreSession).mockRejectedValue(new Error("no session"));
+    renderAppAt("/");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Know what you can spend today." })).toBeTruthy();
+    await userEvent.setup().click(screen.getAllByRole("link", { name: "Sign in" })[0]!);
+
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+  });
+
+  it("offers setup on the home page of a new install", async () => {
+    const auth = await import("./api/auth");
+    vi.mocked(auth.getAuthConfigured).mockResolvedValue(false);
+    renderAppAt("/");
+
+    expect((await screen.findAllByRole("link", { name: "Set up FinSight" })).length).toBeGreaterThan(0);
+  });
+
+  it("asks for the password straight away on any other address", async () => {
+    const auth = await import("./api/auth");
+    vi.mocked(auth.restoreSession).mockRejectedValue(new Error("no session"));
+    renderAppAt("/accounts");
+
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+  });
+
+  it("keeps the home page open to a signed-in person at /welcome", async () => {
+    renderAppAt("/welcome");
+
+    const links = await screen.findAllByRole("link", { name: "Open FinSight" });
+    expect(links[0]!.getAttribute("href")).toBe("/");
   });
 
   it("sends an unknown path to Home", async () => {

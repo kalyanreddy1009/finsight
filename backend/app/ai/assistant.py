@@ -218,37 +218,57 @@ def insight_messages(facts: Record) -> list[dict[str, str]]:
 # ------------------------------------------------------------------- audit
 
 _REQUEST_SQL = (
-    "INSERT INTO ai_requests (id, requested_provider, purpose, sanitized_payload_hash, status, latency_ms) "
-    "VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO ai_requests (id, requested_provider, purpose, sanitized_payload_hash, status, latency_ms, "
+    "consent_signature) VALUES (?, ?, ?, ?, ?, ?, ?)"
 )
 
 
 def record_request(
-    conn: sqlite3.Connection, purpose: str, payload_hash: str, status: str, latency_ms: int
+    conn: sqlite3.Connection,
+    purpose: str,
+    payload_hash: str,
+    status: str,
+    latency_ms: int,
+    *,
+    provider: str = PROVIDER,
+    consent_signature: str | None = None,
 ) -> None:
     """Insert one ai_requests audit row (never the question or the answer)."""
+    row = (str(uuid.uuid4()), provider, purpose, payload_hash, status, latency_ms, consent_signature)
     with transaction(conn):
-        conn.execute(_REQUEST_SQL, (str(uuid.uuid4()), PROVIDER, purpose, payload_hash, status, latency_ms))
+        conn.execute(_REQUEST_SQL, row)
 
 
 def record_insight(
-    conn: sqlite3.Connection, payload_hash: str, latency_ms: int, today: date, insight: Record
+    conn: sqlite3.Connection,
+    payload_hash: str,
+    latency_ms: int,
+    today: date,
+    insight: Record,
+    *,
+    provider: str = PROVIDER,
+    consent_signature: str | None = None,
+    purpose: str = "INSIGHT",
+    insight_type: str = "MONTHLY_SUMMARY",
+    period: tuple[date, date] | None = None,
 ) -> None:
     """The COMPLETED audit row plus the stored insight, in one short transaction."""
-    first, last = insights.month_bounds(today)
+    first, last = period or insights.month_bounds(today)
     request_id = str(uuid.uuid4())
+    request = (request_id, provider, purpose, payload_hash, "COMPLETED", latency_ms, consent_signature)
     with transaction(conn):
-        conn.execute(_REQUEST_SQL, (request_id, PROVIDER, "INSIGHT", payload_hash, "COMPLETED", latency_ms))
+        conn.execute(_REQUEST_SQL, request)
         conn.execute(
             "INSERT INTO ai_insights (id, ai_request_id, insight_type, period_start, period_end, "
-            "insight_json, source_data_hash, provider) VALUES (?, ?, 'MONTHLY_SUMMARY', ?, ?, ?, ?, ?)",
+            "insight_json, source_data_hash, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(uuid.uuid4()),
                 request_id,
+                insight_type,
                 first.isoformat(),
                 last.isoformat(),
                 json.dumps(insight, ensure_ascii=False),
                 payload_hash,
-                PROVIDER,
+                provider,
             ),
         )

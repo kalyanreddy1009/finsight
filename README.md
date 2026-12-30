@@ -25,6 +25,8 @@ Your data stays on your own computer.
 <a href="#limits"><b>Limits</b></a>
 </p>
 
+<img src="docs/media/welcome.webp" width="100%" alt="The home page: Know what you can spend today, beside glass slabs for cash, card dues, bills, goals and what is safe to spend.">
+
 <img src="docs/media/home.webp" width="100%" alt="The Home screen: safe to spend per day, this month's spending and income, net worth, bills coming up and where the money went.">
 
 <sub>A real screenshot with made-up data, like every picture here.</sub>
@@ -32,8 +34,8 @@ Your data stays on your own computer.
 </div>
 
 > [!NOTE]
-> FinSight has had no release yet. The bank statement readers were built from made-up statements and have not
-> been checked against real ones. Compare your first imports with the original.
+> The bank statement readers and the CAS reader were built from made-up
+> statements and have not been checked against real ones. Compare your first imports with the original.
 
 ## Contents
 
@@ -43,6 +45,7 @@ Your data stays on your own computer.
 - [Screens](#screens)
 - [How it works](#how-it-works)
 - [Importing bank statements](#importing-bank-statements)
+- [Investments](#investments)
 - [The AI assistant](#the-ai-assistant)
 - [Backups](#backups)
 - [Settings](#settings)
@@ -58,10 +61,10 @@ Your data stays on your own computer.
 
 | | |
 |---|---|
-| **Private** | No cloud account, no tracking and no bank login. The optional AI assistant runs on your computer too. |
+| **Private** | No cloud account, no tracking and no bank login. The AI assistant runs on your computer. An optional cloud review is off by default, and sends only rounded monthly totals after you approve the exact request. |
 | **Exact** | Every movement of money is a balanced double-entry record in whole paise. No rounding errors, and nothing posted is ever changed: a correction is a new, visible entry. |
 | **Useful today** | One number leads the Home screen: what you can spend each day after card dues, bills and goals are set aside. |
-| **Careful** | A statement is imported only after you have approved its rows. They must add up to its closing balance, and a file that states none is marked "Not checked". |
+| **Careful** | Nothing from a statement reaches your books until you commit it. Rows that FinSight is sure of are approved for you, and the rest wait for you. The rows must add up to its closing balance, and a file that states none is marked "Not checked". |
 
 ## Quick start
 
@@ -88,7 +91,7 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/). Test
    docker compose up -d --build
    ```
 
-4. Open <http://localhost:8080>, choose a password and enter your setup code.
+4. Open <http://localhost:8080>, choose **Set up FinSight**, pick a password and enter your setup code.
 
 Then follow the [tutorial](docs/TUTORIAL.md), and turn on [backups](docs/BACKUPS.md) before you rely on it.
 Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER.md).
@@ -107,6 +110,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 | Shared expenses | Split an expense with friends, see your own share, and record repayments |
 | Provisional spending | Note a cash or card expense now. The matching statement row normally updates it instead of adding it twice |
 | Accounts | Savings, cash, wallets, credit cards, loans and investments by balance. Card limits, use and due dates. Edit or close an account |
+| Investments | Holdings of mutual funds, shares, ETFs, gold bonds, fixed deposits and provident funds, with allocation, gain and yearly return. Import a detailed CAS of CAMS or KFintech. See [Investments](#investments) |
 | Net worth | The Accounts tab shows the current figure, the change since last month and a chart. A transaction dated in the future already counts in today's figure, as it does on Home |
 
 ### Planning
@@ -142,7 +146,7 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 
 | Feature | What you get |
 |---|---|
-| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones |
+| Statement import | CSV files, and PDF statements of SBI, HDFC, ICICI and Axis accounts, including locked and scanned ones. A text PDF row that does not add up can be shown as a picture. Optional similar-name category suggestions. Detailed CAS files of CAMS or KFintech on the Investments page |
 | Encrypted backups | Every night, checked before saving, with an optional second folder |
 | Devices | See every signed-in browser and sign any of them out |
 
@@ -171,14 +175,14 @@ Updates, stopping and everything else about Docker: [docs/DOCKER.md](docs/DOCKER
 
 <img src="docs/media/phone.webp" width="100%" alt="Home, Transactions, Accounts, Plan and Assistant at phone width, side by side.">
 
-Opening it from a real phone needs a private HTTPS address, which is not set up yet. See [Limits](#limits).
+To open it on a phone, use Tailscale for a private HTTPS address. The steps are in [docs/DOCKER.md](docs/DOCKER.md#phone-and-other-devices). They have not been tried yet, with FinSight or on a real phone. See [Limits](#limits).
 
 ## How it works
 
 ```mermaid
 flowchart LR
   Browser["Your browser"] -->|"localhost:8080"| Web["Web container<br/>Caddy, React app"]
-  Web -->|"/api"| API["API container<br/>FastAPI, no internet"]
+  Web -->|"/api"| API["API container<br/>FastAPI, no internet by default"]
   API --> DB[("SQLite ledger<br/>and encrypted files")]
   API -->|"every night"| Backups["Encrypted backups<br/>on your disk"]
   API -.->|"optional"| Bridge["Relay<br/>two requests only"]
@@ -210,7 +214,8 @@ statement, so date the opening balance on or before the first one you want to im
 ### PDF statements
 
 - **Banks:** account statements of SBI, HDFC, ICICI and Axis, read against the made-up layouts in
-  [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). Credit card statements and CAS files are refused.
+  [docs/STATEMENT_LAYOUTS.md](docs/STATEMENT_LAYOUTS.md). Credit card statements are refused. A CAS is not read here:
+  use [Investments](#investments).
 - **All or nothing:** a file with an unknown layout, an amount that cannot be placed or totals that do not match its
   rows is refused with a reason, and nothing is imported. SBI and ICICI print no totals, so check the first and last
   rows of those yourself.
@@ -224,6 +229,10 @@ statement, so date the opening balance on or before the first one you want to im
   that they are read as one number. No scanned row is approved for you, and you confirm the opening and closing balance
   against the original. ICICI prints no opening balance, so nothing checks the oldest row of an ICICI scan. An account
   added from a scan has no number, so choose that account yourself next time.
+- **Row picture:** when a balance check flags a row, **Show the row in the PDF** draws a picture of that printed row.
+  It works for text PDFs only. A scan that does not add up is refused at upload. A locked PDF needs its saved
+  password (see Locked PDFs above). The picture is drawn on request, in the PDF reader, and is never stored. Pictures
+  have their own queue: one at a time, with two more waiting.
 - **Wrong upload:** "Discard statement" removes one you have not committed.
 - **Safety limits:** each PDF is read in its own process, limited to 60 seconds and 512 MB, or 280 seconds and 1.5 GB
   for a scan (1 GB and 4 GB on Linux).
@@ -245,6 +254,62 @@ Also: UTF-8 (a BOM is accepted); day-first dates such as `31/12/2026`, `2026-12-
 or `31/12/26`; amounts in rupees with at most two decimals, optionally with a `₹`, `INR` or `Rs` prefix,
 a `Cr`/`Dr` suffix or commas; exactly one of debit or credit above zero per row. Newest-first files are
 reversed automatically. Limits: 25 MB and 20,000 data rows.
+
+### Similar shop names
+
+Optional, and off until you add the model files. When no rule matches a row, FinSight compares its shop name with the
+shops it already knows, using a copy of the all-MiniLM-L6-v2 model on this computer. When a name is similar enough (0.82
+or more), the row gets the category of that shop, and stays in review for you to confirm. FinSight never sets the
+merchant from a similar name. A row that is approved automatically as a transfer or card EMI gets no suggestion.
+
+- FinSight never downloads the model, and nothing is sent. You fetch two files yourself, `model.onnx` (about 90 MB)
+  and `vocab.txt`, from the pinned revision. The steps are in [docs/DOCKER.md](docs/DOCKER.md#similar-shop-names).
+- Without Docker, set `FINSIGHT_EMBEDDING_MODEL_DIR` to the folder that holds them. With Docker, set
+  `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env`. Restart after you change either.
+- If a file is missing or does not match its checksum, imports still work without suggestions, and the server log says so.
+- Honest limit: in a small check with 71 made-up names, every suggestion at this level was right, but it found only a
+  few of the names that the rules miss.
+
+## Investments
+
+Open **Accounts**, then **Investments**. The page is for mutual fund, demat, fixed deposit and PF, EPF or PPF
+holdings. Holdings belong to an investment account, so add one first.
+
+- **Add holding** takes a name, a class, an optional ISIN and folio number, and either units with a price per unit or
+  a current value for a fixed deposit or provident fund. Cost is optional. Leave it blank if you do not know it.
+- **Purchases and payouts** records what you bought, sold, received as a payout, or reinvested. The entries do not
+  change the holding's units or cost. They are the history the yearly return is worked out from.
+- **Gain** is shown only where a cost is added. A sold holding shows the profit or loss it made.
+- **Yearly return (XIRR)** counts the money you put in and took out. It is not shown when the history does not
+  explain the holding, and the page says why: no purchases yet, entries that do not match the holding's units or value
+  date, less than 90 days of history, or a figure that cannot be worked out.
+- Sold or matured holdings are listed under **Sold or matured**.
+
+Prices are typed in, or come from a statement you import. FinSight does not download live prices.
+
+### Holdings and net worth
+
+Holdings do not change net worth by themselves. Net worth uses the account's ledger balance. When the holdings
+of an account add up to a different figure, the page shows a note with **Use the holdings value**. Choosing it
+asks you to confirm, then posts one value update dated today. It is not income or spending.
+
+### Importing a CAS
+
+A CAS is the consolidated account statement that CAMS or KFintech send as a PDF. On the Investments page, choose
+**Import a statement**, pick the mutual fund or demat account it belongs to, and choose the PDF. Add the password if
+the file has one. **Check statement** reads the file and shows what would change, without saving anything. Choose
+**Import** to save it. The button names the number of holdings it will save.
+
+- The file must be the detailed statement with transactions and selectable text, not a summary.
+- The file and the password are not kept. FinSight keeps the holdings and purchase and sale entries it read.
+- Importing the same statement again adds nothing twice. A purchase or sale that is already saved is recognised.
+- A statement is refused when a line cannot be placed with certainty. The whole file is refused, and nothing is saved.
+  Summary CAS files, NSDL and CDSL statements, scans, figures that do not add up, and lines of an unknown kind are
+  all refused.
+
+> [!IMPORTANT]
+> The CAS reader was written from an assumed layout of a CAMS or KFintech CAS. It has only been tried with
+> made-up statements, never with a real one. Compare the first import with the statement you received.
 
 ## The AI assistant
 
@@ -284,10 +349,31 @@ How it works:
 - Each request that reaches the model writes one row to the `ai_requests` table in the local database:
   the purpose, the outcome, the latency and a hash (for a question: of its length and the tools used). The question and the answer text are not stored.
   Monthly summaries are also saved in `ai_insights`.
-- Nothing leaves the machine. The only network call goes to the Ollama address above.
+- Chat and the monthly summary never leave the machine. Their only network call goes to the Ollama address above.
+  The optional cloud review is the one exception, described below.
 
 If the Ollama address is not `localhost` or a loopback IP, the AI endpoints return `AI_NOT_LOCAL`
 and no request is sent.
+
+### Cloud review (optional)
+
+The cloud review is off until you turn it on. When it is on, it asks Google Gemini or OpenAI to comment on your
+monthly figures. Nothing is sent until you approve the exact request.
+
+- Turn it on with `FINSIGHT_CLOUD_AI_ENABLED=true`, and give your own key in `FINSIGHT_CLOUD_AI_KEY`. The key stays on
+  the server and is never shown in the browser. With Docker, see [docs/DOCKER.md](docs/DOCKER.md#cloud-review).
+- What is sent: approximate monthly income, and spending totals for this month and up to two earlier months that have
+  activity. All figures are rounded to the nearest Rs 500. Spending uses ten built-in category names. Any other
+  category name is added together as "Other". Private categories are added together with no name. Private income is
+  left out.
+- Never sent: account names, merchants, payment dates, descriptions, balances, goals or bills.
+- The Assistant page shows the exact request before anything is sent. An approval works once, for ten minutes, for
+  that request and that device. The approval is recorded in `audit_events` before the request is sent. Each send adds
+  one row to `ai_requests`, and a finished review is saved in `ai_insights`. A failed send still uses up the approval.
+- Google's free tier may use what is sent to improve its products, and its reviewers may read it. The paid tier does
+  not. OpenAI can keep requests for up to 30 days to check for abuse. FinSight sends `store: false` to both.
+- The cloud review has not been tried with a real key or a real provider. Its replies in the tests were made up.
+  Chat and the monthly summary never use it.
 
 On 500 made-up questions, the fine-tuned model answered 96.2% correctly. That score is somewhat optimistic; how it was
 measured and what it gets wrong is in [docs/EVALUATION.md](docs/EVALUATION.md). In Docker, the assistant is switched
@@ -330,7 +416,10 @@ With Docker, Compose reads `.env` and passes on only the settings named in `dock
 | `FINSIGHT_DB_DRIVER` | No | `sqlite` (default) or `sqlcipher`. The `sqlcipher` option needs the `sqlcipher3` package, which you must install yourself. | Leave unset |
 | `FINSIGHT_DB_KEY` | No | Passphrase for SQLCipher. Only used when `FINSIGHT_DB_DRIVER=sqlcipher`. | Any long random string |
 | `FINSIGHT_ALLOWED_ORIGINS` | No | JSON list of browser origins allowed to call the API. Empty by default. `"*"` is refused. The Vite dev proxy does not need it. | `'["http://localhost:5173"]'` |
-| `FINSIGHT_CLOUD_AI_ENABLED` | No | Read into settings but nothing uses it yet. | Leave unset |
+| `FINSIGHT_CLOUD_AI_ENABLED` | No | Set to `true` to allow the optional cloud review. Default `false`. Each request still needs your approval on the Assistant page. With Docker, see [docs/DOCKER.md](docs/DOCKER.md#cloud-review). | Leave unset, or `true` |
+| `FINSIGHT_CLOUD_AI_PROVIDER` | No | `gemini` (default) or `openai`. Used only by the cloud review. | Leave unset |
+| `FINSIGHT_CLOUD_AI_MODEL` | No | Model name for the chosen provider. Letters, digits, dots, dashes and underscores, up to 100 characters. Default is set in `backend/app/ai/cloud_providers.py`. | Leave unset, or a model your provider offers |
+| `FINSIGHT_CLOUD_AI_KEY` | No | Your own API key for the chosen provider. Read on the server only. The cloud review needs it. Blank means no key. | Your key. Never commit it |
 | `FINSIGHT_OLLAMA_URL` | No | Address of the local Ollama server. Default `http://127.0.0.1:11434`. The host must be `localhost` or a loopback address (`127.0.0.1`, `::1`, any `127.x.x.x`), with no user name or password. Any other host is refused with `AI_NOT_LOCAL`. | Leave unset unless Ollama listens on another port here |
 | `FINSIGHT_OLLAMA_MODEL` | No | Model name sent to Ollama for chat and the monthly summary. Default `finsight-sft:2b`. It must run on this computer: names ending in `cloud` are refused. The model must be installed in Ollama, or the Assistant status shows it as missing. | Leave unset, or set the name of a model you installed |
 | `FINSIGHT_AI_TIMEOUT_SECONDS` | No | Time limit for one question or summary, in whole seconds, including every tool lookup. Default `120`. Allowed range `1` to `600`. | Leave unset |
@@ -342,6 +431,7 @@ With Docker, Compose reads `.env` and passes on only the settings named in `dock
 | `FINSIGHT_BACKUP_RECIPIENT` | No | age public key (`age1...`) that backups are encrypted to. The private key never goes in this variable. | Run `uv run python -m app.backup keygen <file>` from `backend/`, or the Docker command in [docs/BACKUPS.md](docs/BACKUPS.md) |
 | `FINSIGHT_BACKUP_KEEP` | No | How many of the newest backups to keep. Default `14`. Must be at least 1. | Leave unset |
 | `FINSIGHT_BACKUP_HOUR` | No | Local hour (0 to 23) after which the nightly backup is due. Default `2`. | Leave unset |
+| `FINSIGHT_EMBEDDING_MODEL_DIR` | No | Folder with `model.onnx` and `vocab.txt` (all-MiniLM-L6-v2) for [similar shop names](#similar-shop-names). Empty means no suggestions. The files are checked by SHA-256 at first use. With Docker, use `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env` instead. | Path to the folder you made, for example `C:\FinSight\models\all-MiniLM-L6-v2` |
 
 Example, with placeholder values only (bash):
 
@@ -366,7 +456,7 @@ matches. After setup, `/auth/setup` refuses further requests, so the variable ca
 ### Settings used only by Docker
 
 Docker reads these from `.env` in the project folder: `FINSIGHT_BIND`, `FINSIGHT_PORT`, `FINSIGHT_BACKUP_FOLDER`,
-`FINSIGHT_BACKUP_COPY_FOLDER`, `FINSIGHT_DATA_SET`, `COMPOSE_PROFILES` and `TZ`. Each is explained in
+`FINSIGHT_BACKUP_COPY_FOLDER`, `FINSIGHT_CATEGORY_MODEL_FOLDER`, `FINSIGHT_DATA_SET`, `COMPOSE_PROFILES` and `TZ`. Each is explained in
 [docs/DOCKER.md](docs/DOCKER.md#settings-used-only-by-docker).
 
 ## Run from source
@@ -429,7 +519,7 @@ still reads no `.env` file.
 
 1. Start the backend with `FINSIGHT_JWT_SECRET`, `FINSIGHT_SETUP_TOKEN` and `FINSIGHT_MASTER_KEY` set, then the web
    client.
-2. Open `http://localhost:5173`. The setup screen appears because no owner exists yet.
+2. Open `http://localhost:5173` and choose **Set up FinSight**.
 3. Choose a password of at least 12 characters and enter your setup code.
 4. Continue with lesson 2 of the [tutorial](docs/TUTORIAL.md).
 
@@ -444,11 +534,15 @@ still reads no `.env` file.
   in Docker, where the web container sets it.
 - Secrets reach the app only as environment variables. With Docker, Compose reads them from `.env`: never commit or
   share that file.
-- The only outbound HTTP call is to the local Ollama server at `FINSIGHT_OLLAMA_URL`, and only when
-  the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
+- The only outbound HTTP call for chat and the monthly summary goes to the local Ollama server at `FINSIGHT_OLLAMA_URL`,
+  and only when the assistant is used. The address must be `localhost` or a loopback IP. Redirects are not followed,
   and proxy environment variables are ignored for this call.
+- Similar shop names make no network call. FinSight reads the model from the folder you set and never downloads it.
+- The cloud review is the only other outbound call. It is off unless `FINSIGHT_CLOUD_AI_ENABLED` is `true`, and it
+  sends a request only after you approve that exact request. Its host is fixed in the code (Google's or OpenAI's API).
 - In Docker, only the web page is published, on `127.0.0.1`. The API container has no route to the internet, runs
-  without root rights and has a read-only file system.
+  without root rights and has a read-only file system. The optional cloud review adds a second compose file that
+  gives the API container internet access. See [docs/DOCKER.md](docs/DOCKER.md#cloud-review).
 - Statement files, saved PDF passwords and backups are encrypted. **The database itself is not**: anyone who can read
   your disk can read it. Turn on BitLocker or similar disk encryption.
 
@@ -473,6 +567,9 @@ npm run build
 `npm run build` runs the type check and then `vite build`, writing to `web/dist/`.
 
 A test also checks that the packages Docker installs match the ones the app is tested with.
+
+GitHub Actions runs these checks on every push and pull request (`.github/workflows/tests.yml`), and also builds both
+Docker images.
 
 ## Project layout
 
@@ -500,9 +597,10 @@ finsight/
 - Tax section totals and overall totals that the assistant sees still include categories hidden from it.
 - A reset screen for a forgotten password. It is reset with a
   [command on the computer that runs FinSight](docs/TROUBLESHOOTING.md#forgotten-password).
-- Reading credit card statements, CAS files and investment holdings. You can keep investments as accounts with a balance.
-- An HTTPS address for your phone or other devices. For now FinSight opens only on the computer that runs it.
-- Offline use, cloud AI and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
+- Reading credit card statements, and CAS files other than a detailed CAMS or KFintech statement with selectable text.
+  Summary CAS files, NSDL and CDSL statements and scanned CAS files are refused.
+- Live prices. Holding prices are typed in or come from an imported statement.
+- Offline use and encryption of the database file. `FINSIGHT_DB_DRIVER=sqlcipher` exists as a switch, but
   its package is not included and such a database cannot be backed up.
 - Automated releases and published images.
 
@@ -510,11 +608,19 @@ finsight/
 
 - Statement reading on real statements. Only made-up ones have been tried.
 - Docker on Linux and macOS, and the browsers Safari and Firefox. No real phone or screen reader has been tried.
+- Phone access through Tailscale. The steps are written in [docs/DOCKER.md](docs/DOCKER.md#phone-and-other-devices),
+  but they have not been tried with FinSight or on a phone.
+- The row picture and similar shop names have been tried only with made-up statements and a small check of names. Not
+  yet with real bank statements.
+- The optional cloud review. It has been tested only with made-up replies, never with a real key or provider. It
+  covers the monthly review only. Chat does not use it.
 
 **Good to know**
 
 - One owner per installation, in rupees, with a dark theme only.
-- An account's type, opening balance and number cannot be edited after it is created.
+- An account's type can change only within its family: asset types among themselves, loans among themselves, and never
+  a credit card. Its last four digits and opening balance can be edited, but not once an imported statement has set them,
+  and not while the account is closed. See [Editing an account](docs/USER_GUIDE.md#editing-closing-and-reopening).
 - The assistant is a small model. It can misread a figure, so check anything important.
 - A transaction dated in the future already counts in today's balances.
 - FinSight is not financial or tax advice. Tax limits are shown for the old regime, as information only.

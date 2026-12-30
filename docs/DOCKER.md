@@ -50,7 +50,7 @@ The app reads its settings from a file named `.env`, which you create from `.env
    docker compose up -d --build
    ```
 
-4. Open http://localhost:8080. The Setup screen appears. Enter a password of at least 12 characters, the
+4. Open http://localhost:8080 and choose **Set up FinSight**. Enter a password of at least 12 characters, the
    setup code from `FINSIGHT_SETUP_TOKEN`, and a name for this browser.
 
 5. Remove the `FINSIGHT_SETUP_TOKEN` line from `.env`, or leave it empty. After the owner exists, setup
@@ -141,22 +141,112 @@ These are set in `.env`. The app itself does not read them; Compose reads them a
 | `FINSIGHT_BIND` | `127.0.0.1` | The address the web page is published on. See [Phone and other devices](#phone-and-other-devices) |
 | `FINSIGHT_PORT` | `8080` | The port the web page is published on |
 | `COMPOSE_PROFILES` | empty | Set to `assistant` to start the AI assistant container |
+| `FINSIGHT_CATEGORY_MODEL_FOLDER` | empty | Folder with `model.onnx` and `vocab.txt` for [similar shop names](#similar-shop-names). Mounted read-only as `/models` when set |
 | `TZ` | `Asia/Kolkata` | Time zone of the containers. The nightly backup runs at `FINSIGHT_BACKUP_HOUR` in this time zone |
 
 Compose sets `FINSIGHT_BACKUP_DIR`, `FINSIGHT_BACKUP_COPY_DIR`, `FINSIGHT_DB_PATH`, `FINSIGHT_DOCS_DIR` and
-`FINSIGHT_OLLAMA_RELAY` itself. Do not set them in `.env`. The other backup settings, `FINSIGHT_BACKUP_RECIPIENT`,
+`FINSIGHT_OLLAMA_RELAY` and `FINSIGHT_EMBEDDING_MODEL_DIR` itself. Do not set them in `.env`. The other backup settings, `FINSIGHT_BACKUP_RECIPIENT`,
 `FINSIGHT_BACKUP_KEEP` and `FINSIGHT_BACKUP_HOUR`, are read from `.env` as well.
+
+## Similar shop names
+
+Optional and off by default. When no rule matches a row, FinSight can suggest the category of a similar shop name
+from a copy of the all-MiniLM-L6-v2 model that runs on this PC. It suggests only the category, never a merchant, and
+you always confirm it. Nothing is downloaded by FinSight and nothing is sent. See
+[Similar shop names](../README.md#similar-shop-names) in the README for what it does and its limits.
+
+1. Make a folder on this PC and download the two files from the pinned revision (PowerShell):
+
+   ```powershell
+   New-Item -ItemType Directory -Force -Path C:\FinSight\models\all-MiniLM-L6-v2 | Out-Null
+   $base = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+   curl.exe --fail -L -o C:\FinSight\models\all-MiniLM-L6-v2\model.onnx "$base/onnx/model.onnx"
+   curl.exe --fail -L -o C:\FinSight\models\all-MiniLM-L6-v2\vocab.txt "$base/vocab.txt"
+   ```
+
+   `model.onnx` is about 90 MB. Check the files against the SHA-256 values in
+   `backend/app/ingestion/embedding_model.py`:
+
+   ```powershell
+   Get-FileHash C:\FinSight\models\all-MiniLM-L6-v2\model.onnx -Algorithm SHA256
+   Get-FileHash C:\FinSight\models\all-MiniLM-L6-v2\vocab.txt -Algorithm SHA256
+   ```
+
+2. Point the API at the folder. With Docker, open `.env` and add:
+
+   ```text
+   FINSIGHT_CATEGORY_MODEL_FOLDER=C:\FinSight\models\all-MiniLM-L6-v2
+   ```
+
+   Compose mounts the folder read-only at `/models`. The folder must exist: Docker does not create it.
+
+3. Apply the change:
+
+   ```powershell
+   docker compose up -d
+   ```
+
+If the files are missing or their SHA-256 does not match, imports still work, without suggestions. The API log says
+`Merchant suggestions skipped` for each import that runs without them. After you fix the files, restart the API the same way. See
+[Troubleshooting](TROUBLESHOOTING.md#similar-shop-names-give-no-suggestions).
+
+Without Docker, set `FINSIGHT_EMBEDDING_MODEL_DIR` to the same folder instead, and restart the backend.
 
 ## Phone and other devices
 
-Keep `FINSIGHT_BIND=127.0.0.1`. Only this PC can open the page.
+Keep `FINSIGHT_BIND=127.0.0.1`. Do not set it to any other address: the password and the figures would travel
+without encryption, and sign-in would not survive a page reload. Browsers keep the sign-in cookie only on HTTPS,
+or on `http://localhost`.
 
-Do not set `FINSIGHT_BIND` to any other address. On any other address the password and the figures travel
-without encryption, and sign-in does not survive a page reload. Browsers keep the sign-in cookie only on
-HTTPS, or on `http://localhost`.
+[Tailscale](https://tailscale.com) gives this PC a private HTTPS address. Devices that your tailnet's access rules
+allow can open it, so keep other people off your tailnet and do not share this PC with them. FinSight stays on `127.0.0.1`, and Tailscale passes requests on to it. These steps follow Tailscale's
+documentation. They have not been tried with FinSight yet.
 
-A private HTTPS address through Tailscale is not set up or tested. Caddy in the web container serves plain
-HTTP only. Until that work is done, use this PC's browser.
+1. Install Tailscale on this PC and on your phone. Sign in to the same Tailscale account on both.
+2. Check the PC's name on the Machines page of Tailscale's admin console. The next step puts that name in a public
+   list of certificates, which anyone can search. Rename the PC first if its name says something private. The list
+   holds the name only: it does not let anyone in.
+3. On the DNS page of the admin console, turn on MagicDNS and then HTTPS Certificates.
+4. Start FinSight as usual, then run this on the PC. Use your own port if you changed `FINSIGHT_PORT`.
+
+   ```powershell
+   tailscale serve --bg 8080
+   ```
+
+5. The command prints an address that ends in `.ts.net`. Open it in the phone's browser and sign in to FinSight.
+
+It keeps working after a restart, as long as the PC is awake and FinSight and Tailscale are running. To see what is
+shared, or to stop sharing:
+
+```powershell
+tailscale serve status
+tailscale serve --https=443 off
+```
+
+- Never use `tailscale funnel` with FinSight. Funnel puts the page on the public internet.
+- If the phone is lost, remove it on the Machines page, and sign it out of FinSight on the Privacy page.
+
+## Cloud review
+
+The cloud review is off, and the API container has no way to the internet. To allow it, set these in `.env` and run
+`docker compose up -d`:
+
+```
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=docker-compose.yml,docker-compose.cloud.yml
+FINSIGHT_CLOUD_AI_PROVIDER=gemini
+FINSIGHT_CLOUD_AI_KEY=your own key
+```
+
+`FINSIGHT_CLOUD_AI_PROVIDER` is `gemini` or `openai`. `FINSIGHT_CLOUD_AI_MODEL` is optional: leave it unset to use the
+default for the provider, or name a model the provider offers. Set `FINSIGHT_CLOUD_AI_KEY` to your own key. Compose
+refuses to start while it is empty. The key is kept in the API container's environment, so anyone who can run
+`docker inspect` on this PC can read it.
+
+The second file does more than the review needs. It gives the whole API container internet access, including the
+part that reads statement PDFs. It also lets that container reach other services on this PC directly. FinSight
+itself still sends nothing until you approve a request on the Assistant page. To turn it off, remove the lines and run
+`docker compose up -d` again.
 
 ## Refresh requirements.lock
 
@@ -173,7 +263,8 @@ Then run `uv run pytest tests/test_docker_packages.py` to check it.
 ## Limits
 
 - Tested only on Windows with Docker Desktop.
-- The web page is served over plain HTTP on `127.0.0.1`. There is no HTTPS and no Tailscale yet.
+- The web page is served over plain HTTP on `127.0.0.1`. HTTPS for other devices comes from Tailscale, and that
+  setup has not been tried yet.
 - The PDF reader still runs in the API container, in a separate process. It does not have its own
   container, and the separate process is not yet blocked from the network by a container.
 - The resource caps are set per container in `docker-compose.yml`. The project does

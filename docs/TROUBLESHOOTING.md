@@ -174,6 +174,22 @@ app has no more specific text.
 | `PDF_SCAN_TOO_LONG` (A scanned statement can have at most 10 pages.) | The scan has more than 10 pages. | Split the scan into shorter files. |
 | `PDF_SCAN_DATE_ORDER` | A date in the scan is out of order. | Scan again, or upload the CSV. |
 
+### Mutual fund statements (CAS)
+
+These appear in **Import a statement** on the **Investments** page. Nothing is saved when a file is refused.
+
+| Refusal | Meaning | What to do |
+|---|---|---|
+| `CAS_SUMMARY_ONLY` | The file is a summary without transactions. | Ask CAMS or KFintech for the detailed statement. |
+| `CAS_DEMAT_NOT_SUPPORTED` | The file is an NSDL or CDSL demat statement. | Add those holdings by hand. |
+| `CAS_SCANNED`, `CAS_NOT_A_CAS` | The file is a scan, or is not a CAS. | Upload the PDF as CAMS or KFintech sent it. |
+| `CAS_UNKNOWN_LINE`, `CAS_UNREADABLE_LAYOUT`, `CAS_CHARGE_UNMATCHED`, `CAS_REVERSAL_UNMATCHED`, `CAS_REPEATED_SCHEME` | FinSight cannot place a line with certainty. | Add the holdings by hand. |
+| `CAS_DOES_NOT_ADD_UP` | The units, amounts or value of a scheme do not add up. | Download the statement again. If it is refused again, add the holdings by hand. |
+| `CAS_HOLDING_NEEDS_FOLIO` | A holding of the same scheme is saved without its full folio number. | Add the folio number to that holding, or delete it, then import again. |
+| `CAS_REVERSED_FLOW_SAVED` | A purchase you imported earlier was reversed later. | Delete that entry under **Purchases and payouts**, then import again. |
+| `CAS_ACCOUNT_NOT_SUPPORTED` | The account is not a mutual fund or demat account. | Choose another account. |
+| `CAS_FILE_CHANGED` | The file is not the one that was checked. | Check the statement again. |
+
 ### Account refusals
 
 | Message | Meaning | What to do |
@@ -213,12 +229,49 @@ statement's closing balance.** Check the transactions you approved, and any you 
 
 A statement that starts before the account's opening date, or before a statement you already committed, is refused.
 
-- **No statement is committed to the account yet:** on **Transactions**, reverse its **Opening balance** entry and
-  anything you added by hand. Close the account when its balance is ₹0.00. Then add the account again, with the balance
-  and date at the start of the oldest statement, and import the oldest statement first.
+- **No statement is committed to the account yet:** on **Accounts**, choose **Edit account** and set the opening balance
+  and its date to the start of the oldest statement. Then import the oldest statement first.
 - **A statement is already committed:** older months cannot be imported.
 
 Do not keep two open accounts for the same bank account. Both would count in your net worth and safe to spend.
+
+## The row picture cannot be shown
+
+**Show the row in the PDF** is offered on a row of a bank PDF that does not add up. It shows the message below when the picture
+cannot be drawn. A picture is only drawn for text PDFs: a scan that does not add up is refused at upload.
+
+| Message | Meaning | What to do |
+|---|---|---|
+| This PDF is locked and its password is not saved, so the row cannot be shown. | `PDF_PASSWORD_REQUIRED`. The picture needs the saved password. | Discard the statement, upload it again with the **PDF password**, and tick **Remember this password**. |
+| The saved password does not open this PDF, so the row cannot be shown. | `PDF_SAVED_PASSWORD_WRONG`. | Discard the statement, upload it again with the current password, and tick **Remember** to save it. |
+| Other statements are being read. Try again in a minute. | `PDF_READER_BUSY`. The picture has its own queue: one drawing at a time, two waiting. | Wait a minute, then choose the button again. |
+| The row could not be found in the PDF. | `PDF_ROW_NOT_FOUND`, or `PICTURE_UNAVAILABLE` on the route. The row is not in the file as it was read, or the record no longer matches. Any other failure to read the file, such as `PDF_UNREADABLE`, shows this message too. | Download the original and check the row by hand. |
+| The original file is no longer available. | `DOCUMENT_UNAVAILABLE`. The stored file cannot be read. | Check the storage: see [Statement files cannot be opened](#statement-files-cannot-be-opened-master-key). |
+| Could not load the picture. | Any other failure, including a network error. | Check the connection and try again. |
+
+A discarded statement can be uploaded again because the file is no longer recorded. Discard works only on a statement
+you have not committed. A statement with a row that does not add up cannot be committed, so this is the usual case.
+**Download original** on the review page saves the file, so you can check the row yourself.
+
+## Similar shop names give no suggestions
+
+Suggestions are optional and off until the model files are in place. No suggestion is not an error: imports still work.
+
+- **Nothing is set.** `FINSIGHT_EMBEDDING_MODEL_DIR` (or `FINSIGHT_CATEGORY_MODEL_FOLDER` in `.env` with Docker) is empty,
+  so the feature is off and nothing is logged.
+- **Files missing or changed.** The log says `Merchant suggestions skipped: The local name-matching model is not available.`
+  The two files must be `model.onnx` and `vocab.txt`, from the pinned revision in [docs/DOCKER.md](DOCKER.md#similar-shop-names).
+  Their SHA-256 must match the values in `backend/app/ingestion/embedding_model.py`. Check them with `Get-FileHash`,
+  download them again if they differ, and restart.
+- **Model would not start.** The log says `Local name-matching model failed to start:` followed by an error type. The model
+  needs the `onnxruntime` and `numpy` packages that `uv sync` installs. Reinstall them, then restart.
+- **Restart.** The folder and the files are checked once, when the first import needs them. A failed check is remembered
+  until the API restarts, so restart after every fix.
+- **Expected silence.** A row that a rule already matched is never sent to the model, and neither is a name with fewer than
+  three letters. A name below 0.82 similarity gets no suggestion. Suggestions are only a category; no merchant is set.
+
+Read the log as described in [Get the logs safely](#get-the-logs-safely). With Docker, `docker compose logs api` shows the
+warning.
 
 ## Statement files cannot be opened (master key)
 
@@ -260,6 +313,23 @@ The status line and card show what is wrong. The **Check again** button tests it
 
 With Docker, the assistant is off until you set `COMPOSE_PROFILES=assistant` in `.env`. See
 [The AI assistant](DOCKER.md#the-ai-assistant).
+
+## The cloud review is refused
+
+The cloud review is optional and off by default. Its messages are shown on the review dialog. Setup is in
+[Cloud review](DOCKER.md#cloud-review) with Docker, or [Cloud review (optional)](../README.md#cloud-review-optional)
+otherwise.
+
+| Message | Meaning | What to do |
+|---|---|---|
+| Cloud AI is turned off. (`AI_CLOUD_OFF`) | `FINSIGHT_CLOUD_AI_ENABLED` is not `true`. | Set it to `true`, then restart the server. |
+| Cloud AI has no key. Set FINSIGHT_CLOUD_AI_KEY, then restart. (`AI_CLOUD_NOT_CONFIGURED`) | No key is set on the server. | Set your own key in `FINSIGHT_CLOUD_AI_KEY`, then restart. |
+| The cloud AI did not accept the key. Check FINSIGHT_CLOUD_AI_KEY, then review again. (`AI_CLOUD_KEY_REJECTED`) | The provider refused the key. | Check the key for typos, or create a new one in the provider's console. |
+| The cloud AI account has reached its limit. Try again later. (`AI_CLOUD_LIMIT`) | The provider's quota or rate limit is used up. | Wait, or check the account's limits with the provider. |
+| The cloud AI does not offer this model. Check FINSIGHT_CLOUD_AI_MODEL, then review again. (`AI_CLOUD_MODEL_MISSING`) | The model name is not one the provider offers. | Leave `FINSIGHT_CLOUD_AI_MODEL` unset for the default, or name a model the provider lists. |
+| Your figures changed since the preview. Review it again. (`AI_PREVIEW_CHANGED`) | The totals changed after the preview, so the approved request is no longer the one to send. Nothing was sent. | Choose **Review again** to see the new request. |
+| This approval was already used, or is not valid. (`AI_CONSENT_USED`, `AI_CONSENT_INVALID`) | Each approval works once, for ten minutes, for that request and device. | Review again. |
+| There is nothing to review yet. (`AI_NOTHING_TO_REVIEW`) | No income or spending in the months a review covers. | Add some transactions first. |
 
 ## Backups are off, late or failed
 

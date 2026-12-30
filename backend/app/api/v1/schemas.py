@@ -82,12 +82,19 @@ class AccountIn(Body):
 
 class AccountPatchIn(Body):
     name: Annotated[StrictStr, Field(min_length=1, max_length=100)] | None = None
+    account_subtype: UserAccountSubtype | None = None
+    account_last4: Annotated[StrictStr, Field(pattern=r"^[0-9]{4}$")] | None = None
     institution: Annotated[StrictStr, Field(max_length=100)] | None = None
     credit_limit_minor: Annotated[StrictInt, Field(ge=0, le=10**13)] | None = None
     billing_day: Annotated[StrictInt, Field(ge=1, le=31)] | None = None
     due_day: Annotated[StrictInt, Field(ge=1, le=31)] | None = None
     is_liquid: StrictBool | None = None
     is_active: StrictBool | None = None
+
+
+class OpeningBalanceIn(Body):
+    opening_balance_minor: Annotated[StrictInt, Field(ge=0, le=10**13)]
+    opening_date: IsoDate | None = None
 
 
 class CategoryIn(Body):
@@ -261,6 +268,11 @@ class ChatMessageIn(Body):
 class ChatIn(Body):
     question: ChatText
     history: list[ChatMessageIn] = Field(default_factory=list, max_length=6)
+
+
+class CloudAnalyzeIn(Body):
+    payload_hash: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
+    consent_token: Annotated[StrictStr, Field(min_length=1, max_length=1024)]
 
 
 # ------------------------------------------------------------------ merchants

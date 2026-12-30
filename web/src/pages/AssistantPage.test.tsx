@@ -1,10 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getAiStatus, requestInsight, sendChat } from "../api/ai";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { analyzeWithCloud, getAiStatus, getCloudStatus, previewCloudPayload, requestInsight, sendChat } from "../api/ai";
 import { ApiError } from "../api/client";
 import { getInsightsSummary } from "../api/insights";
-import type { AiStatus, InsightsSummary } from "../api/types";
+import type { AiStatus, CloudStatus, InsightsSummary } from "../api/types";
 import { AssistantPage } from "./AssistantPage";
 
 vi.mock("../api/ai", async (importOriginal) => ({
@@ -12,6 +12,9 @@ vi.mock("../api/ai", async (importOriginal) => ({
   getAiStatus: vi.fn(),
   sendChat: vi.fn(),
   requestInsight: vi.fn(),
+  getCloudStatus: vi.fn(),
+  previewCloudPayload: vi.fn(),
+  analyzeWithCloud: vi.fn(),
 }));
 vi.mock("../api/insights", () => ({ getInsightsSummary: vi.fn() }));
 
@@ -19,6 +22,18 @@ const statusMock = vi.mocked(getAiStatus);
 const chatMock = vi.mocked(sendChat);
 const insightMock = vi.mocked(requestInsight);
 const insightsMock = vi.mocked(getInsightsSummary);
+const cloudMock = vi.mocked(getCloudStatus);
+const previewMock = vi.mocked(previewCloudPayload);
+
+const CLOUD: CloudStatus = {
+  enabled: true,
+  configured: true,
+  provider: "openai",
+  provider_name: "OpenAI",
+  model: "gpt-mini",
+  host: "api.openai.com",
+};
+const CLOUD_LINE = "Chat stays on this device. A cloud review sends only what you approve.";
 
 const READY: AiStatus = {
   provider: "LOCAL_OLLAMA",
@@ -53,9 +68,19 @@ async function readyPage() {
   return view;
 }
 
+// jsdom may not implement the native dialog methods; this stand-in toggles the open attribute.
+beforeAll(() => {
+  if (typeof HTMLDialogElement.prototype.showModal !== "function") {
+    HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    };
+  }
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   insightsMock.mockResolvedValue(SUMMARY);
+  cloudMock.mockResolvedValue({ ...CLOUD, enabled: false });
 });
 
 describe("AssistantPage header and privacy", () => {
@@ -421,5 +446,78 @@ describe("AssistantPage v3 layout", () => {
 
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     expect(screen.getByText("Enter to send · Shift+Enter for a new line")).toBeTruthy();
+  });
+});
+
+describe("AssistantPage cloud review", () => {
+  it.each([
+    ["off", () => cloudMock.mockResolvedValue({ ...CLOUD, enabled: false })],
+    ["not checkable", () => cloudMock.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found."))],
+  ])("adds nothing when the cloud review is %s", async (_name, arrange) => {
+    arrange();
+    await readyPage();
+
+    expect(cloudMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: "Cloud review" })).toBeNull();
+    expect(screen.getByText("Private: runs on this device and only reads your numbers.")).toBeTruthy();
+    expect(previewMock).not.toHaveBeenCalled();
+  });
+
+  it("offers it with a true privacy line even when the local AI is down", async () => {
+    cloudMock.mockResolvedValue(CLOUD);
+    statusMock.mockResolvedValue({ ...READY, reachable: false });
+    renderAssistant();
+
+    const button = (await screen.findByRole("button", { name: "Review what would be sent" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(screen.getByText(CLOUD_LINE)).toBeTruthy();
+    expect(screen.queryByText("Private: runs on this device and only reads your numbers.")).toBeNull();
+    expect(previewMock).not.toHaveBeenCalled();
+  });
+
+  it("is blocked while a local summary runs", async () => {
+    const user = userEvent.setup();
+    cloudMock.mockResolvedValue(CLOUD);
+    insightMock.mockReturnValue(new Promise(() => undefined));
+    await readyPage();
+    const button = (await screen.findByRole("button", { name: "Review what would be sent" })) as HTMLButtonElement;
+
+    await user.click(screen.getByRole("button", { name: "Summarise my month" }));
+
+    expect(button.disabled).toBe(true);
+  });
+
+  it("blocks the local summary and chat while a cloud review is being sent", async () => {
+    const user = userEvent.setup();
+    cloudMock.mockResolvedValue(CLOUD);
+    previewMock.mockResolvedValue({
+      provider: "openai",
+      provider_name: "OpenAI",
+      host: "api.openai.com",
+      model: "gpt-mini",
+      months: [
+        {
+          period: "2026-11",
+          currency: "INR",
+          bucket_resolution_inr: 500,
+          approximate_monthly_income_inr: 1000,
+          category_expenses_inr: {},
+        },
+      ],
+      request_body: "{}",
+      payload_hash: "h",
+      consent_token: "t",
+      expires_at: "2999-01-01T00:00:00Z",
+    });
+    vi.mocked(analyzeWithCloud).mockReturnValue(new Promise(() => undefined));
+    await readyPage();
+    await user.click(await screen.findByRole("button", { name: "Review what would be sent" }));
+
+    await user.click(await screen.findByRole("button", { name: "Send to OpenAI" }));
+
+    // jsdom does not make the page behind a modal inert, so the controls can be read directly.
+    const summary = screen.getByRole("button", { name: "Summarise my month" }) as HTMLButtonElement;
+    expect(summary.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Which bills are due soon?" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

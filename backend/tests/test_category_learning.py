@@ -221,9 +221,11 @@ def test_income_learns_nothing(env: ApiEnv, world: dict[str, str]) -> None:
 
 def test_expense_without_merchant_learns_nothing(env: ApiEnv, world: dict[str, str]) -> None:
     tx = spend(env, world["bank"], world["groceries"], "CASH SHOP")
+    # Creating the categories already gave some bundled shops their default.
+    defaults = "SELECT id, default_category_id FROM merchants ORDER BY id"
+    before = [tuple(row) for row in env.sql(defaults)]
     correct(env, tx, world["dining"])
-    count = env.sql("SELECT COUNT(*) FROM merchants WHERE default_category_id IS NOT NULL")[0][0]
-    assert count == 0
+    assert [tuple(row) for row in env.sql(defaults)] == before
 
 
 # ------------------------------------------------------- failure and end to end

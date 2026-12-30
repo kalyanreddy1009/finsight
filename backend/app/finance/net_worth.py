@@ -26,6 +26,12 @@ _LEDGER_SQL = (
     "FROM journal_lines l JOIN journal_entries e ON e.id = l.journal_entry_id "
     "JOIN accounts a ON a.id = l.account_id "
     "WHERE e.status = 'POSTED' AND a.account_class IN ('ASSET', 'LIABILITY') AND e.entry_date < ? "
+    # A cancelled opening balance (and its same-day reversal) leaves no trace in the history.
+    "AND NOT (e.entry_type = 'OPENING_BALANCE' AND EXISTS (SELECT 1 FROM journal_entries r "
+    "WHERE r.reverses_journal_entry_id = e.id AND r.entry_date = e.entry_date)) "
+    "AND NOT (e.entry_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM journal_entries o "
+    "WHERE o.id = e.reverses_journal_entry_id AND o.entry_type = 'OPENING_BALANCE' "
+    "AND o.entry_date = e.entry_date)) "
     "GROUP BY year_month, a.account_class"
 )
 

@@ -11,6 +11,7 @@ Amounts are in Indian rupees (₹). Where a label appears on screen, it is shown
 - [Transactions](#transactions)
 - [Accounts](#accounts)
 - [Importing statements](#importing-statements)
+- [Investments](#investments)
 - [Plan](#plan)
 - [Assistant](#assistant)
 - [Privacy and devices](#privacy-and-devices)
@@ -18,6 +19,15 @@ Amounts are in Indian rupees (₹). Where a label appears on screen, it is shown
 - [Limits](#limits)
 
 ## A tour of the screen
+
+The first thing you see is the home page, which explains what FinSight does. Choose **Set up FinSight** the first time, or
+**Sign in** after that. Once you are signed in, the same address opens the app. The home page stays at `/welcome`.
+
+![The home page](media/welcome.webp)
+
+FinSight has a password even though it runs on your own computer: it keeps other people out of
+the app, on the computer and on your phone. It is not an online account. It does not encrypt the database, so also turn
+on disk encryption such as BitLocker.
 
 ![The first-run setup screen](media/setup.webp)
 
@@ -353,9 +363,21 @@ Choose **Add account** to save. The button shows **Adding…** while it works.
 
 Each account row has a **More actions for <account name>** button with these choices:
 
-- **Edit** opens the **Edit account** dialog. You can change the name, the institution and, for cards, the limit and
-  days. The type, opening balance and opening date cannot be changed. **Save changes** saves them.
-- **Close account** opens the **Close account** dialog. Only an account with a balance of ₹0.00 can be closed. A closed account moves into the **Closed** group.
+- **Edit** opens the **Edit account** dialog. You can change the name, the institution, the **Account type**, and for
+  cards, the limit and days. For a bank account you can also set **Last four digits**, which matches your statements.
+  The opening balance is **Opening balance**, or **Amount currently owed** for a loan, with an **Opening date**.
+  **Save changes** saves them.
+  - The type changes only within its family: asset types among themselves, loans among themselves. A credit card's
+    type cannot be changed.
+  - A bank account that has imported statements cannot change to another type. An account that a card's EMI is
+    linked to cannot change type at all. An account with holdings must stay an investment account.
+  - **Last four digits** cannot change once an imported statement has set the account's number, and another open
+    account of the same bank cannot have the same number.
+  - The opening balance is locked once an imported statement sets it, and while the account is closed. The dialog says
+    which. When you change it, FinSight reverses the old opening entry and posts a new one, so the history stays.
+- **Close account** opens the **Close account** dialog. Only an account with a balance of ₹0.00 can be closed. An
+  investment account with holdings that still have value cannot be closed: sell or delete them first. A closed account
+  moves into the **Closed** group.
 - **Reopen account** brings a closed account back.
 
 Closing an account also removes its saved PDF password, as the README describes.
@@ -458,8 +480,27 @@ Commit is blocked until the statement is ready. The commit panel explains why:
 - "This statement belongs to a different account number. Discard it, then upload it to the right account."
 
 A row that cannot be checked against the running balance is shown in a reconciliation warning with its page and row number.
+Choose **Show the row in the PDF** on that row to see a picture of the printed row, so you can compare it with what FinSight
+read. Choose **Hide the picture** to close it. The picture works for text PDFs only. A locked PDF needs its saved password, and
+the picture is drawn on request and never stored. Only one picture is drawn at a time, and two more can wait.
 
 Reconciliation compares the rows with the closing balance printed on the statement. A file that states no closing balance, such as a CSV without a balance column, cannot be checked: the page says so, and shows **Not in the file** for the missing balances. You can still commit it, but compare the rows with your bank first. A statement that adds up is ready to commit once every row has a decision.
+
+### Built-in shops
+
+FinSight knows about 40 well-known shops, such as Swiggy and Uber. They get a category when you create one with the matching
+name: Food, Groceries, Shopping, Transport, Travel, Subscriptions, Utilities, Entertainment, Health or Fuel. A shop that already
+has a category keeps it. Categories created before 1.1.0 are not linked this way: for those, correct the category of a shop
+once and FinSight remembers it.
+
+### Similar shop names
+
+If you turn this on, FinSight can suggest the category of a shop with a similar name for a row that no rule matched. It
+never suggests a merchant. The row stays **Needs review** with the category already chosen: check it, then approve or
+change it. A row that is approved automatically as a transfer or card EMI gets no suggestion.
+
+This is off until someone on this computer adds two model files and sets the folder. The steps are in
+[docs/DOCKER.md](DOCKER.md#similar-shop-names). Without them, there are no suggestions and imports work as before.
 
 ### Discard
 
@@ -476,6 +517,91 @@ FinSight checks each row against transactions you already have. A matching row i
 ### Limits of imports
 
 Only CSV files and text or scanned bank PDFs of SBI, HDFC, ICICI and Axis account statements are supported. See [Limits](#limits).
+
+## Investments
+
+Open **Accounts**, then **Investments**. The header reads **Investments**. Its actions are **Add holding** and, when you
+have a mutual fund or demat account, **Import a statement**.
+
+Holdings belong to an investment account: a demat account, a mutual fund account, a fixed deposit, or a PF, EPF or PPF
+account. Add one on the Accounts tab first.
+
+### Holdings
+
+Each holding has a row with these figures:
+
+- **Units** and **Price per unit**, for funds and shares. A fixed deposit or provident fund shows its value only.
+- **Value**, and **Gain**, the difference from the cost you entered. Without a cost, the page says **Cost not added**.
+- **Result** for a sold or matured holding: **Profit made**, or **Loss made** when it is negative.
+- **Yearly return**, worked out from your purchases, sales and payouts.
+
+The row menu has **Edit**, **Purchases and payouts** and **Delete**. Edit is unavailable on a closed account.
+
+Holding fields in **Add holding** and **Edit holding**:
+
+- **Name**, **Class** (Equity fund, Debt fund, Hybrid fund, Share, ETF, Gold bond, Fixed deposit, EPF or PPF), and
+  **Account**.
+- **ISIN (optional)**. An ISIN is 12 letters and digits, such as `INF200K01UT4`. It can be changed but not removed.
+- **Folio number (optional)**.
+- **Units** and **Price per unit (₹)**, or **Current value (₹)** for a fixed deposit or provident fund.
+- **Cost (₹)**: what you paid in total. Leave it blank if you do not know it.
+- **Value date**.
+
+### Purchases and payouts
+
+**Purchases and payouts** lists the entries of one holding. **Add entry** takes a **Kind**, **Date**, **Amount (₹)**
+and, except for a payout, **Units**. The kinds are **Bought**, **Sold**, **Payout received** and **Dividend reinvested**.
+Each entry can be deleted.
+
+### Yearly return and why it may be missing
+
+The yearly return (XIRR) counts when you put money in and took it out. FinSight shows it only when your entries explain
+the holding. Where it is not shown, the page says why:
+
+- "Add your purchases to see the yearly return." Nothing has been entered yet.
+- "Your entries do not match this holding's units or value date." Units or dates do not add up. For a fixed deposit or
+  provident fund the text names the cost or value date instead.
+- "Shown after 90 days of history." The first entry is less than 90 days old.
+- "Cannot be worked out from these entries."
+
+The total shows **Yearly return** once the holdings can be worked out, with a note of how much of the value it covers.
+
+### Total and allocation
+
+The total value is the sum of the holdings. **Gain** is shown only where a cost is added, and the page names how much of
+the value that covers. **Allocation** shows each asset class with its share of the total.
+
+### Sold or matured
+
+Holdings that have been sold or matured are listed under **Sold or matured (N)**, folded away by default.
+
+### Holdings and net worth
+
+Holdings do not change net worth by themselves. Net worth uses the account's ledger balance. When an account's holdings
+add up to a different figure, a note on the account says so, with a **Use the holdings value** button.
+
+Choosing it opens **Use the holdings value**. It says that FinSight records a value update dated today, so net worth uses
+that figure, and that it does not count as income or spending. Confirming posts the update. If the holdings changed
+meanwhile, the dialog asks you to check the figures again.
+
+Prices are typed in or come from a statement you import. FinSight does not download live prices.
+
+### Import a statement
+
+Import a detailed CAS (consolidated account statement) of CAMS or KFintech from the **Investments** page.
+
+1. Choose **Import a statement** and pick the **Account**. Only mutual fund and demat accounts are listed.
+2. Choose the PDF file. It must end in `.pdf`. Add the **Password (optional)** if the file has one; the hint is often
+   your PAN in capital letters.
+3. Choose **Check statement**. FinSight reads the file and shows each scheme with its units, value, value date, new
+   entries and status: **New**, **Will be updated**, **No change**, or **Older than what you have**. Nothing is saved yet.
+4. Choose **Import N holdings** to save it.
+
+The file and the password are not kept. Importing the same statement again adds nothing twice, and an entry you typed by
+hand with the same date, kind, amount and units is not added again.
+
+A line that FinSight cannot place with certainty refuses the whole file, and nothing is saved. The page shows a reason.
+Summary CAS files, NSDL and CDSL statements, scans and figures that do not add up are refused too. See [Limits](#limits).
 
 ## Plan
 
@@ -589,7 +715,7 @@ transactions, bills and budget lines in them. Shops you use only for hidden cate
 ![Assistant page](media/assistant.webp)
 
 The Assistant answers questions about your money and writes a monthly summary. It runs on a model on this computer through
-Ollama. Nothing is sent to a cloud service. The header reads **Assistant**, and beside it is the privacy line:
+Ollama. Chat and the monthly summary are never sent to a cloud service. The optional cloud review is off until you turn it on (see [Cloud review](#cloud-review-optional)). The header reads **Assistant**, and beside it is the privacy line:
 "Private: runs on this device and only reads your numbers."
 
 ### Status
@@ -633,6 +759,20 @@ The button reads **Summarising…** while it works, and the page notes that it c
 "Could not summarise your month. Try again."
 
 The summary uses figures FinSight has already worked out. It does not look anything up.
+
+### Cloud review (optional)
+
+The cloud review asks Google Gemini or OpenAI to comment on your monthly totals. It appears as a **Cloud review** card
+on the Assistant page, and only if the server owner has set it up with a key. To ask for a review:
+
+1. Choose **Review what would be sent**.
+2. Read the dialog. It names the provider and host, and says what is left out. Choose **Show the exact request** to
+   see the request as it would be sent.
+3. Choose **Send to** the provider only if you agree. Choose **Cancel** to send nothing.
+
+Approval works once, for ten minutes, for that request and that device. If the figures change, FinSight says so and
+asks you to review again. If a send fails, the approval is used up, so review again to get a new one. The figures are
+rounded to the nearest Rs 500, and account names, merchants, payment dates and descriptions are not included.
 
 ### Limits
 
@@ -692,16 +832,29 @@ The app has a dark theme only. There is no light theme and no setting to change 
 
 These parts of FinSight are not built yet:
 
-- **Investments**: holdings, XIRR and investment screens are not built. Investment accounts can be recorded, but not analysed.
-- Credit card PDFs and CAS PDFs are not supported. Uploads of these are rejected.
-- Offline use is not built. You need a connection to the server.
-- Phone access over HTTPS is not set up. The app runs over plain HTTP on the computer that hosts it.
+- Credit card PDFs are not supported. Uploads of these are rejected.
+- Offline use and offline sync are not built. You need a connection to the server.
+- The cloud review has never been tried with a real key or provider. It covers the monthly review only; chat does not use it.
+- Phone access through Tailscale is written up in [docs/DOCKER.md](DOCKER.md#phone-and-other-devices), but it has not been tried with FinSight or on a real phone.
+
+Investments:
+
+- Prices are typed in or come from an imported statement. FinSight does not download live prices.
+- A CAS is read only when it is a detailed statement of CAMS or KFintech with selectable text. Summary CAS files, NSDL
+  and CDSL statements, scans, and statements whose figures do not add up are refused, and so is any statement with a
+  line that FinSight cannot place with certainty. The whole file is refused in that case.
+- The CAS reader was written from an assumed layout and has only been tried with made-up statements. It has not
+  met a real CAS.
+- The reader assumes that the amount of a sale or a dividend payout is printed before the STT or TDS deducted from it.
+  This is not confirmed against a real file.
 
 Other limits:
 
 - Refunds are recorded from the purchase, not from the add dialog. Money back in a statement is imported as income
   unless it matches a refund you recorded first.
 - Bank PDF support covers SBI, HDFC, ICICI and Axis account statements. Other layouts are refused.
+- Similar shop names need the model files on this computer. Without them there are no suggestions. The row picture and the
+  similar-name suggestions have not been tried with real bank statements.
 - Scanned PDFs are read on this computer and need a careful check before commit.
 - Amounts, dates and accounts cannot be edited. Reverse the transaction and add a new one. A reversed transaction cannot be changed.
 - Statements of one account must be committed oldest first, and none may start before the account's opening date.

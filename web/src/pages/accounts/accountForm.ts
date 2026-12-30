@@ -1,7 +1,7 @@
-import type { AccountCreateBody, AccountPatch } from "../../api/accounts";
+import type { AccountCreateBody, AccountPatch, OpeningBalance, OpeningBalanceBody } from "../../api/accounts";
 import type { Account, UserAccountSubtype } from "../../api/types";
 import { parseRupeesToMinor } from "../../lib/money";
-import { isCardSubtype } from "./accountOptions";
+import { isBankSubtype, isCardSubtype } from "./accountOptions";
 import { isIsoDate, minorToRupeesText } from "./format";
 
 export interface AccountFormValues {
@@ -13,6 +13,7 @@ export interface AccountFormValues {
   dueDay: string;
   openingBalance: string;
   openingDate: string;
+  last4: string;
 }
 
 export type AccountTextField = Exclude<keyof AccountFormValues, "subtype">;
@@ -21,6 +22,17 @@ export type AccountFormErrors = Partial<Record<keyof AccountFormValues, string>>
 export interface AccountFormResult {
   errors: AccountFormErrors;
   body: AccountCreateBody | null;
+}
+
+// What the edit form saves: the account's changed details, and the opening balance when it changed.
+export interface EditAccountBody {
+  patch: AccountPatch;
+  opening: OpeningBalanceBody | null;
+}
+
+export interface EditAccountResult {
+  errors: AccountFormErrors;
+  body: EditAccountBody | null;
 }
 
 export const EMPTY_ACCOUNT_FORM: AccountFormValues = {
@@ -32,6 +44,7 @@ export const EMPTY_ACCOUNT_FORM: AccountFormValues = {
   dueDay: "",
   openingBalance: "",
   openingDate: "",
+  last4: "",
 };
 
 const TEXT_MAX = 100;
@@ -132,7 +145,92 @@ export function accountFormFor(account: Account): AccountFormValues {
     dueDay: account.due_day === null ? "" : String(account.due_day),
     openingBalance: "",
     openingDate: "",
+    last4: account.account_last4 ?? "",
   };
+}
+
+// The opening balance fields as the saved balance shows them. A zero balance is blank, which also means zero.
+export function openingFormFor(opening: OpeningBalance): Pick<AccountFormValues, "openingBalance" | "openingDate"> {
+  return {
+    openingBalance: opening.opening_balance_minor === 0 ? "" : minorToRupeesText(opening.opening_balance_minor),
+    openingDate: opening.opening_date ?? "",
+  };
+}
+
+const LAST4_PATTERN = /^\d{4}$/;
+const LAST4_ERROR = "Enter the last four digits, such as 1234.";
+const OPENING_AMOUNT_ERROR = "Enter the amount in rupees, such as 50000, or leave this blank.";
+const OPENING_DATE_ERROR = "Enter the date this balance is as of.";
+const FUTURE_DATE_ERROR = "Choose today or an earlier date.";
+
+// Rupees typed for the opening balance, as paise. A blank amount is zero; null means the text is not an amount.
+function openingAmountOf(text: string): number | null {
+  if (text === "") {
+    return 0;
+  }
+  const minor = parseRupeesToMinor(text);
+  return minor !== null && minor >= 0 ? minor : null;
+}
+
+// The opening balance to send, or null when it is unchanged and no resend is due. Records any date or amount error.
+// A resend is due after a failed save: that save may have reached the server, so the shown values are sent again.
+function openingBodyFor(
+  values: AccountFormValues,
+  opening: OpeningBalance,
+  today: string,
+  errors: AccountFormErrors,
+  resend: boolean,
+): OpeningBalanceBody | null {
+  const minor = openingAmountOf(values.openingBalance.trim());
+  const date = values.openingDate.trim();
+  if (minor === null) {
+    errors.openingBalance = OPENING_AMOUNT_ERROR;
+  }
+  if (date !== "" && !isIsoDate(date)) {
+    errors.openingDate = OPENING_DATE_ERROR;
+  } else if (date > today) {
+    errors.openingDate = FUTURE_DATE_ERROR;
+  } else if (minor !== null && minor > 0 && date === "") {
+    errors.openingDate = OPENING_DATE_ERROR;
+  }
+  if (minor === null) {
+    return null;
+  }
+  // Without an amount there is no opening balance, so a date left in the form means nothing.
+  const body: OpeningBalanceBody = { opening_balance_minor: minor, opening_date: minor === 0 ? null : date };
+  const unchanged = minor === opening.opening_balance_minor && body.opening_date === opening.opening_date;
+  return unchanged && !resend ? null : body;
+}
+
+// Validates the edit form. `opening` is the loaded balance when the form shows it, or null when it does not.
+// `today` is YYYY-MM-DD, so a date is in the future when it sorts after it. `resendOpening` is true after a failed
+// opening-balance save, so the shown balance is sent even when it equals the loaded one.
+export function validateEditAccountForm(
+  values: AccountFormValues,
+  account: Account,
+  opening: OpeningBalance | null,
+  today: string,
+  resendOpening = false,
+): EditAccountResult {
+  // The name, institution and card fields follow the add form's rules. The opening balance is checked below.
+  const details = validateAccountForm({ ...values, openingBalance: "", openingDate: "" });
+  const errors: AccountFormErrors = { ...details.errors };
+  const last4 = values.last4.trim();
+  if (isBankSubtype(values.subtype) && last4 !== "" && !LAST4_PATTERN.test(last4)) {
+    errors.last4 = LAST4_ERROR;
+  }
+  const openingBody = opening === null ? null : openingBodyFor(values, opening, today, errors, resendOpening);
+  if (Object.keys(errors).length > 0 || details.body === null) {
+    return { errors, body: null };
+  }
+  const subtypeChanged = values.subtype !== account.account_subtype;
+  const last4Changed = isBankSubtype(values.subtype) && last4 !== (account.account_last4 ?? "");
+  const patch: AccountPatch = {
+    ...accountPatchBody(account, details.body),
+    ...(subtypeChanged ? { account_subtype: values.subtype } : {}),
+    ...(last4Changed ? { account_last4: last4 === "" ? null : last4 } : {}),
+  };
+  return { errors, body: { patch, opening: openingBody } };
 }
 
 // The fields that changed since the account was saved. A field left out of the body was cleared, so it is sent as null.

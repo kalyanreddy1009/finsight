@@ -22,8 +22,9 @@ Every JSON response uses the same envelope, defined in `backend/app/api/envelope
 - On failure, `data` is `null` and `error` holds `{ "code": "...", "message": "..." }`.
 - `meta` is `null` unless the route adds something, such as `next_cursor` on the transaction list.
 
-Two routes return a file instead of the envelope: the statement document download
-(`GET /statements/{statement_id}/document`) and the tax CSV export
+Three routes return a file instead of the envelope: the statement document download
+(`GET /statements/{statement_id}/document`), the picture of a statement row
+(`GET /statements/{statement_id}/import-errors/{error_id}/picture`) and the tax CSV export
 (`GET /tax/summary/{fy}/export`). Their content type is named in the tables below.
 
 OpenAPI, Swagger and ReDoc pages are turned off.
@@ -57,7 +58,7 @@ Other headers the API reads:
 | Header | Where it is needed |
 |---|---|
 | `Authorization: Bearer <token>` | Every route except health, `auth/status`, `auth/setup`, `auth/login` and `auth/refresh` |
-| `Idempotency-Key` | The seven create or action routes listed below |
+| `Idempotency-Key` | The eight create or action routes listed below |
 | `If-Match` | `PATCH /accounts/{account_id}` and `PATCH /transactions/{transaction_id}` |
 | `X-Requested-With: finsight` | `POST /auth/refresh` |
 | `Content-Type: multipart/form-data` | `POST /statements/upload` (file upload) |
@@ -77,6 +78,7 @@ not record the action twice:
 - `POST /statements/{statement_id}/commit`
 - `POST /ai/chat`
 - `POST /ai/insight`
+- `POST /ai/cloud/analyze`
 
 Rules, from `backend/app/api/deps.py`:
 
@@ -177,9 +179,31 @@ main ones the route returns; the general codes are listed after the tables.
 |---|---|---|---|---|---|
 | GET | /api/v1/accounts | Lists accounts. | 200 | `Authorization` | 401 |
 | POST | /api/v1/accounts | Creates an account. An optional opening balance and date are posted to the ledger. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
-| PATCH | /api/v1/accounts/{account_id} | Changes name, institution, credit limit, billing and due days, liquidity, or closes or reopens the account. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 409 `ACCOUNT_NOT_EMPTY`, 428, 400 `INVALID_IF_MATCH`, 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` |
+| PATCH | /api/v1/accounts/{account_id} | Changes name, institution, account type (within its family), last four digits for a bank account, credit limit, billing and due days, liquidity, or closes or reopens the account. A type or number change that the rules refuse changes nothing. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 409 `ACCOUNT_NOT_EMPTY`, 409 `ACCOUNT_HAS_HOLDINGS`, 409 `ACCOUNT_TYPE_IN_USE`, 409 `ACCOUNT_NUMBER_IN_USE`, 428, 400 `INVALID_IF_MATCH`, 404 `NOT_FOUND`, 422 `VALIDATION_ERROR` |
+| GET | /api/v1/accounts/{account_id}/opening-balance | Returns the opening balance and date as the ledger holds them, the lock reason if any, and whether it can be edited. | 200 | `Authorization` | 404 `NOT_FOUND` |
+| PUT | /api/v1/accounts/{account_id}/opening-balance | Replaces the opening balance. The old live opening entry is reversed and a new one is posted. Refused when an imported statement set the balance or the account is closed. | 200 | `Authorization`, `Idempotency-Key`, `If-Match` | 409 `OPENING_BALANCE_LOCKED`, 409 `ACCOUNT_CLOSED`, 409 `VERSION_CONFLICT`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_ERROR` |
 | GET | /api/v1/accounts/{account_id}/pdf-password | Says whether a PDF password is saved for the account. The password is never returned. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | DELETE | /api/v1/accounts/{account_id}/pdf-password | Removes the saved PDF password for the account. | 200 | `Authorization` | 404 `NOT_FOUND` |
+
+### Investments
+
+All routes are under `/api/v1/wealth`. Holdings belong to an investment account. Money is in paise, units and NAV are
+micro-units (x 1,000,000). Return values are in basis points.
+
+| Method | Path | What it does | Success | Headers | Main errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/wealth/portfolio | Returns the holdings, the totals, gain where a cost is added, the portfolio yearly return (XIRR) with its reason when it is not shown, the allocation by asset class, and the per-account totals. Net-worth history is at `/net-worth`. | 200 | `Authorization` | 401 |
+| POST | /api/v1/wealth/holdings | Adds a holding to an open investment account. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR` or `INVALID_ISIN`, 404 `NOT_FOUND`, 409 `DUPLICATE_HOLDING`, 409 `ACCOUNT_CLOSED` |
+| PATCH | /api/v1/wealth/holdings/{holding_id} | Changes a holding. Figures given are dated today unless a date is sent. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 422 `VALIDATION_ERROR` |
+| DELETE | /api/v1/wealth/holdings/{holding_id} | Deletes a holding and its cash flows. Allowed on a closed account. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 404 `NOT_FOUND` |
+| GET | /api/v1/wealth/holdings/{holding_id}/cashflows | Lists the purchases, sales and payouts of a holding. | 200 | `Authorization` | 404 `NOT_FOUND` |
+| POST | /api/v1/wealth/holdings/{holding_id}/cashflows | Adds a purchase, sale, payout or reinvested dividend. | 201 | `Authorization`, `Idempotency-Key` | 422 `VALIDATION_ERROR`, 409 `DUPLICATE_CASHFLOW` |
+| DELETE | /api/v1/wealth/holdings/{holding_id}/cashflows/{cashflow_id} | Deletes one cash flow. | 200 | `Authorization`, `If-Match` | 409 `VERSION_CONFLICT`, 404 `NOT_FOUND` |
+| POST | /api/v1/wealth/accounts/{account_id}/match-balance | Posts one value update, dated today, that makes the account's ledger balance equal its holdings value. Sent with the total the owner confirmed. | 200 | `Authorization`, `Idempotency-Key` | 409 `HOLDINGS_CHANGED`, 409 `NO_HOLDINGS`, 422 `NOT_AN_INVESTMENT_ACCOUNT` |
+| POST | /api/v1/wealth/cas/preview | Reads a CAS PDF and returns what an import would do. Writes nothing. The file is sent as multipart form data with the `account_id` and an optional `password`. | 200 | `Authorization` | 413 `FILE_TOO_LARGE`, 422 `UNSUPPORTED_FILE_TYPE`, 422 (a refusal code from the reader), 503 `PDF_READER_BUSY`, 422 `CAS_ACCOUNT_NOT_SUPPORTED` |
+| POST | /api/v1/wealth/cas/import | Saves what the preview showed. The form also sends `file_hash` from the preview, so a different file is refused. | 200 | `Authorization`, `Idempotency-Key` | 409 `CAS_FILE_CHANGED`, plus the errors of `cas/preview` |
+
+The uploaded file and the password are read by the PDF worker and are not stored.
 
 ### Categories
 
@@ -218,6 +242,7 @@ main ones the route returns; the general codes are listed after the tables.
 | GET | /api/v1/statements/{statement_id}/review | Returns the statement, its rows and any import errors. | 200 | `Authorization` | 404 `NOT_FOUND` |
 | PATCH | /api/v1/statements/rows/{row_id} | Sets a row's status, category, transfer decision, transfer account or EMI kind. | 200 | `Authorization` | 422 `VALIDATION_ERROR`, 404 `NOT_FOUND` |
 | GET | /api/v1/statements/{statement_id}/document | Downloads the original file as an attachment, decrypted. Content type is the file's own. | 200 | `Authorization` | 404 `NOT_FOUND`, 404 `DOCUMENT_UNAVAILABLE`, 503 `STORAGE_NOT_CONFIGURED` |
+| GET | /api/v1/statements/{statement_id}/import-errors/{error_id}/picture | Draws the printed row of an import error as a PNG, from a text bank PDF. A locked file uses the account's saved password. Nothing is stored. Returns `image/png`, with `no-store`. | 200 | `Authorization` | 404 `NOT_FOUND`, 404 `DOCUMENT_UNAVAILABLE`, 409 `PICTURE_UNAVAILABLE`, 422 `PDF_PASSWORD_REQUIRED`, 422 `PDF_SAVED_PASSWORD_WRONG`, 422 `PDF_ROW_NOT_FOUND`, 503 `PDF_READER_BUSY`, 503 `STORAGE_NOT_CONFIGURED` |
 | POST | /api/v1/statements/{statement_id}/commit | Posts the reviewed statement to the ledger. Returns 200 if it was already committed. | 201 | `Authorization`, `Idempotency-Key` | 409 `STATEMENT_NOT_RECONCILED`, 409 `STATEMENT_OUT_OF_ORDER`, 409 `ACCOUNT_NUMBER_MISMATCH`, 422 `VALIDATION_ERROR`, 404 `NOT_FOUND` |
 
 ### Dashboard
@@ -296,6 +321,19 @@ AI rate limit.
 | GET | /api/v1/ai/status | Says whether Ollama is reachable, whether the model is installed, and lists installed models. | 200 | `Authorization` | 401 `UNAUTHORIZED` |
 | POST | /api/v1/ai/chat | Answers a question by calling read-only lookup tools. Returns the answer and the tools used. | 200 | `Authorization`, `Idempotency-Key` | 503 `AI_UNAVAILABLE`, 503 `AI_MODEL_MISSING`, 503 `AI_NOT_LOCAL`, 504 `AI_TIMEOUT`, 502 `AI_PROVIDER_ERROR`, 502 `AI_INVALID_RESPONSE`, 429 `AI_BUSY`, 409 `IDEMPOTENCY_KEY_REUSED`, 422 `VALIDATION_ERROR` |
 | POST | /api/v1/ai/insight | Writes the monthly summary from a snapshot of computed figures. No tools are used. | 200 | `Authorization`, `Idempotency-Key` | the same AI codes as `ai/chat`, plus 409 `IDEMPOTENCY_KEY_REUSED` |
+
+### AI cloud review
+
+The optional cloud review. It is off unless `FINSIGHT_CLOUD_AI_ENABLED` is `true`; `preview-payload` and `analyze` return 403
+`AI_CLOUD_OFF` otherwise, and 503 `AI_CLOUD_NOT_CONFIGURED` when no key is set. The two POST routes are counted against the AI rate
+limit. `preview-payload` sends nothing. `analyze` sends one request, and only with a consent token from
+`preview-payload` for the same figures, provider, model and device. Source: `backend/app/api/v1/ai_cloud.py`.
+
+| Method | Path | What it does | Success | Headers | Main errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/ai/cloud/status | Says whether the cloud review is on and has a key, and the provider, host and model. Never returns the key. | 200 | `Authorization` | 401 `UNAUTHORIZED` |
+| POST | /api/v1/ai/cloud/preview-payload | Returns the exact request body, the rounded figures, a payload hash and a consent token valid for 10 minutes. Sends nothing. | 200 | `Authorization` | 409 `AI_NOTHING_TO_REVIEW`, 403 `AI_CLOUD_OFF`, 503 `AI_CLOUD_NOT_CONFIGURED` |
+| POST | /api/v1/ai/cloud/analyze | Checks the consent token and that the figures still match the hash, records the approval, then sends the approved bytes once. Returns the insight. | 200 | `Authorization`, `Idempotency-Key`, JSON body `payload_hash` and `consent_token` | 403 `AI_CONSENT_INVALID`, 409 `AI_PREVIEW_CHANGED`, 409 `AI_CONSENT_USED`, 502 `AI_CLOUD_KEY_REJECTED`, 503 `AI_CLOUD_LIMIT`, 503 `AI_CLOUD_MODEL_MISSING`, 504 `AI_CLOUD_TIMEOUT`, 503 `AI_CLOUD_UNREACHABLE`, 502 `AI_CLOUD_DECLINED`, 502 `AI_CLOUD_ERROR`, 502 `AI_INVALID_RESPONSE`, 429 `AI_BUSY`, 400 `MISSING_IDEMPOTENCY_KEY`, 409 `IDEMPOTENCY_KEY_REUSED` |
 
 ### Backups
 

@@ -8,11 +8,15 @@ they differ, and [README.md](../README.md) covers setup and settings.
 
 - FinSight is a private, single-owner personal finance app. It runs on one computer.
 - The backend is a FastAPI app with raw `sqlite3`. The web client is React, Vite and TypeScript.
-- The only outbound call is to a local Ollama server, and only when the assistant is used.
-- Built: the ledger, auth and sessions, accounts, categories, transactions, splits, CSV and bank PDF import,
-  budgets, recurring bills, goals, tax summary, the local assistant, encrypted nightly backups, and Docker.
-- Not built: card and CAS PDF parsers (`NO_PARSER`), investments and XIRR screens, offline sync, cloud AI,
-  SQLCipher in use by default, and HTTPS outside localhost. See [Limits and open work](#limits-and-open-work).
+- Outbound calls: the local Ollama server, when the assistant is used, and the optional cloud review, which is off by
+  default and sends only after the owner approves the exact request.
+- Built: the ledger, auth and sessions, accounts and their edits, categories, transactions, splits, CSV and bank PDF
+  import, investment holdings with a detailed CAMS or KFintech CAS import, the XIRR engine and investments screen,
+  budgets, recurring bills, goals, tax summary, the local assistant, the optional cloud review, a picture of a
+  text PDF row that does not add up, optional similar-name category suggestions from a local model, encrypted nightly
+  backups, Docker, and tests on GitHub Actions.
+- Not built: credit card PDF parsers (`NO_PARSER`), NSDL or CDSL statements, live prices, offline sync,
+  SQLCipher in use by default, HTTPS outside localhost, and chat over the cloud review (which covers the monthly review only). See [Limits and open work](#limits-and-open-work).
 
 ## Technology decisions
 
@@ -31,6 +35,7 @@ they differ, and [README.md](../README.md) covers setup and settings.
 | React, Vite, TypeScript, mobile-first | The client is a responsive web app, not a native app | `CLAUDE.md`, `web/package.json` |
 | Caddy in the web container | Serves the build, sets headers, passes `/api` to the API | `web/Caddyfile`, `web/Dockerfile` |
 | Ollama for the assistant | Model runs on this computer only | `backend/app/ai/ollama_provider.py`, `web/bridge.Caddyfile` |
+| Optional cloud review (Gemini or OpenAI) | Off by default. Sends rounded monthly totals only, after the owner approves the exact request | `backend/app/ai/cloud_review.py`, `backend/app/ai/cloud_providers.py`, `backend/app/api/v1/ai_cloud.py` |
 
 ## Diagrams
 
@@ -224,6 +229,14 @@ a memory and CPU cap, and no file writes (see [Security model](#security-model))
 Ollama address, which must be loopback. The third is the backup folder, which holds encrypted data that can
 leave the PC.
 
+The cloud review consent flow. `POST /ai/cloud/preview-payload` builds the request from monthly totals and returns
+its bytes, a SHA-256 hash of them and a signed token that lasts 10 minutes and is bound to that hash, the provider,
+the model and the device (`backend/app/ai/cloud_review.py`, `issue_consent`). The token is signed with a key derived
+for this purpose, not the JWT secret. `POST /ai/cloud/analyze` then checks the token, rebuilds the request and
+refuses it if the hash differs. It records the approval in `audit_events` before anything is sent, so a token works
+once, and a failed send uses it up. The bytes sent are the ones the owner saw. Sources: `backend/app/api/v1/ai_cloud.py`
+(`analyze`, `_verify`, `_rebuild`, `_grant`), `backend/app/ai/cloud_review.py` (`grant_consent`, `verify_consent`).
+
 ## Rules that must not break
 
 Each rule names the code or trigger that enforces it. A change that weakens one of them needs a review.
@@ -298,10 +311,11 @@ Built by migrations in `backend/app/database/migrations/`:
 - Accounts and categories: `accounts` (0001, `emi_card_id` from 0008), `account_balance_snapshots`, `categories`, `merchants`, `merchant_aliases` (0005), `account_requests` (0007), `dismissed_recurring_merchants` (0013).
 - Statements: `statements` (0001, with `balance_source` from 0006, `read_from_scan` from 0016, `account_number_masked` from 0017), `statement_rows` (0003, transfer and review columns from 0006, `original_category_id` from 0012), `import_errors` (0001), `category_corrections` (0012).
 - Ledger: `journal_entries` (0001, `adjusts_transaction_id` from 0009, `split_request_hash` from 0010), `journal_lines` (0001), `transactions` (0001), `reimbursable_splits` (0001), `used_bill_payments` (0014).
-- Plan: `budgets`, `budget_categories`, `recurring_rules`, `financial_goals`, `investment_holdings` (0001).
+- Plan: `budgets`, `budget_categories`, `recurring_rules`, `financial_goals`, `investment_holdings` (0001, with `current_nav_micro` and `version` from 0020).
+- Investments: `holding_cashflows` and `wealth_requests` (0020). The `account_requests` table (0007) also serves account opening-balance edits.
 - Rollups: `monthly_category_rollups` (0001, maintained by trigger in 0015).
 - AI: `ai_requests`, `ai_insights` (0001).
-- Schema only, not written by the app: `server_changelog` (0001), `investment_holdings` (0001). The sync and investment features they were meant for are not built.
+- Schema only, not written by the app: `server_changelog` (0001). The sync feature it was meant for is not built.
 
 Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` transaction (`backend/app/database/migrate.py`).
 
@@ -314,7 +328,8 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 - **Rate limits.** In memory, per client address, per 60 seconds: reads 600, writes 120, AI POST 20 (`backend/app/api/deps.py`, `backend/app/core/config.py`). Health is exempt.
 - **Forwarded addresses.** Outside Docker, uvicorn runs with `--no-proxy-headers`. In Docker, `backend/docker/start.sh` trusts `X-Forwarded-For`, because only the `web` container can reach the API and it sets that header.
 - **Statement encryption.** See the table in [Data flow and storage](#data-flow-and-storage).
-- **PDF process limits.** Each read runs in a child process (`backend/app/ingestion/pdf_reader.py`). Text PDFs: 60 seconds wall time, 60 seconds CPU, 512 MB on Windows or 1 GB on Linux, 2 at a time, 4 waiting. Scans: 280 seconds wall, 900 seconds CPU, 1.5 GB on Windows or 4 GB on Linux, 1 at a time, none waiting. The worker caps itself with a Windows job object or `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_FSIZE` set to 0 (`backend/app/ingestion/pdf_limits.py`). Limits are in `ReaderLimits` and `SCAN_LIMITS`.
+- **PDF process limits.** Each read runs in a child process (`backend/app/ingestion/pdf_reader.py`). A row picture has
+  its own queue: one at a time, two waiting (`PICTURE_LIMITS`), and uses the text limits below. Text PDFs: 60 seconds wall time, 60 seconds CPU, 512 MB on Windows or 1 GB on Linux, 2 at a time, 4 waiting. Scans: 280 seconds wall, 900 seconds CPU, 1.5 GB on Windows or 4 GB on Linux, 1 at a time, none waiting. The worker caps itself with a Windows job object or `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_FSIZE` set to 0 (`backend/app/ingestion/pdf_limits.py`). Limits are in `ReaderLimits` and `SCAN_LIMITS`.
 - **Upload limits.** 25 MB per file (`MAX_FILE_BYTES` in `backend/app/ingestion/pipeline.py`). Up to 100 text PDF pages (`MAX_PAGES` in `backend/app/ingestion/pdf_text.py`). Scans up to 10 pages (`MAX_SCANNED_PAGES` in `backend/app/ingestion/pdf_scan.py`).
 - **Container limits.** Set per service in `docker-compose.yml`. The `api` container has a read-only file system, 2 GB memory, 2 CPUs and 200 processes. The `web` container has 128 MB and 1 CPU. The `ai-bridge` container has 64 MB and 0.5 CPU. All containers drop Linux capabilities and set `no-new-privileges`. The API runs as user 10001 (`backend/Dockerfile`).
 - **Web headers.** `web/Caddyfile` sets a Content Security Policy, `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`. `/api` responses are `no-store`.
@@ -322,11 +337,16 @@ Each migration runs with its `schema_migrations` row in one `BEGIN IMMEDIATE` tr
 
 ## Limits and open work
 
-- Not built: card and CAS PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), investments and XIRR screens (`backend/app/finance/xirr_engine.py` has no caller), offline sync (`server_changelog` is unused), cloud AI (`cloud_ai_enabled` is read but unused, `backend/app/core/config.py`).
+- Not built: credit card PDF parsers (uploads return `NO_PARSER`, `backend/app/ingestion/pipeline.py`), NSDL and CDSL statements, live prices, offline sync (`server_changelog` is unused).
+- The similar-name model is optional and runs only on this PC. `backend/app/ingestion/embedding_model.py` checks the two
+  files by SHA-256 on first use, and keeps up to 5,000 vectors in memory. Nothing is written to `merchants.embedding_blob`,
+  and vectors are lost on restart. A suggestion is a category only, and it is never stored as a merchant.
+- A CAS is read only through `/api/v1/wealth/cas/preview` and `/api/v1/wealth/cas/import`. The CAS reader is written from an assumed layout and has not met a real file. A CAS sent to `/statements/upload` is refused with `NO_PARSER`.
 - The PDF child process has no container of its own. In Docker it shares the API container, which cannot reach the
-  internet. Without Docker, nothing blocks its network access.
+  internet unless the optional cloud review is on (`docker-compose.cloud.yml`). That file also lets the API container
+  reach other services on this PC directly. Without Docker, nothing blocks its network access.
 - Categories marked private (`is_sensitive_private`) are left out of what a model can read, or merged into one "Private" amount. Overall and tax section totals still include them. The rules are in `app/finance/ai_privacy.py`, and the assistant, the monthly insight and the MCP tools share them.
-- The web page is plain HTTP on `127.0.0.1`. HTTPS through Tailscale is not set up.
+- The web page is plain HTTP on `127.0.0.1`. The Tailscale steps for HTTPS on phones are in [docs/DOCKER.md](DOCKER.md#phone-and-other-devices); they have not been tried.
 - Docker has been tested on Windows only.
 - Login throttle and rate limit counters are in memory and reset on restart.
 - The assistant's figure check is limited. See [docs/EVALUATION.md](EVALUATION.md).

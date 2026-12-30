@@ -23,3 +23,7 @@ backend/kaggle_out/
 # Encrypted backups made by Docker
 /backups/*
 !/backups/.gitkeep
+
+# Local model files, copied in by hand
+/models/*
+!/models/.gitkeep

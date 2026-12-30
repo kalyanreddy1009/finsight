@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,6 +18,7 @@ from app.core.replay_cache import ReplayCache
 from app.database.migrate import apply_migrations
 from app.database.seed import seed_merchant_library, seed_system_accounts
 from app.database.session import connect
+from app.ingestion.embedding_model import EmbeddingModel
 from app.ingestion.pdf_reader import PdfReader
 
 _CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -60,6 +62,9 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.rate_limiter = security.RateLimiter()
     app.state.ai_replays = ReplayCache()
     app.state.pdf_reader = PdfReader()
+    app.state.embedding_model = (
+        EmbeddingModel(Path(settings.embedding_model_dir)) if settings.embedding_model_dir else None
+    )
     app.state.backup_scheduler = BackupScheduler(settings, clock=lambda: app.state.clock())
     app.add_middleware(
         CORSMiddleware,

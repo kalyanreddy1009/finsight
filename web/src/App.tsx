@@ -8,6 +8,7 @@ import { HomePage } from "./pages/HomePage";
 import {
   loadAccountsPage,
   loadAssistantPage,
+  loadInvestmentsPage,
   loadPlanPage,
   loadPrivacyPage,
   loadTransactionsPage,
@@ -16,9 +17,11 @@ import {
 // Home and the auth screens stay in the main bundle. The other pages load when first opened.
 const TransactionsPage = lazy(() => loadTransactionsPage().then((m) => ({ default: m.TransactionsPage })));
 const AccountsPage = lazy(() => loadAccountsPage().then((m) => ({ default: m.AccountsPage })));
+const InvestmentsPage = lazy(() => loadInvestmentsPage().then((m) => ({ default: m.InvestmentsPage })));
 const PlanPage = lazy(() => loadPlanPage().then((m) => ({ default: m.PlanPage })));
 const AssistantPage = lazy(() => loadAssistantPage().then((m) => ({ default: m.AssistantPage })));
 const PrivacyPage = lazy(() => loadPrivacyPage().then((m) => ({ default: m.PrivacyPage })));
+const WelcomePage = lazy(() => import("./pages/welcome/WelcomePage").then((m) => ({ default: m.WelcomePage })));
 
 function PageSkeleton() {
   return (
@@ -45,57 +48,86 @@ function Lazy({ children }: { children: ReactNode }) {
   );
 }
 
+// Signed-in people never need this page, so it stays out of the main bundle.
+function Welcome() {
+  return (
+    <RouteErrorBoundary>
+      <Suspense fallback={<main className="auth-page" aria-busy="true" />}>
+        <WelcomePage />
+      </Suspense>
+    </RouteErrorBoundary>
+  );
+}
+
+function SignedInApp() {
+  const { pathname } = useLocation();
+  return (
+    <AuthGate landing={pathname === "/" ? <Welcome /> : undefined}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<HomePage />} />
+          <Route
+            path="transactions"
+            element={
+              <Lazy>
+                <TransactionsPage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="accounts"
+            element={
+              <Lazy>
+                <AccountsPage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="accounts/investments"
+            element={
+              <Lazy>
+                <InvestmentsPage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="plan"
+            element={
+              <Lazy>
+                <PlanPage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="assistant"
+            element={
+              <Lazy>
+                <AssistantPage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="privacy"
+            element={
+              <Lazy>
+                <PrivacyPage />
+              </Lazy>
+            }
+          />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AuthGate>
+  );
+}
+
 export function App() {
   return (
     <AuthProvider>
-      <AuthGate>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route index element={<HomePage />} />
-            <Route
-              path="transactions"
-              element={
-                <Lazy>
-                  <TransactionsPage />
-                </Lazy>
-              }
-            />
-            <Route
-              path="accounts"
-              element={
-                <Lazy>
-                  <AccountsPage />
-                </Lazy>
-              }
-            />
-            <Route
-              path="plan"
-              element={
-                <Lazy>
-                  <PlanPage />
-                </Lazy>
-              }
-            />
-            <Route
-              path="assistant"
-              element={
-                <Lazy>
-                  <AssistantPage />
-                </Lazy>
-              }
-            />
-            <Route
-              path="privacy"
-              element={
-                <Lazy>
-                  <PrivacyPage />
-                </Lazy>
-              }
-            />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </AuthGate>
+      <Routes>
+        <Route path="welcome" element={<Welcome />} />
+        <Route path="*" element={<SignedInApp />} />
+      </Routes>
     </AuthProvider>
   );
 }

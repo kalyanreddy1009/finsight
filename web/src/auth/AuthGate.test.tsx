@@ -1,13 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthContextValue, type AuthStatus } from "./AuthProvider";
 import { AuthGate } from "./AuthGate";
 
-function renderGate(status: AuthStatus, retry = vi.fn()) {
+function renderGate(status: AuthStatus, retry = vi.fn(), landing?: string, signOutNotice: string | null = null) {
   const value: AuthContextValue = {
     status,
-    signOutNotice: null,
+    signOutNotice,
     setUp: vi.fn(),
     signIn: vi.fn(),
     signOut: vi.fn(),
@@ -15,9 +16,11 @@ function renderGate(status: AuthStatus, retry = vi.fn()) {
   };
   return render(
     <AuthContext.Provider value={value}>
-      <AuthGate>
-        <p>Signed-in content</p>
-      </AuthGate>
+      <MemoryRouter>
+        <AuthGate landing={landing}>
+          <p>Signed-in content</p>
+        </AuthGate>
+      </MemoryRouter>
     </AuthContext.Provider>,
   );
 }
@@ -41,6 +44,27 @@ describe("AuthGate", () => {
 
     expect(screen.getByText("Sign in to FinSight")).toBeTruthy();
     expect(screen.queryByText("Signed-in content")).toBeNull();
+  });
+
+  it.each(["setup", "signedOut"] as const)("shows the home page first when it is given one (%s)", (status) => {
+    renderGate(status, vi.fn(), "Home page");
+
+    expect(screen.getByText("Home page")).toBeTruthy();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it("goes straight to sign-in when a sign-out did not finish, so its warning is seen", () => {
+    renderGate("signedOut", vi.fn(), "Home page", "The server could not be reached.");
+
+    expect(screen.getByText("The server could not be reached.")).toBeTruthy();
+    expect(screen.queryByText("Home page")).toBeNull();
+  });
+
+  it("never shows the home page in place of the app", () => {
+    renderGate("signedIn", vi.fn(), "Home page");
+
+    expect(screen.getByText("Signed-in content")).toBeTruthy();
+    expect(screen.queryByText("Home page")).toBeNull();
   });
 
   it("shows a loading status while the session is being checked", () => {

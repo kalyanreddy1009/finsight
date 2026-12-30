@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { listAccounts } from "../../api/accounts";
+import { preloadRoute } from "../../routePreload";
 import { Button } from "../../components/Button";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { AccountsSection } from "./AccountsSection";
@@ -16,6 +17,9 @@ import { useLoader } from "../../hooks/useLoader";
 import { NetWorthSection } from "./NetWorthSection";
 
 // DiscardStatement returns here with this router state once a statement is discarded.
+const INVESTMENTS_PATH = "/accounts/investments";
+const preloadInvestments = () => preloadRoute(INVESTMENTS_PATH);
+
 function wasStatementDiscarded(routerState: unknown): boolean {
   return typeof routerState === "object" && routerState !== null && (routerState as { statementDiscarded?: unknown }).statementDiscarded === true;
 }
@@ -56,9 +60,20 @@ export function AccountsOverview() {
       <PageHeader
         title="Accounts"
         actions={
-          <Button variant="primary" onClick={() => setAddOpen(true)}>
-            Add account
-          </Button>
+          <>
+            <Link
+              className="btn btn-secondary"
+              to={INVESTMENTS_PATH}
+              onPointerEnter={preloadInvestments}
+              onFocus={preloadInvestments}
+              onPointerDown={preloadInvestments}
+            >
+              Investments
+            </Link>
+            <Button variant="primary" onClick={() => setAddOpen(true)}>
+              Add account
+            </Button>
+          </>
         }
       />
       {discardVisit !== null ? (

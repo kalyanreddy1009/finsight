@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Account } from "../../api/types";
-import { activeAccounts, assetAccounts, closedAccounts, groupAccounts } from "./accountOptions";
+import { activeAccounts, assetAccounts, closedAccounts, editableSubtypeOptions, groupAccounts, isBankSubtype } from "./accountOptions";
 
 function account(overrides: Partial<Account>): Account {
   return {
@@ -57,5 +57,37 @@ describe("account groups", () => {
 
     expect(closedAccounts(input)).toEqual([bravo, zeta]);
     expect(input.map((item) => item.id)).toEqual(["z", "open", "b"]);
+  });
+});
+
+describe("editable account types", () => {
+  it("offers every asset type to an asset account", () => {
+    expect(editableSubtypeOptions("BANK_SAVINGS")).toEqual([
+      "BANK_SAVINGS",
+      "BANK_CURRENT",
+      "CASH",
+      "WALLET",
+      "INVESTMENT_DEMAT",
+      "INVESTMENT_MF",
+      "FIXED_DEPOSIT",
+      "PF_EPF_PPF",
+      "PHYSICAL_ASSET",
+    ]);
+  });
+
+  it("offers only the three loan types to a loan account", () => {
+    expect(editableSubtypeOptions("LOAN_HOME")).toEqual(["LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"]);
+    expect(editableSubtypeOptions("LOAN_PERSONAL")).toEqual(["LOAN_HOME", "LOAN_VEHICLE", "LOAN_PERSONAL"]);
+  });
+
+  it("offers no type to a credit card, whose type cannot change", () => {
+    expect(editableSubtypeOptions("CREDIT_CARD")).toEqual([]);
+  });
+
+  it("treats only the current and savings accounts as bank accounts for the last four digits", () => {
+    expect(isBankSubtype("BANK_SAVINGS")).toBe(true);
+    expect(isBankSubtype("BANK_CURRENT")).toBe(true);
+    expect(isBankSubtype("CASH")).toBe(false);
+    expect(isBankSubtype("CREDIT_CARD")).toBe(false);
   });
 });

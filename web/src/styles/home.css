@@ -117,7 +117,7 @@
 .runway {
   gap: var(--s-2);
   padding: var(--s-6);
-  border-radius: 28px;
+  border-radius: var(--r-float);
   box-shadow: inset 0 1px 0 var(--chrome-specular), var(--shadow-lift);
 }
 

@@ -160,7 +160,8 @@ describe("statement review", () => {
 
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText(/The difference is ₹1.50/)).toBeTruthy();
-    expect(within(alert).getByText(/Page 1, statement row 5: Balance mismatch/)).toBeTruthy();
+    // Beside the alert, not in it: a press on a row's picture button must not read the warning out again.
+    expect(screen.getByText(/Page 1, statement row 5: Balance mismatch/).closest('[role="alert"]')).toBeNull();
   });
 
   it("names the page and shows the raw row text as plain text under each error", async () => {
@@ -173,9 +174,9 @@ describe("statement review", () => {
     );
     const { container } = renderReview();
 
-    const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/Page 2, statement row 6: Balance mismatch/)).toBeTruthy();
-    expect(within(alert).getByText(/Unknown row: Unreadable/)).toBeTruthy();
+    await screen.findByRole("alert");
+    expect(screen.getByText(/Page 2, statement row 6: Balance mismatch/)).toBeTruthy();
+    expect(screen.getByText(/Unknown row: Unreadable/)).toBeTruthy();
     const quoted = container.querySelectorAll("q.stmt-raw-row");
     expect(quoted).toHaveLength(1);
     expect(quoted[0]?.textContent).toBe(raw);

@@ -30,17 +30,61 @@ export async function createAccount(body: AccountCreateBody, idempotencyKey: str
 export interface AccountPatch {
   name?: string;
   institution?: string | null;
+  account_subtype?: UserAccountSubtype;
+  account_last4?: string | null;
   credit_limit_minor?: number | null;
   billing_day?: number | null;
   due_day?: number | null;
   is_active?: boolean;
 }
 
+// The If-Match version makes the server refuse a write if the account changed since it was read.
+function ifMatch(version: number): Record<string, string> {
+  return { "If-Match": String(version) };
+}
+
 // The If-Match version makes the server refuse the change if the account changed since it was read.
 export async function updateAccount(id: string, version: number, patch: AccountPatch): Promise<Account> {
   const { data } = await request<Account>("PATCH", `/accounts/${encodeURIComponent(id)}`, {
     body: patch,
-    headers: { "If-Match": String(version) },
+    headers: ifMatch(version),
+  });
+  return data;
+}
+
+// Why the opening balance cannot change: the account is closed, or imported statements set it.
+export type OpeningLockReason = "ACCOUNT_CLOSED" | "STATEMENTS";
+
+// GET /accounts/{id}/opening-balance. The amount is owed for liabilities and is never negative.
+export interface OpeningBalance {
+  opening_balance_minor: number;
+  opening_date: string | null;
+  editable: boolean;
+  locked_reason: OpeningLockReason | null;
+}
+
+// PUT /accounts/{id}/opening-balance body. A zero amount removes the opening balance.
+export interface OpeningBalanceBody {
+  opening_balance_minor: number;
+  opening_date: string | null;
+}
+
+export async function getOpeningBalance(id: string): Promise<OpeningBalance> {
+  const { data } = await request<OpeningBalance>("GET", `/accounts/${encodeURIComponent(id)}/opening-balance`);
+  return data;
+}
+
+// The idempotency key makes a retry of the same body safe; the If-Match version guards against a stale account.
+export async function putOpeningBalance(
+  id: string,
+  version: number,
+  body: OpeningBalanceBody,
+  idempotencyKey: string,
+): Promise<Account> {
+  const { data } = await request<Account>("PUT", `/accounts/${encodeURIComponent(id)}/opening-balance`, {
+    body,
+    headers: ifMatch(version),
+    idempotencyKey,
   });
   return data;
 }

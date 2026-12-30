@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { AccountCreateBody } from "../../api/accounts";
+import type { AccountCreateBody, OpeningBalance } from "../../api/accounts";
 import type { Account } from "../../api/types";
-import { EMPTY_ACCOUNT_FORM, accountFormFor, accountPatchBody, validateAccountForm, type AccountFormValues } from "./accountForm";
+import {
+  EMPTY_ACCOUNT_FORM,
+  accountFormFor,
+  accountPatchBody,
+  openingFormFor,
+  validateAccountForm,
+  validateEditAccountForm,
+  type AccountFormValues,
+} from "./accountForm";
 
 const DAY_ERROR = "Enter a day from 1 to 31.";
 
@@ -150,6 +158,7 @@ function savedAccount(overrides: Partial<Account> = {}): Account {
     account_class: "ASSET",
     account_subtype: "BANK_SAVINGS",
     institution: "HDFC",
+    account_last4: null,
     currency: "INR",
     opening_balance_minor: null,
     current_balance_minor: 0,
@@ -198,6 +207,7 @@ describe("accountFormFor", () => {
       dueDay: "25",
       openingBalance: "",
       openingDate: "",
+      last4: "",
     });
   });
 
@@ -281,11 +291,210 @@ describe("accountPatchBody", () => {
     expect(accountPatchBody(account, editedBody(account, { billingDay: "9", dueDay: "10", creditLimit: "100" }))).toEqual({});
   });
 
-  it("never sends the account type or opening balance", () => {
+  it("leaves the account type and opening balance to the edit form", () => {
     const account = savedAccount();
 
     expect(
       accountPatchBody(account, editedBody(account, { subtype: "CASH", openingBalance: "500", openingDate: "2026-01-01" })),
     ).toEqual({});
+  });
+});
+
+function openingReply(overrides: Partial<OpeningBalance> = {}): OpeningBalance {
+  return { opening_balance_minor: 0, opening_date: null, editable: true, locked_reason: null, ...overrides };
+}
+
+// The edit form as it is first shown: the saved account plus the loaded opening balance.
+function editForm(account: Account, opening: OpeningBalance, changes: Partial<AccountFormValues> = {}): AccountFormValues {
+  return { ...accountFormFor(account), ...openingFormFor(opening), ...changes };
+}
+
+describe("openingFormFor", () => {
+  it("shows a saved balance in rupees with its date", () => {
+    expect(openingFormFor(openingReply({ opening_balance_minor: 1250050, opening_date: "2026-04-01" }))).toEqual({
+      openingBalance: "12500.50",
+      openingDate: "2026-04-01",
+    });
+  });
+
+  it("leaves a zero balance and a missing date blank", () => {
+    expect(openingFormFor(openingReply())).toEqual({ openingBalance: "", openingDate: "" });
+  });
+});
+
+describe("validateEditAccountForm", () => {
+  const TODAY = "2026-12-29";
+
+  it("sends nothing when the untouched form is saved", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply()), account, openingReply(), TODAY);
+
+    expect(result).toEqual({ errors: {}, body: { patch: {}, opening: null } });
+  });
+
+  it("sends a changed account type", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { subtype: "BANK_CURRENT" }), account, openingReply(), TODAY);
+
+    expect(result.body?.patch).toEqual({ account_subtype: "BANK_CURRENT" });
+  });
+
+  it("sends a typed last four digits for a bank account", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { last4: "1234" }), account, openingReply(), TODAY);
+
+    expect(result.body?.patch).toEqual({ account_last4: "1234" });
+  });
+
+  it("sends null when the last four digits are cleared", () => {
+    const account = savedAccount({ account_last4: "9876" });
+    const result = validateEditAccountForm(editForm(account, openingReply(), { last4: "" }), account, openingReply(), TODAY);
+
+    expect(result.body?.patch).toEqual({ account_last4: null });
+  });
+
+  it("does not send last four digits for an account that is not a bank account", () => {
+    const account = savedAccount({ account_subtype: "CASH" });
+    const result = validateEditAccountForm(editForm(account, openingReply(), { last4: "1234" }), account, openingReply(), TODAY);
+
+    expect(result.body?.patch).toEqual({});
+  });
+
+  it("rejects last four digits that are not exactly four digits", () => {
+    const account = savedAccount();
+    const message = "Enter the last four digits, such as 1234.";
+
+    for (const last4 of ["123", "12345", "12a4"]) {
+      const result = validateEditAccountForm(editForm(account, openingReply(), { last4 }), account, openingReply(), TODAY);
+
+      expect(result.errors.last4).toBe(message);
+      expect(result.body).toBeNull();
+    }
+  });
+
+  it("sends a changed opening balance in paise with its date", () => {
+    const account = savedAccount();
+    const changed = editForm(account, openingReply(), { openingBalance: "500", openingDate: "2026-04-01" });
+    const result = validateEditAccountForm(changed, account, openingReply(), TODAY);
+
+    expect(result.body?.opening).toEqual({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+  });
+
+  it("drops a date left behind when the amount is cleared", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const cleared = validateEditAccountForm(editForm(account, loaded, { openingBalance: "" }), account, loaded, TODAY);
+    const dateOnly = validateEditAccountForm(
+      editForm(account, openingReply(), { openingDate: "2026-04-01" }),
+      account,
+      openingReply(),
+      TODAY,
+    );
+
+    expect(cleared.body?.opening).toEqual({ opening_balance_minor: 0, opening_date: null });
+    expect(dateOnly.body?.opening).toBeNull();
+  });
+
+  it("treats a blank opening balance as zero and sends it to remove the balance", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded, { openingBalance: "", openingDate: "" }), account, loaded, TODAY);
+
+    expect(result.body?.opening).toEqual({ opening_balance_minor: 0, opening_date: null });
+  });
+
+  it("sends a changed opening date even when the amount is the same", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded, { openingDate: "2026-03-01" }), account, loaded, TODAY);
+
+    expect(result.body?.opening).toEqual({ opening_balance_minor: 50000, opening_date: "2026-03-01" });
+  });
+
+  it("sends no opening balance when the account's balance is not editable", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { openingBalance: "500", openingDate: "2026-04-01" }), account, null, TODAY);
+
+    expect(result.body?.opening).toBeNull();
+  });
+
+  it("requires the date when a balance above zero is entered", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { openingBalance: "500" }), account, openingReply(), TODAY);
+
+    expect(result.errors.openingDate).toBe("Enter the date this balance is as of.");
+    expect(result.body).toBeNull();
+  });
+
+  it("rejects an opening date in the future and accepts today", () => {
+    const account = savedAccount();
+    const future = validateEditAccountForm(
+      editForm(account, openingReply(), { openingBalance: "500", openingDate: "2026-12-30" }),
+      account,
+      openingReply(),
+      TODAY,
+    );
+    const today = validateEditAccountForm(
+      editForm(account, openingReply(), { openingBalance: "500", openingDate: TODAY }),
+      account,
+      openingReply(),
+      TODAY,
+    );
+
+    expect(future.errors.openingDate).toBe("Choose today or an earlier date.");
+    expect(today.errors.openingDate).toBeUndefined();
+  });
+
+  it("rejects an opening balance that is not an amount", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { openingBalance: "abc" }), account, openingReply(), TODAY);
+
+    expect(result.errors.openingBalance).toBe("Enter the amount in rupees, such as 50000, or leave this blank.");
+    expect(result.body).toBeNull();
+  });
+
+  it("reports a bad name together with the other fields", () => {
+    const account = savedAccount();
+    const result = validateEditAccountForm(editForm(account, openingReply(), { name: "  ", last4: "12" }), account, openingReply(), TODAY);
+
+    expect(result.errors).toEqual({
+      name: "Enter a name for this account.",
+      last4: "Enter the last four digits, such as 1234.",
+    });
+  });
+});
+
+describe("validateEditAccountForm after a failed save", () => {
+  const TODAY = "2026-12-29";
+
+  it("sends the loaded balance again when a retry is required, even though it is unchanged", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded), account, loaded, TODAY, true);
+
+    expect(result.body).toEqual({ patch: {}, opening: { opening_balance_minor: 50000, opening_date: "2026-04-01" } });
+  });
+
+  it("sends nothing for the same balance when no retry is required", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(editForm(account, loaded), account, loaded, TODAY, false);
+
+    expect(result.body?.opening).toBeNull();
+  });
+});
+
+describe("zero opening balance date", () => {
+  it("sends no date with a zero amount, even when a date is still in the form", () => {
+    const account = savedAccount();
+    const loaded = openingReply({ opening_balance_minor: 50000, opening_date: "2026-04-01" });
+    const result = validateEditAccountForm(
+      editForm(account, loaded, { openingBalance: "", openingDate: "2026-03-01" }),
+      account,
+      loaded,
+      "2026-12-29",
+    );
+
+    expect(result.body?.opening).toEqual({ opening_balance_minor: 0, opening_date: null });
   });
 });

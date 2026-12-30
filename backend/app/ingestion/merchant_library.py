@@ -75,6 +75,20 @@ def _apply_category_hint(conn: sqlite3.Connection, merchant_id: str, hint: str) 
     )
 
 
+def link_new_category(conn: sqlite3.Connection, category_id: str, name: str) -> None:
+    """Gives a just created EXPENSE category to the library merchants meant for it that have none yet.
+
+    A new install seeds the library before any category exists, so the hints find nothing then.
+    """
+    wanted = name.strip().casefold()
+    brands = [(category_id, brand) for brand, hint, _ in LIBRARY if hint.casefold() == wanted]
+    conn.executemany(
+        "UPDATE merchants SET default_category_id = ? "
+        "WHERE canonical_name = ? COLLATE NOCASE AND default_category_id IS NULL",
+        brands,
+    )
+
+
 def _insert_library_alias(conn: sqlite3.Connection, merchant_id: str, key: str) -> None:
     # OR IGNORE: an existing alias (including the user's own) is never overwritten.
     conn.execute(
